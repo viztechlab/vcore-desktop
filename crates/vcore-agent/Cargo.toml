@@ -1,0 +1,23 @@
+[package]
+name = "vcore-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tempfile = "3"
+vcore-terminal = { path = "../vcore-terminal" }
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+base64.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+vcore-core = { path = "../vcore-core" }
+vcore-db = { path = "../vcore-db" }
+vcore-llm = { path = "../vcore-llm" }
+vcore-tools = { path = "../vcore-tools" }
+vcore-remote = { path = "../vcore-remote" }

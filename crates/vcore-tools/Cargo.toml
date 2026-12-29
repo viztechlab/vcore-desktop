@@ -1,0 +1,25 @@
+[package]
+name = "vcore-tools"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64 = "0.22"
+tempfile = "3"
+vcore-git = { path = "../vcore-git" }
+vcore-terminal = { path = "../vcore-terminal" }
+similar = "2.7"
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+globset.workspace = true
+ignore.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+vcore-core = { path = "../vcore-core" }
+vcore-db = { path = "../vcore-db" }
+vcore-llm = { path = "../vcore-llm" }

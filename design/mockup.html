@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VCORE Cowork Desktop — OpenChamber Design Mockup</title>
+  <link rel="icon" type="image/png" href="./assets/brand/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+
+  <!-- SCREEN 1: FIRST-RUN WELCOME -->
+  <section class="screen auth-screen" id="screen-welcome">
+    <div class="auth-card wide">
+      <div class="auth-brand">
+        <div class="brand-lockup">
+          <img class="vcore-logo-img lg vcore-logo-dark" src="./assets/brand/logo-dark.png" alt="VCORE" />
+          <img class="vcore-logo-img lg vcore-logo-light" src="./assets/brand/logo-light.png" alt="VCORE" />
+          <span style="color:var(--text-muted);font-weight:500;">Cowork Desktop</span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-ghost sm" onclick="VCORE.toggleAccent()">Antigravity / Cobalt / Amber</button>
+          <button class="btn btn-ghost sm" onclick="VCORE.toggleTheme()">Toggle Theme</button>
+        </div>
+      </div>
+
+      <div>
+        <h1 style="font-size:20px;font-weight:600;letter-spacing:-0.015em;">Choose how you want to run</h1>
+        <p class="field-hint" style="margin-top:4px;">Embedded SQLite WAL starts automatically. You can switch operating modes anytime from Settings.</p>
+      </div>
+
+      <div class="mode-grid">
+        <button class="mode-option selected" data-mode="local" onclick="VCORE.selectWelcomeMode('local')">
+          <div class="mode-option-title"><span>LOCAL</span><span class="status-dot ok"></span></div>
+          <div style="font-size:12px;font-weight:500;">Solo Desktop · Zero Login</div>
+          <div class="mode-option-desc">Immediate launch with no account setup. Binds 127.0.0.1 with full local PTY, Git, and Native WebView2 browser.</div>
+        </button>
+
+        <button class="mode-option" data-mode="host" onclick="VCORE.selectWelcomeMode('host')">
+          <div class="mode-option-title"><span>HOST</span><span class="status-dot warn"></span></div>
+          <div style="font-size:12px;font-weight:500;">Multi-User Server + Desktop</div>
+          <div class="mode-option-desc">Create an admin account and host rooms, teams, and threads over LAN, hostname, public IP, or domain.</div>
+        </button>
+
+        <button class="mode-option" data-mode="join" onclick="VCORE.selectWelcomeMode('join')">
+          <div class="mode-option-title"><span>JOIN</span><span class="status-dot accent"></span></div>
+          <div style="font-size:12px;font-weight:500;">Connect to Remote Host</div>
+          <div class="mode-option-desc">Sign in to another VCORE Host and optionally expose your local folder as an agent in one click.</div>
+        </button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px;">
+        <span class="field-hint">Database: Embedded SQLite (WAL) · No external setup required</span>
+        <button class="btn btn-primary lg" id="welcomeContinueBtn" onclick="VCORE.continueFromWelcome()">Launch Local Workspace</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 2: HOST INITIAL ADMIN SETUP -->
+  <section class="screen auth-screen" id="screen-host-setup">
+    <form class="auth-card" onsubmit="VCORE.submitHostSetup(event)">
+      <div class="auth-brand">
+        <div class="brand-lockup">
+          <img class="vcore-logo-img lg vcore-logo-dark" src="./assets/brand/logo-dark.png" alt="VCORE" />
+          <img class="vcore-logo-img lg vcore-logo-light" src="./assets/brand/logo-light.png" alt="VCORE" />
+          <span style="color:var(--text-muted);font-weight:500;">Initialize Host Server</span>
+        </div>
+        <button type="button" class="btn btn-ghost sm" onclick="VCORE.goScreen('welcome')">Back</button>
+      </div>
+
+      <div>
+        <h1 style="font-size:18px;font-weight:600;letter-spacing:-0.015em;">Create Host Administrator</h1>
+        <p class="field-hint" style="margin-top:3px;">Only required once when starting in multi-user HOST mode. Local mode skips authentication completely.</p>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Admin Username</label><input class="input" id="hsUsername" value="admin" required /></div>
+        <div class="field"><label class="field-label">Display Name</label><input class="input" id="hsDisplay" value="Host Admin" required /></div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Password</label><input class="input" type="password" value="••••••••••••" required /></div>
+        <div class="field"><label class="field-label">Confirm Password</label><input class="input" type="password" value="••••••••••••" required /></div>
+      </div>
+
+      <div class="row-list">
+        <div class="setting-row">
+          <div class="setting-row-info">
+            <div class="setting-row-title">Listen Port &amp; TLS</div>
+            <div class="setting-row-desc mono">https://192.168.1.42:8788 · workstation.local:8788</div>
+          </div>
+          <input class="input sm mono" id="hsPort" style="width:76px;" value="8788" />
+        </div>
+        <div class="setting-row">
+          <div class="setting-row-info">
+            <div class="setting-row-title">Registration Policy</div>
+            <div class="setting-row-desc">Invite-only via 7-day links or allow open LAN sign-up.</div>
+          </div>
+          <select class="select sm"><option>Invite-Only (Recommended)</option><option>Open LAN Sign-up</option></select>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.goScreen('welcome')">Cancel</button>
+        <button type="submit" class="btn btn-primary lg">Create Admin &amp; Start Host</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- SCREEN 3: JOIN / GUEST LOGIN -->
+  <section class="screen auth-screen" id="screen-login">
+    <form class="auth-card" onsubmit="VCORE.submitJoinLogin(event)">
+      <div class="auth-brand">
+        <div class="brand-lockup">
+          <img class="vcore-logo-img lg vcore-logo-dark" src="./assets/brand/logo-dark.png" alt="VCORE" />
+          <img class="vcore-logo-img lg vcore-logo-light" src="./assets/brand/logo-light.png" alt="VCORE" />
+          <span style="color:var(--text-muted);font-weight:500;">Connect to Host</span>
+        </div>
+        <button type="button" class="btn btn-ghost sm" onclick="VCORE.goScreen('welcome')">Back</button>
+      </div>
+
+      <div class="field">
+        <label class="field-label">Saved &amp; Discovered LAN Hosts (mDNS)</label>
+        <div class="saved-host-list">
+          <div class="saved-host-row selected" onclick="document.getElementById('loginHostUrl').value='https://192.168.1.42:8788'">
+            <div><div style="font-size:12.5px;font-weight:500;">Studio Workstation</div><div class="field-hint mono">https://192.168.1.42:8788 · LAN mDNS</div></div>
+            <span class="badge ok">Online</span>
+          </div>
+          <div class="saved-host-row" onclick="document.getElementById('loginHostUrl').value='https://cowork.company.com'">
+            <div><div style="font-size:12.5px;font-weight:500;">Company Production Host</div><div class="field-hint mono">https://cowork.company.com · TLS Verified</div></div>
+            <span class="badge">Saved</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label">Host Address (LAN IP, Hostname, Public IP, or Domain)</label>
+        <input class="input mono" id="loginHostUrl" value="https://192.168.1.42:8788" required />
+        <span class="field-hint">Self-signed LAN fingerprint (TOFU): sha256:9b4e…a21f</span>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Username</label><input class="input" id="loginUsername" value="dito" required /></div>
+        <div class="field"><label class="field-label">Password</label><input class="input" type="password" value="••••••••" required /></div>
+      </div>
+
+      <div class="row-list">
+        <div class="setting-row">
+          <div class="setting-row-info">
+            <div class="setting-row-title">Expose Local Folder as Agent (1-Click)</div>
+            <div class="setting-row-desc">Gives your sessions on this Host full local PTY, Git, and Playwright browser access.</div>
+          </div>
+          <button type="button" class="switch on" onclick="this.classList.toggle('on')"></button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <button type="button" class="btn btn-ghost" onclick="VCORE.selectWelcomeMode('local');VCORE.continueFromWelcome()">Use Local Mode instead</button>
+        <button type="submit" class="btn btn-primary lg">Sign In &amp; Connect</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- SCREEN 4: MAIN DESKTOP HARNESS -->
+  <section class="screen app-shell active" id="screen-app">
+    <header class="titlebar" id="appTitlebar"></header>
+
+    <div class="workspace-row">
+      <aside class="sidebar" id="appSidebar"></aside>
+      <div class="splitter" id="split-sidebar" title="Drag to resize sidebar (double-click to reset)"></div>
+
+      <main class="stage">
+        <!-- CHAT VIEW -->
+        <div class="page-view active" id="page-chat">
+          <div class="chat-main">
+            <div class="chat-topbar">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <img class="assistant-avatar-img sm" id="chatTopAvatar" src="./assets/avatars/coder.jpg" alt="Coder" />
+                <span id="chatTitle" style="font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Rust Server &amp; SQLite WAL Port</span>
+                <span class="badge accent">plan</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="btn btn-ghost sm" id="teamBoardToggleBtn" style="display:none;" onclick="VCORE.toggleTeamBoard()">Activity Board</button>
+                <button class="btn btn-ghost sm" onclick="VCORE.openSettings('providers')">Setup Providers</button>
+                <button class="btn btn-ghost sm" onclick="VCORE.openSettings('users')">Users &amp; Invites</button>
+              </div>
+            </div>
+
+            <!-- NEW SESSION HERO LAUNCHER (VCORE Cowork 24 Assistants + Starter Prompts) -->
+            <div class="hero-launcher" id="heroLauncher">
+              <div class="hero-inner">
+                <div class="hero-selected" id="heroSelectedArea"></div>
+
+                <div class="hero-prompts" id="heroPrompts"></div>
+
+                <div class="assistant-picker-bar">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                    <span style="font-size:12px;font-weight:600;">Choose Assistant (24 Built-in)</span>
+                    <input class="input sm" style="width:200px;" placeholder="Search assistants…" oninput="VCORE.filterHeroAssistants(this.value)" />
+                  </div>
+                  <div class="assistant-strip" id="heroAssistantStrip"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- CHAT STREAM + LEFT MINIMAP & SEARCH RAIL (VCORE Cowork Parity) -->
+            <div class="chat-body-wrap" id="chatBodyWrap">
+              <div class="minimap-rail" title="Thread Minimap &amp; Search">
+                <button class="icon-btn sm" id="minimapSearchBtn" title="Search in this thread" onclick="VCORE.toggleThreadSearch()">
+                  <svg class="svg-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                </button>
+                <div class="minimap-ticks">
+                  <div class="minimap-tick active" title="Jump to User prompt" onclick="VCORE.jumpToMsg('msg-1', this)"></div>
+                  <div class="minimap-tick" title="Jump to Assistant response" onclick="VCORE.jumpToMsg('msg-2', this)"></div>
+                </div>
+              </div>
+
+              <div class="minimap-search-panel" id="threadSearchPanel">
+                <input class="input sm" id="threadSearchInput" style="flex:1;min-width:0;" placeholder="Find in thread…" oninput="VCORE.searchInThread(this.value)" />
+                <span class="field-hint mono" id="threadSearchCount" style="font-size:11px;white-space:nowrap;">0/0</span>
+                <button class="icon-btn sm" title="Close search" onclick="VCORE.toggleThreadSearch()">×</button>
+              </div>
+
+              <div class="chat-scroll" id="chatScroll">
+                <div class="chat-column" id="chatColumn">
+                  <div class="compaction-divider">Compacted 18 earlier messages into checkpoint</div>
+
+                  <div class="msg-wrap" id="msg-1">
+                    <div class="msg-actions">
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Replying to message')">Reply</button>
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Forward to thread…')">Forward</button>
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Forked conversation at this turn')">Fork</button>
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Editing message…')">Edit</button>
+                    </div>
+                    <div class="msg-user">
+                      Review <button class="inline-ref" onclick="VCORE.openPreview('auth.rs')">!crates/vcore-server/src/auth.rs</button> and verify how rotating refresh tokens and the dual browser proxy work in HOST mode. <span class="inline-ref">@coder</span>
+                    </div>
+                  </div>
+
+                  <div class="msg-wrap" id="msg-2">
+                    <div class="msg-actions">
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Replying to message')">Reply</button>
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Forward to thread…')">Forward</button>
+                      <button class="btn btn-ghost xs" onclick="VCORE.showToast('Forked conversation at this turn')">Fork</button>
+                    </div>
+                    <div class="msg-assistant">
+                      <div class="disclosure" onclick="this.classList.toggle('open')">
+                        <button class="disclosure-head"><span>Thought for 2.8s</span></button>
+                        <div class="disclosure-body">1. Checked refresh_tokens family replay invalidation in auth.rs.<br/>2. Verified FramePacer 256 KB ceiling on /ai-cowork/browser/ws.<br/>3. Kept LOCAL_DROP_TOOLS active for non-admin HOST guests.</div>
+                      </div>
+
+                      <div class="tool-list">
+                        <button class="tool-line" onclick="VCORE.openPreview('auth.rs')"><span class="status-dot ok"></span><span class="mono">read_file</span><span>crates/vcore-server/src/auth.rs</span></button>
+                        <button class="tool-line" onclick="VCORE.showToast('grep: 4 matches in vcore-remote')"><span class="status-dot ok"></span><span class="mono">grep</span><span>MAX_BUFFERED_BYTES</span></button>
+                        <button class="tool-line" onclick="VCORE.switchRightTab('terminal')"><span class="status-dot pulsing"></span><span class="mono">terminal</span><span>cargo test -p vcore-server (running 14s · Focus)</span></button>
+                        <button class="tool-line" onclick="VCORE.switchRightTab('browser')"><span class="status-dot ok"></span><span class="mono">browser</span><span>snapshot (Native WebView2)</span></button>
+                      </div>
+
+                      <div class="msg-prose">
+                        <p>Both auth rotation and the dual-lane browser relay are aligned with the VCORE contract:</p>
+                        <ul>
+                          <li><strong>Rotating Refresh Tokens:</strong> Reusing an invalidated token revokes the whole <code>family_id</code> across LAN and remote JOIN clients.</li>
+                          <li><strong>Dual Browser Architecture:</strong> Local sessions render in a native Tauri child WebView2, while Desktop and Linux SSH agent sessions proxy through Rust <code>FramePacer</code> and <code>mediasoup</code> WebRTC.</li>
+                        </ul>
+                      </div>
+
+                      <div class="inline-card">
+                        <div class="inline-card-head">
+                          <span>vcore_render · Network Profile</span>
+                          <span class="badge">Sandboxed</span>
+                        </div>
+                        <div class="inline-card-body">
+                          <div class="field-hint">Select default HOST listener configuration for LAN and domain access:</div>
+                          <div class="inline-card-actions">
+                            <button class="btn btn-secondary sm" onclick="VCORE.showToast('Applied: Public Domain (Reverse Proxy)')">Public Domain (Reverse Proxy)</button>
+                            <button class="btn btn-primary sm" onclick="VCORE.showToast('Applied: LAN Auto-TLS + mDNS')">LAN Auto-TLS + mDNS</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="inline-card" id="questionCard">
+                        <div class="inline-card-head">
+                          <span>Question · Host Discovery</span>
+                          <span class="badge warn">Awaiting answer</span>
+                        </div>
+                        <div class="inline-card-body">
+                          <div class="field-hint">Broadcast mDNS (<code>_vcore-cowork._tcp.local</code>) automatically when switching to HOST mode?</div>
+                          <div class="inline-card-actions">
+                            <button class="btn btn-secondary sm" onclick="VCORE.answerQuestion('Manual IP only')">Manual IP only</button>
+                            <button class="btn btn-primary sm" onclick="VCORE.answerQuestion('Yes, broadcast on LAN')">Yes, broadcast on LAN</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TEAM ACTIVITY BOARD KANBAN VIEW -->
+            <div class="team-board" id="teamBoard">
+              <div class="team-lane">
+                <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12.5px;">
+                  <img class="assistant-avatar-img sm" src="./assets/avatars/coder.jpg" alt="Coder" />
+                  <span>@coder (Leader)</span>
+                </div>
+                <div class="team-task-card">
+                  <div style="display:flex;justify-content:space-between;"><strong>Port auth &amp; SQLite WAL</strong><span class="badge accent">in_progress</span></div>
+                  <div class="field-hint">Verify rotating refresh token family replay guard.</div>
+                </div>
+                <div class="team-task-card">
+                  <div style="display:flex;justify-content:space-between;"><strong>FramePacer 256KB</strong><span class="badge ok">completed</span></div>
+                  <div class="field-hint">Latest-wins drop verified on WS proxy.</div>
+                </div>
+              </div>
+              <div class="team-lane">
+                <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12.5px;">
+                  <img class="assistant-avatar-img sm" src="./assets/avatars/beautiful-mermaid.jpg" alt="Mermaid" />
+                  <span>@beautiful-mermaid</span>
+                </div>
+                <div class="team-task-card">
+                  <div style="display:flex;justify-content:space-between;"><strong>HOST/JOIN Sequence</strong><span class="badge">pending</span></div>
+                  <div class="field-hint">Generate WebRTC + mDNS handshake diagram.</div>
+                </div>
+              </div>
+              <div class="team-lane">
+                <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12.5px;">
+                  <img class="assistant-avatar-img sm" src="./assets/avatars/ui-ux-pro-max.jpg" alt="UI/UX" />
+                  <span>@ui-ux-pro-max</span>
+                </div>
+                <div class="team-task-card">
+                  <div style="display:flex;justify-content:space-between;"><strong>Terminal Run Task UX</strong><span class="badge ok">completed</span></div>
+                  <div class="field-hint">Shell profiles + .vcore/tasks.json picker.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="composer-dock">
+              <div class="composer-column">
+                <div class="popover-menu" id="composerPopover"></div>
+
+                <div class="composer-stack">
+                  <div class="composer-status-dock" id="planStrip">
+                    <div class="composer-status-group">
+                      <span class="status-dot ok"></span>
+                      <span>2 files (<span style="color:var(--diff-add-fg)">+42</span> <span style="color:var(--diff-del-fg)">-11</span>)</span>
+                      <button class="btn btn-ghost xs" onclick="VCORE.openPreview('diff')">Diff</button>
+                      <span style="color:var(--border-strong);">|</span>
+                      <span class="status-dot pulsing"></span>
+                      <span class="mono" style="font-size:11.5px;color:var(--text-muted);">cargo test · 14s</span>
+                      <button class="btn btn-ghost xs" style="color:var(--error);" onclick="VCORE.showToast('Stopped background process')">Stop</button>
+                    </div>
+                    <div class="composer-status-group">
+                      <button class="btn btn-secondary xs" onclick="VCORE.showToast('Reverted checkpoint')">Undo</button>
+                      <button class="btn btn-primary xs" onclick="document.getElementById('planStrip').style.display='none';document.getElementById('modeSelect').value='agent';VCORE.showToast('Plan approved — Agent mode active')">Approve Plan</button>
+                    </div>
+                  </div>
+
+                  <div class="composer-box-clean">
+                    <textarea class="composer-textarea" id="composerInput" placeholder="Ask anything… Type / for commands, @ for assistants, ! for workspace files" oninput="VCORE.handleInput(this.value)" onkeydown="if(event.key==='Enter' &amp;&amp; !event.shiftKey){event.preventDefault();VCORE.sendMessage();}"></textarea>
+                    <div class="composer-bar-clean">
+                      <div class="composer-left-clean">
+                        <button class="icon-btn sm" title="Attach, Commands (/), Mentions (@), Files (!), Skills &amp; MCP" onclick="VCORE.toggleComposerPlus()">
+                          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                        </button>
+                        <select class="pill-select" onchange="VCORE.showToast('Model: ' + this.value)">
+                          <option>Claude Sonnet 4.6</option>
+                          <option>GPT-5.3 Codex</option>
+                          <option>Gemini 3.1 Pro</option>
+                          <option>Orchestrator</option>
+                          <option>ACP · agy</option>
+                        </select>
+                        <select class="pill-select" onchange="VCORE.showToast('Thinking: ' + this.value)">
+                          <option>Medium</option>
+                          <option>High</option>
+                          <option>Low</option>
+                        </select>
+                        <select class="pill-select" id="modeSelect" onchange="VCORE.showToast('Mode: ' + this.value)">
+                          <option value="plan">Plan</option>
+                          <option value="agent">Agent</option>
+                          <option value="ask">Ask</option>
+                        </select>
+                        <select class="pill-select" onchange="VCORE.showToast('Permissions: ' + this.value)">
+                          <option value="ask">Ask perms</option>
+                          <option value="allow">Allow all</option>
+                          <option value="deny">Read-only</option>
+                        </select>
+                      </div>
+                      <div class="composer-right-clean">
+                        <button class="btn btn-ghost xs" onclick="VCORE.toggleComposerPlus()">Skills 3 · MCP 2</button>
+                        <button class="send-circle-btn" title="Send message (Enter)" onclick="VCORE.sendMessage()">
+                          <svg class="svg-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="splitter hidden" id="split-preview" title="Drag to resize preview (double-click to reset)"></div>
+          <!-- SIBLING PREVIEW COLUMN -->
+          <aside class="preview-col hidden" id="previewCol">
+            <div class="panel-tabs" id="previewTabs">
+              <div class="panel-tabs-scroll">
+                <button class="panel-tab active" data-key="auth.rs" onclick="VCORE.openPreview('auth.rs')">auth.rs</button>
+                <button class="panel-tab" data-key="diff" onclick="VCORE.openPreview('diff')">Diff</button>
+                <button class="panel-tab" data-key="office" onclick="VCORE.openPreview('office')">Q4-Arch.docx</button>
+              </div>
+              <button class="btn btn-ghost xs" style="flex-shrink:0;" onclick="VCORE.showToast('Opened in native Tauri WebviewWindow')">Pop out</button>
+            </div>
+            <div class="code-view" id="previewContent"></div>
+          </aside>
+        </div>
+
+        <!-- OTHER PAGES (Rendered dynamically by app.js) -->
+        <div class="page-view" id="page-settings"></div>
+        <div class="page-view" id="page-assistants"></div>
+        <div class="page-view" id="page-teams"></div>
+        <div class="page-view" id="page-files"></div>
+        <div class="page-view" id="page-skills"></div>
+        <div class="page-view" id="page-mcp"></div>
+        <div class="page-view" id="page-agents"></div>
+        <div class="page-view" id="page-workflows"></div>
+        <div class="page-view" id="page-artifacts"></div>
+        <div class="page-view" id="page-rooms"></div>
+        <div class="page-view" id="page-automation"></div>
+      </main>
+
+      <div class="splitter" id="split-right" title="Drag to resize context panel (double-click to reset)"></div>
+      <!-- OPENCHAMBER RIGHT CONTEXT PANEL (ALL 10 SURFACES) -->
+      <aside class="right-panel" id="rightPanel">
+        <div class="rp-header">
+          <span id="rpTitle">Terminal &amp; Run Task</span>
+          <button class="icon-btn" onclick="VCORE.toggleRightPanel()" title="Collapse Panel">×</button>
+        </div>
+
+        <div class="rp-body" id="rp-context">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>34.2k / 200k tokens (17%)</strong><button class="btn btn-secondary sm" onclick="VCORE.showToast('Compacted checkpoint')">/compact</button></div>
+          <div style="height:8px;border-radius:99px;background:var(--bg);border:1px solid var(--border);overflow:hidden;display:flex;">
+            <div style="width:7%;background:var(--accent);"></div>
+            <div style="width:6%;background:var(--info);"></div>
+            <div style="width:4%;background:var(--success);"></div>
+          </div>
+          <div class="row-list">
+            <div class="setting-row"><span>Stable System Overhead</span><span class="mono">12,419 tok (98% cached)</span></div>
+            <div class="setting-row"><span>Tool Outputs (Shelled)</span><span class="mono">11,840 tok</span></div>
+            <div class="setting-row"><span>Conversation Turns</span><span class="mono">9,941 tok</span></div>
+          </div>
+        </div>
+
+        <div class="rp-body" id="rp-explorer">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><span class="field-hint">FS Watcher active (notify)</span><button class="btn btn-ghost sm" onclick="VCORE.showToast('Revealed in OS Explorer')">Reveal</button></div>
+          <div class="mono" style="font-size:12px;display:flex;flex-direction:column;gap:4px;">
+            <div>crates/</div>
+            <div style="padding-left:14px;">vcore-server/src/</div>
+            <button class="sb-row" style="padding-left:28px;" onclick="VCORE.openPreview('auth.rs')">auth.rs</button>
+            <button class="sb-row" style="padding-left:28px;" onclick="VCORE.showToast('Opened gateway.rs')">gateway.rs</button>
+            <div style="padding-left:14px;color:var(--text-muted);">vcore-db/</div>
+            <div style="padding-left:14px;color:var(--text-muted);">vcore-remote/</div>
+            <div style="color:var(--text-dim);">target/ (ignored)</div>
+          </div>
+        </div>
+
+        <div class="rp-body" id="rp-search">
+          <input class="input sm mono" placeholder="Ripgrep regex across workspace…" value="MAX_BUFFERED_BYTES" oninput="VCORE.showToast('Ripgrep searching: ' + this.value)" />
+          <div class="row-list">
+            <button class="setting-row" style="width:100%;text-align:left;" onclick="VCORE.openPreview('auth.rs')">
+              <div class="setting-row-info"><div class="setting-row-title mono">crates/vcore-remote/src/pacer.rs:42</div><div class="setting-row-desc mono">const MAX_BUFFERED_BYTES: usize = 256 * 1024;</div></div>
+            </button>
+            <button class="setting-row" style="width:100%;text-align:left;" onclick="VCORE.openPreview('diff')">
+              <div class="setting-row-info"><div class="setting-row-title mono">crates/vcore-server/src/ws.rs:118</div><div class="setting-row-desc mono">if queued &gt; MAX_BUFFERED_BYTES { drop_oldest(); }</div></div>
+            </button>
+          </div>
+        </div>
+
+        <div class="rp-body" id="rp-git">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>main</strong><div style="display:flex;gap:4px;"><button class="btn btn-secondary sm" onclick="VCORE.showToast('Pulled origin/main')">Pull</button><button class="btn btn-primary sm" onclick="VCORE.showToast('Committed 2 staged files')">Commit</button></div></div>
+          <button class="sb-row" onclick="VCORE.openPreview('diff')"><span class="sb-row-text mono">M crates/vcore-server/src/auth.rs</span><span class="badge ok">+42</span></button>
+          <button class="sb-row"><span class="sb-row-text mono">A crates/vcore-db/migrations/001.sql</span><span class="badge">new</span></button>
+          <svg width="100%" height="84" style="background:var(--bg-code);border:1px solid var(--border);border-radius:6px;padding:6px;">
+            <line x1="16" y1="14" x2="16" y2="70" stroke="var(--accent)" stroke-width="1.8"/>
+            <circle cx="16" cy="14" r="3.5" fill="var(--accent)"/><text x="34" y="18" fill="var(--text)" font-size="11">feat: rotating refresh family guard</text>
+            <circle cx="16" cy="40" r="3.5" fill="var(--accent)"/><text x="34" y="44" fill="var(--text-muted)" font-size="11">chore: sqlite wal partial indexes</text>
+            <circle cx="16" cy="66" r="3.5" fill="var(--success)"/><text x="34" y="70" fill="var(--text-muted)" font-size="11">init: vcore desktop workspace</text>
+          </svg>
+        </div>
+
+        <div class="rp-body" id="rp-knowledge">
+          <div class="segmented" style="display:grid;grid-template-columns:1fr 1fr 1fr;"><button class="seg-item active">Plans</button><button class="seg-item">Todos (4)</button><button class="seg-item">Notes (2)</button></div>
+          <div class="surface-card">
+            <div class="surface-card-head"><span>Dual Browser + Host Isolation</span><span class="badge accent">Active</span></div>
+            <div class="field-hint" style="line-height:1.55;">1. Mount Tauri Child WebView2 for local browsing.<br/>2. Preserve FramePacer WS + mediasoup RTC for Agent/Linux browsers.<br/>3. Enforce LOCAL_DROP_TOOLS for non-admin HOST guests.</div>
+          </div>
+        </div>
+
+        <div class="rp-body" id="rp-memory">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Memory &amp; Instructions</strong><button class="btn btn-ghost sm" onclick="VCORE.toggleSwitch('allSessionsMemory')">All Sessions</button></div>
+          <div class="row-list">
+            <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title mono">AGENTS.md (Project)</div><div class="setting-row-desc">Rust workspace conventions &amp; SQLite WAL rules.</div></div><span class="badge ok">Active</span></div>
+            <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title mono">preferences.md</div><div class="setting-row-desc">Cobalt Blue OpenChamber layout, zero AI slop.</div></div><span class="badge">User</span></div>
+          </div>
+        </div>
+
+        <div class="rp-body" id="rp-browser">
+          <div class="segmented" style="display:grid;grid-template-columns:1fr 1fr;">
+            <button class="seg-item active" id="laneNativeBtn" onclick="VCORE.setBrowserLane('native')">Internal Browser</button>
+            <button class="seg-item" id="laneAgentBtn" onclick="VCORE.setBrowserLane('agent')">Agent / Linux Browser</button>
+          </div>
+
+          <div id="browserLaneNative" style="display:flex;flex-direction:column;gap:10px;flex:1;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="badge ok">Native Child WebView2</span>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+                <input type="checkbox" checked onchange="VCORE.showToast('AI CDP bridge ' + (this.checked ? 'enabled' : 'disabled'))" /> AI CDP Bridge
+              </label>
+            </div>
+            <div class="browser-box">
+              <div class="browser-tabstrip">
+                <div class="browser-tab active">localhost:5173</div>
+                <div class="browser-tab">docs.rs/tauri</div>
+              </div>
+              <div class="browser-bar">
+                <input class="input sm mono" style="flex:1;" value="http://localhost:5173/dashboard" onkeydown="if(event.key==='Enter')VCORE.showToast('Navigated WebView2 to ' + this.value)" />
+                <button class="btn btn-secondary sm" onclick="VCORE.showToast('Opened DevTools')">DevTools</button>
+              </div>
+              <div class="browser-viewport">
+                <strong style="font-size:13px;">Internal Desktop Browser</strong>
+                <p class="field-hint">Rendered directly by OS WebView2 inside Tauri — zero JPEG/VP8 encoding overhead, native clipboard and audio, plus optional loopback CDP collaboration with the AI browser tool.</p>
+              </div>
+            </div>
+          </div>
+
+          <div id="browserLaneAgent" style="display:none;flex-direction:column;gap:10px;flex:1;">
+            <select class="select sm" style="width:100%;" onchange="VCORE.showToast('Remote browser target: ' + this.value)">
+              <option>Linux SSH · prod-api-01 (Xvfb + Patchright)</option>
+              <option>Desktop EXE · studio-win11 (Stealth Chrome)</option>
+              <option>Server Headless · workspace:// virtual origin</option>
+            </select>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="badge info">WebRTC · 30fps · 1.8 Mbps</span>
+              <span class="badge">Profile: staging</span>
+            </div>
+            <div class="browser-box">
+              <div class="browser-tabstrip">
+                <div class="browser-tab active">127.0.0.1:8080/admin</div>
+                <div class="browser-tab">workspace://index.html</div>
+              </div>
+              <div class="browser-bar">
+                <input class="input sm mono" style="flex:1;" value="http://127.0.0.1:8080/admin/health" />
+                <button class="btn btn-secondary sm" onclick="VCORE.showToast('Toggled RTC / JPEG stream')">RTC</button>
+              </div>
+              <div class="browser-viewport">
+                <strong style="font-size:13px;">Remote Agent Browser Stream</strong>
+                <p class="field-hint">Proxied via Rust FramePacer (256 KB budget) and mediasoup VP8/Opus relay. Reaches private localhost services on the remote Desktop or Linux SSH machine with encrypted storageState.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rp-body" id="rp-workflows">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Active Workflows</strong><button class="btn btn-secondary sm" onclick="VCORE.openPage('workflows')">Open Editor</button></div>
+          <div class="row-list">
+            <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title"><span class="status-dot ok"></span> Daily Staging Health</div><div class="setting-row-desc">Last run 12m ago · 3/3 nodes passed</div></div><button class="btn btn-ghost sm" onclick="VCORE.showToast('Re-ran workflow')">Run</button></div>
+          </div>
+        </div>
+
+        <div class="rp-body active" id="rp-terminal"></div>
+
+        <div class="rp-body" id="rp-studio">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>HyperFrames Motion Studio</strong><button class="btn btn-primary sm" onclick="VCORE.showToast('Exporting 1080p MP4 via motion_render…')">Export MP4</button></div>
+          <div class="surface-card">
+            <div class="surface-card-head"><span>motion/launch-teaser/index.html</span><span class="badge">60fps · 10.0s</span></div>
+            <div class="field-hint">Timeline tracks: Title Fade (0–2.4s), Code Diff Zoom (2.4–7.0s), Outro (7.0–10.0s).</div>
+          </div>
+        </div>
+      </aside>
+
+      <aside class="right-rail" id="rightRail"></aside>
+    </div>
+
+    <!-- DOCKED DESKTOP STATUS BAR & FLOW SWITCHER (ZERO OVERLAP) -->
+    <footer class="mockup-flow-bar">
+      <div class="mockup-flow-group">
+        <span style="padding:0 6px 0 2px;">Flows:</span>
+        <button class="mockup-flow-btn active" data-scr="app" onclick="VCORE.state.chatMode='stream';VCORE.goScreen('app')">Chat</button>
+        <button class="mockup-flow-btn" data-scr="app" data-chatmode="hero" onclick="VCORE.openNewSessionFlow()">New Session</button>
+        <button class="mockup-flow-btn" data-scr="welcome" onclick="VCORE.goScreen('welcome')">Welcome</button>
+        <button class="mockup-flow-btn" data-scr="host-setup" onclick="VCORE.goScreen('host-setup')">Host Setup</button>
+        <button class="mockup-flow-btn" data-scr="login" onclick="VCORE.goScreen('login')">Join Login</button>
+      </div>
+      <div class="mockup-flow-group" style="gap:10px;">
+        <span>SQLite WAL · Ready</span>
+        <span>v0.1.0</span>
+      </div>
+    </footer>
+  </section>
+
+  <!-- MODALS -->
+  <div class="modal-overlay" id="taskInputModal" onclick="if(event.target===this)VCORE.closeModal('taskInputModal')">
+    <form class="modal-card" onsubmit="VCORE.confirmTaskInput(event)">
+      <div class="modal-head"><span class="modal-title" id="taskInputTitle">Task Input</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('taskInputModal')">×</button></div>
+      <div class="field"><label class="field-label" id="taskInputLabel">Parameter</label><input class="input mono" id="taskInputVal" required /></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.closeModal('taskInputModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Run Task</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="addProviderModal" onclick="if(event.target===this)VCORE.closeModal('addProviderModal')">
+    <form class="modal-card" onsubmit="VCORE.addProvider(event)">
+      <div class="modal-head"><span class="modal-title">Add AI Provider / Backend</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('addProviderModal')">×</button></div>
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Backend Name</label><input class="input" id="npName" placeholder="e.g. Claude Production" required /></div>
+        <div class="field"><label class="field-label">Provider Type</label>
+          <select class="select" id="npType">
+            <option value="anthropic">Anthropic (Messages)</option>
+            <option value="openai">OpenAI (Chat / Responses)</option>
+            <option value="openai_codex">OpenAI Codex (OAuth)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="azure_openai">Azure OpenAI</option>
+            <option value="orchestrator">Orchestrator (Multi-Model)</option>
+            <option value="custom">Custom / Ollama</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Model ID</label><input class="input mono" id="npModel" placeholder="claude-sonnet-4-6" required /></div>
+        <div class="field"><label class="field-label">Thinking Profile</label>
+          <select class="select" id="npProfile">
+            <option value="anthropic-thinking">anthropic-thinking</option>
+            <option value="responses-reasoning">responses-reasoning</option>
+            <option value="gemini">gemini</option>
+            <option value="enable-thinking">enable-thinking</option>
+          </select>
+        </div>
+      </div>
+      <div class="field"><label class="field-label">Base URL (optional)</label><input class="input mono" placeholder="https://api.anthropic.com" /></div>
+      <div class="field"><label class="field-label">API Key / OAuth Credential</label><input class="input" type="password" placeholder="Stored AES-256-GCM + OS Keyring" /></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.closeModal('addProviderModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Backend</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="addUserModal" onclick="if(event.target===this)VCORE.closeModal('addUserModal')">
+    <form class="modal-card" onsubmit="VCORE.addUser(event)">
+      <div class="modal-head"><span class="modal-title">Add User Account</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('addUserModal')">×</button></div>
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Username</label><input class="input mono" id="nuUsername" placeholder="sari" required /></div>
+        <div class="field"><label class="field-label">Display Name</label><input class="input" id="nuDisplay" placeholder="Sari Kusuma" /></div>
+      </div>
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Role</label><select class="select" id="nuRole"><option value="Member">Member</option><option value="Admin">Admin</option></select></div>
+        <div class="field"><label class="field-label">Initial Password</label><input class="input" type="password" placeholder="••••••••" required /></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.closeModal('addUserModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create Account</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="createInviteModal" onclick="if(event.target===this)VCORE.closeModal('createInviteModal')">
+    <form class="modal-card" onsubmit="VCORE.createInvite(event)">
+      <div class="modal-head"><span class="modal-title">Create 7-Day Invite Link</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('createInviteModal')">×</button></div>
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Invite Kind</label><select class="select" id="niKind"><option value="TEAM">TEAM</option><option value="ROOM">ROOM</option></select></div>
+        <div class="field"><label class="field-label">Target Name</label><input class="input" id="niTarget" value="Engineering Team" /></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.closeModal('createInviteModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Generate One-Time Link</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="addCredModal" onclick="if(event.target===this)VCORE.closeModal('addCredModal')">
+    <form class="modal-card" onsubmit="VCORE.addCredential(event)">
+      <div class="modal-head"><span class="modal-title">Add Vault Credential</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('addCredModal')">×</button></div>
+      <div class="field"><label class="field-label">Code (used as {cred.code.token})</label><input class="input mono" id="ncCode" placeholder="cloudflare_api" required /></div>
+      <div class="field"><label class="field-label">Allowed Hosts (Host Pinning)</label><input class="input mono" id="ncHosts" placeholder="api.cloudflare.com" /></div>
+      <div class="field"><label class="field-label">Secret Value</label><input class="input" type="password" placeholder="Encrypted AES-256-GCM" required /></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.closeModal('addCredModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Credential</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="addAgentModal" onclick="if(event.target===this)VCORE.closeModal('addAgentModal')">
+    <form class="modal-card" onsubmit="VCORE.addAgent(event)">
+      <div class="modal-head"><span class="modal-title">Pair Remote Agent</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('addAgentModal')">×</button></div>
+      <div class="form-grid-2">
+        <div class="field"><label class="field-label">Agent Name</label><input class="input" id="naName" placeholder="staging-linux-02" required /></div>
+        <div class="field"><label class="field-label">Transport</label><select class="select" id="naKind"><option value="Linux SSH">Linux SSH (SFTP + Tunnel)</option><option value="Desktop EXE">Desktop EXE (LAN HTTPS)</option></select></div>
+      </div>
+      <div class="field"><label class="field-label">Host / Endpoint</label><input class="input mono" id="naTarget" placeholder="ubuntu@10.10.4.25:22" required /></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="VCORE.closeModal('addAgentModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Pair &amp; Deploy</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="workspaceModal" onclick="if(event.target===this)VCORE.closeModal('workspaceModal')">
+    <div class="modal-card">
+      <div class="modal-head"><span class="modal-title">Switch Workspace Target</span><button type="button" class="icon-btn" onclick="VCORE.closeModal('workspaceModal')">×</button></div>
+      <div class="row-list">
+        <button class="setting-row" style="width:100%;text-align:left;" onclick="VCORE.setWorkspace('Local · C:\\Projects\\VCORE DESKTOP', 'native')">
+          <div class="setting-row-info"><div class="setting-row-title">Local · VCORE DESKTOP</div><div class="setting-row-desc">Native portable-pty, Git, Internal WebView2 Browser</div></div>
+          <span class="badge ok">Local</span>
+        </button>
+        <button class="setting-row" style="width:100%;text-align:left;" onclick="VCORE.setWorkspace('Linux SSH · prod-api-01 (/srv/app)', 'agent')">
+          <div class="setting-row-info"><div class="setting-row-title">Linux SSH · prod-api-01</div><div class="setting-row-desc">SSH tunnel + Remote Playwright (Xvfb) Browser</div></div>
+          <span class="badge info">SSH</span>
+        </button>
+        <button class="setting-row" style="width:100%;text-align:left;" onclick="VCORE.setWorkspace('Desktop EXE · studio-win11 (D:\\Work)', 'agent')">
+          <div class="setting-row-info"><div class="setting-row-title">Desktop EXE · studio-win11</div><div class="setting-row-desc">LAN HTTPS + Stealth Chrome Browser</div></div>
+          <span class="badge">LAN</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="cmdModal" onclick="if(event.target===this)VCORE.closeModal('cmdModal')">
+    <div class="modal-card" style="padding:12px;">
+      <input class="input" id="cmdInput" placeholder="Search pages, modes, actions…" oninput="VCORE.filterCommands(this.value)" />
+      <div id="cmdList" style="display:flex;flex-direction:column;gap:2px;">
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.openNewSessionFlow()"><span>New Session (24 Assistants Launcher)</span><span class="kbd">New</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.switchRightTab('terminal')"><span>Open Terminal &amp; Run Task</span><span class="kbd">PTY</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.openSettings('providers')"><span>Setup AI Providers &amp; Backends</span><span class="kbd">Settings</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.openSettings('users')"><span>Manage Users &amp; Invite Links</span><span class="kbd">Users</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.openSettings('network')"><span>Switch Mode (LOCAL / HOST / JOIN)</span><span class="kbd">Mode</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.switchRightTab('browser');VCORE.setBrowserLane('native')"><span>Open Internal Desktop Browser</span><span class="kbd">WebView2</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.switchRightTab('browser');VCORE.setBrowserLane('agent')"><span>Open Agent / Linux Remote Browser</span><span class="kbd">RTC</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.goScreen('host-setup')"><span>Preview: HOST Initial Admin Setup</span><span class="kbd">Flow</span></button>
+        <button class="popover-item" onclick="VCORE.closeModal('cmdModal');VCORE.goScreen('login')"><span>Preview: JOIN / Guest Login</span><span class="kbd">Flow</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

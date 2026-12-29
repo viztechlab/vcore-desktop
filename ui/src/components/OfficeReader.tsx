@@ -1,0 +1,222 @@
+/// <reference types="vite/client" />
+import { useEffect, useRef, useState } from 'react';
+import type { WorkBook } from '@e965/xlsx';
+
+type Slide = { lines: string[]; images: string[] };
+
+async function slides(file: File) {
+  const zip = await (await import('jszip')).default.loadAsync(file);
+  const xml = async (path: string) =>
+    new DOMParser().parseFromString((await zip.file(path)?.async('string')) || '<empty/>', 'application/xml');
+  const items = Object.keys(zip.files)
+    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  if (!items.length) throw Error('No slides found');
+  return Promise.all(
+    items.map(async (path) => {
+      const doc = await xml(path);
+      const rel = await xml(path.replace('slides/', 'slides/_rels/') + '.rels');
+      const lines = Array.from(
+        doc.getElementsByTagNameNS('*', 'p'),
+        (p) => p.textContent?.trim() || '',
+      ).filter(Boolean);
+      const images: string[] = [];
+      for (const node of Array.from(rel.getElementsByTagName('Relationship'))) {
+        const target = node.getAttribute('Target') ?? '';
+        if (!/^\.\.\/media\/[^/]+\.(png|jpe?g|gif|webp)$/i.test(target)) continue;
+        const data = await zip.file(target.replace('../', 'ppt/'))?.async('base64');
+        if (data) images.push('data:image/' + target.split('.').pop() + ';base64,' + data);
+      }
+      return { lines, images };
+    }),
+  );
+}
+
+export default function OfficeReader({ file }: { file: File }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [book, setBook] = useState<WorkBook>();
+  const [sheet, setSheet] = useState(0);
+  const [deck, setDeck] = useState<Slide[]>();
+  const [message, setMessage] = useState('Rendering document…');
+  const [rows, setRows] = useState<string[][]>([]);
+  const [more, setMore] = useState(false);
+  const [page, setPage] = useState(0);
+  const [outline, setOutline] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function open() {
+      if (/\.docx$/i.test(file.name)) {
+        const { renderAsync } = await import('docx-preview');
+        const container = document.createElement('div');
+        await renderAsync(file, container, undefined, {
+          ignoreWidth: true,
+          ignoreHeight: true,
+          useBase64URL: true,
+          renderAltChunks: false,
+        });
+        if (!active || !host.current) return;
+        const frame = document.createElement('iframe');
+        frame.setAttribute('sandbox', '');
+        frame.title = file.name;
+        frame.style.cssText = 'width:100%;height:100%;border:0;background:white';
+        frame.srcdoc =
+          '<meta http-equiv="Content-Security-Policy" content="default-src ' +
+          "'none'; img-src data:; font-src data:; style-src 'unsafe-inline'" +
+          '"><style>body{margin:0}.docx-wrapper{padding:8px!important}.docx-wrapper section.docx{width:100%!important;box-sizing:border-box;padding:6%!important}img{max-width:100%}</style>' +
+          container.innerHTML;
+        host.current.replaceChildren(frame);
+      } else if (/\.pptx$/i.test(file.name)) {
+        if (outline) {
+          const result = await slides(file);
+          if (active) setDeck(result);
+        } else {
+          // Keep slide markup and scripts away from the desktop origin and IPC.
+          const { default: script } = await import('pptx-preview/dist/pptx-preview.umd.js?raw');
+          if (!active || !host.current) return;
+          const frame = document.createElement('iframe');
+          frame.setAttribute('sandbox', 'allow-scripts');
+          frame.title = file.name;
+          frame.style.cssText = 'width:100%;height:100%;border:0';
+          frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+            <style>body{margin:0;background:#444}#slides{width:960px;transform-origin:0 0}</style>
+            <div id="slides"></div><script>${script.replace(/<\/script/gi, '<\\/script')}</script>
+            <script>
+              const slides=document.getElementById('slides');
+              function fit(){slides.style.zoom=Math.min(1,innerWidth/960)}
+              addEventListener('resize',fit);fit();
+              addEventListener('message',async e=>{
+                if(e.source!==parent)return;
+                try {await pptxPreview.init(slides,{width:960,height:540}).preview(await e.data.arrayBuffer());fit()}
+                catch {e.ports[0].postMessage('outline')}
+              });
+            </script>`;
+          frame.onload = () => {
+            frame.onload = null;
+            const { port1, port2 } = new MessageChannel();
+            port1.onmessage = () => {
+              if (active) setOutline(true);
+              port1.close();
+            };
+            frame.contentWindow?.postMessage(file, '*', [port2]);
+          };
+          host.current.replaceChildren(frame);
+        }
+      } else if (/\.(xlsx?|xlsm|ods)$/i.test(file.name)) {
+        const xlsx = await import('@e965/xlsx');
+        const workbook = xlsx.read(await file.arrayBuffer(), { cellHTML: false });
+        if (active) setBook(workbook);
+      } else throw Error('This format needs the Office runtime for viewing.');
+      if (active) setMessage('');
+    }
+    open().catch((e) => {
+      if (active) setMessage(String(e));
+    });
+    return () => {
+      active = false;
+    };
+  }, [file, outline]);
+
+  useEffect(() => {
+    if (!book) return;
+    let active = true;
+    import('@e965/xlsx').then(({ utils }) => {
+      if (!active) return;
+      const ws = book.Sheets[book.SheetNames[sheet]];
+      const range = utils.decode_range(ws['!ref'] || 'A1');
+      const start = page * 200;
+      const end = Math.min(range.e.r, start + 199);
+      setMore(range.e.r > end);
+      setRows(
+        Array.from({ length: Math.max(0, end - start + 1) }, (_, r) =>
+          Array.from({ length: Math.min(range.e.c + 1, 256) }, (_, c) =>
+            utils.format_cell(ws[utils.encode_cell({ r: r + start, c })]),
+          ),
+        ),
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [book, sheet, page]);
+
+  return (
+    <>
+      {/\.pptx$/i.test(file.name) && !outline && (
+        <button className="preview-action self-end mr-2" onClick={() => setOutline(true)}>
+          Show slide outline
+        </button>
+      )}
+      {message && <p className="text-xs p-4 text-[var(--text-muted)]">{message}</p>}
+      <div ref={host} className={book || deck ? 'hidden' : 'flex-1 min-h-0'} />
+      {book && (
+        <>
+          <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg)]">
+            <table className="text-xs border-separate border-spacing-0 whitespace-pre">
+              <tbody>
+                {rows.map((values, i) => (
+                  <tr key={i}>
+                    <th className="sticky left-0 px-2 bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                      {page * 200 + i + 1}
+                    </th>
+                    {values.map((v, j) => (
+                      <td
+                        key={j}
+                        title={v}
+                        className="px-2 py-1 border-r border-b max-w-80 truncate min-w-16"
+                      >
+                        {v}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex gap-2 overflow-auto px-2 py-2 border-t text-xs">
+            <button disabled={!page} onClick={() => setPage(page - 1)}>
+              ←
+            </button>
+            <button disabled={!more} onClick={() => setPage(page + 1)}>
+              →
+            </button>
+            {book.SheetNames.map((n, i) => (
+              <button
+                key={n}
+                className="rounded-md px-2 py-1 whitespace-nowrap aria-pressed:bg-[var(--accent-soft)]"
+                aria-pressed={i === sheet}
+                onClick={() => {
+                  setSheet(i);
+                  setPage(0);
+                }}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {deck && (
+        <div className="overflow-auto p-3 space-y-4 bg-[var(--bg)]">
+          {deck.map((s, i) => (
+            <article key={i}>
+              <div className="mb-1 text-xs text-[var(--text-muted)]">
+                Slide {i + 1} / {deck.length}
+              </div>
+              <div className="rounded-lg p-6 min-h-44 bg-white text-zinc-800 space-y-2 text-sm break-words">
+                {s.lines.map((line, j) => (
+                  <p key={j} className={j === 0 ? 'font-semibold text-lg' : ''}>
+                    {line}
+                  </p>
+                ))}
+                {s.images.map((url, j) => (
+                  <img key={j} className="max-w-full max-h-72 object-contain" src={url} />
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,917 @@
+@import "tailwindcss";
+
+@layer base {
+  /* Tailwind v4 preflight leaves border-color at currentColor, so divide-y and any plain
+     `border` drew bright text-coloured lines. Default to the hairline divider token instead. */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border-muted);
+  }
+
+  /* Text fields: every boxed input shares one visible fill, edge, hover and focus
+     treatment so form fields read as editable boxes against panels and modals.
+     Only fields that opted into the `border` utility are affected; borderless inline
+     editors (chat composer, search bars) keep their wrapper-driven look. */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--input-placeholder);
+    opacity: 1;
+  }
+
+  :is(input, textarea, select).border:not(.border-0):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]) {
+    background-color: var(--input-bg);
+    border-color: var(--input-border);
+    color: var(--text);
+    transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  }
+
+  :is(input, textarea, select).border:not(.border-0):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):hover:not(:disabled):not(:focus) {
+    background-color: var(--input-bg-hover);
+    border-color: var(--input-border-hover);
+  }
+
+  :is(input, textarea, select).border:not(.border-0):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):focus {
+    border-color: var(--input-border-focus);
+    box-shadow: 0 0 0 3px var(--input-ring);
+    outline: none;
+  }
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #131314;
+  --bg-sidebar: #0e0e10;
+  --bg-subtle: #18191c;
+  --bg-elevated: #202126;
+  --bg-popover: #24262b;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-user-msg: #1e2025;
+  --bg-code: #101113;
+  --input-bg: #141518;
+  --input-bg-hover: #17181c;
+  --input-border: #3d414b;
+  --input-border-hover: #565b68;
+  --input-border-focus: #8e94a3;
+  --input-placeholder: #7e8494;
+  --input-ring: rgba(255, 255, 255, 0.09);
+  --text: #e4e4e7;
+  --text-muted: #9ca3af;
+  --text-dim: #6b7280;
+  --accent: #e4e4e7;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.09);
+  --accent-fg: #131314;
+  --brand: #4b4e57;
+  --brand-hover: #5a5e68;
+  --brand-text: #e4e4e7;
+  --brand-soft: rgba(255, 255, 255, 0.09);
+  --brand-border: rgba(255, 255, 255, 0.14);
+  --border-muted: rgba(255, 255, 255, 0.06);
+  --border: #26282d;
+  --border-strong: #373a42;
+  --border-hover: #525660;
+  --success: #81c995;
+  --warning: #fdd663;
+  --error: #f28b82;
+  --btn-primary-bg: #e8eaed;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-fg: #131314;
+  --btn-sec-bg: rgba(255, 255, 255, 0.06);
+  --btn-sec-hover: rgba(255, 255, 255, 0.11);
+  --btn-sec-border: rgba(255, 255, 255, 0.10);
+
+  /* OpenChamber elevation & hairline edge tokens */
+  --oc-edge-muted: rgba(255, 255, 255, 0.055);
+  --oc-edge: rgba(255, 255, 255, 0.09);
+  --oc-edge-strong: rgba(255, 255, 255, 0.15);
+  --oc-elevation-button:
+    0 1px 1.5px 0 rgb(0 0 0 / 0.25),
+    0 0 0 0.5px rgba(255, 255, 255, 0.09);
+  --oc-elevation-raised:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.05),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08),
+    0 2px 6px -1px rgb(0 0 0 / 0.32),
+    0 8px 20px -4px rgb(0 0 0 / 0.26);
+  --oc-elevation-floating:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
+    0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 8px 24px -4px rgb(0 0 0 / 0.45),
+    0 20px 44px -8px rgb(0 0 0 / 0.52);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-sidebar: #f6f7f9;
+  --bg-subtle: #f3f4f6;
+  --bg-elevated: #eceef1;
+  --bg-popover: #ffffff;
+  --bg-hover: rgba(15, 23, 42, 0.045);
+  --bg-active: rgba(15, 23, 42, 0.08);
+  --bg-user-msg: #f1f3f5;
+  --bg-code: #f8f9fa;
+  --input-bg: #ffffff;
+  --input-bg-hover: #ffffff;
+  --input-border: #c9ccd3;
+  --input-border-hover: #a1a7b3;
+  --input-border-focus: #52525b;
+  --input-placeholder: #8a909c;
+  --input-ring: rgba(24, 24, 27, 0.10);
+  --text: #18181b;
+  --text-muted: #52525b;
+  --text-dim: #71717a;
+  --accent: #18181b;
+  --accent-hover: #27272a;
+  --accent-soft: rgba(0, 0, 0, 0.07);
+  --accent-fg: #ffffff;
+  --brand: #3f3f46;
+  --brand-hover: #52525b;
+  --brand-text: #18181b;
+  --brand-soft: rgba(15, 23, 42, 0.08);
+  --brand-border: rgba(15, 23, 42, 0.16);
+  --border-muted: rgba(24, 24, 27, 0.07);
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --border-hover: #a1a1aa;
+  --btn-primary-bg: #18181b;
+  --btn-primary-hover: #27272a;
+  --btn-primary-fg: #ffffff;
+  --btn-sec-bg: rgba(15, 23, 42, 0.045);
+  --btn-sec-hover: rgba(15, 23, 42, 0.09);
+  --btn-sec-border: rgba(15, 23, 42, 0.12);
+  --success: #15803d;
+  --warning: #b45309;
+  --error: #dc2626;
+
+  --oc-edge-muted: rgba(15, 23, 42, 0.06);
+  --oc-edge: rgba(15, 23, 42, 0.10);
+  --oc-edge-strong: rgba(15, 23, 42, 0.18);
+  --oc-elevation-button:
+    0 1px 1.5px 0 rgb(0 0 0 / 0.07),
+    0 0 0 0.5px rgba(15, 23, 42, 0.12);
+  --oc-elevation-raised:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.8),
+    0 0 0 0.5px rgba(15, 23, 42, 0.10),
+    0 2px 6px -1px rgb(0 0 0 / 0.05),
+    0 8px 20px -4px rgb(0 0 0 / 0.06);
+  --oc-elevation-floating:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
+    0 0 0 0.5px rgba(15, 23, 42, 0.14),
+    0 6px 18px -4px rgb(0 0 0 / 0.10),
+    0 18px 36px -8px rgb(0 0 0 / 0.14);
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-pilot-window],
+html[data-pilot-window] body,
+html[data-pilot-window] #root {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button {
+  cursor: pointer;
+}
+
+select option {
+  background: var(--bg-popover);
+  color: var(--text);
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
+
+.oc-surface-raised {
+  background: var(--bg-elevated);
+  box-shadow: var(--oc-elevation-raised);
+}
+
+.oc-surface-floating {
+  background: var(--bg-popover);
+  box-shadow: var(--oc-elevation-floating);
+}
+
+@keyframes vcSettingFlash {
+  0% {
+    box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft);
+    background-color: var(--accent-soft);
+  }
+  70% {
+    box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px var(--accent-soft);
+    background-color: var(--accent-soft);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+.vc-setting-flash {
+  animation: vcSettingFlash 1.7s ease-out;
+  border-radius: 10px;
+}
+
+.vcore-logo-light { display: none; }
+[data-theme="light"] .vcore-logo-dark { display: none; }
+
+/* Streaming assistant text: while the adaptive drip pacer reveals new text
+   (OpenCode live-ink parity), the newest bottom line settles in through a
+   soft mask fade instead of popping in at full contrast. */
+.vcore-stream-ink {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), rgba(0, 0, 0, 0.35) 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), rgba(0, 0, 0, 0.35) 100%);
+}
+[data-theme="light"] .vcore-logo-light { display: block; }
+
+/* Cowork-style sidebar rows (VCORE Cowork parity) */
+.cowork-row {
+  color: var(--text);
+  background: transparent;
+}
+.cowork-row:hover {
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+.cowork-row[data-active="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cowork-section-scroll {
+  scrollbar-width: none;
+}
+.cowork-section-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---- VCORE Cowork markdown (prose-cowork) - Cowork / OpenChamber typography ---- */
+.prose-cowork {
+  overflow-wrap: break-word;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+}
+.prose-cowork p { margin: 0.65em 0; }
+.prose-cowork h1 { font-size: 1.35em; font-weight: 600; line-height: 1.35; margin: 1.15em 0 0.45em; }
+.prose-cowork h2 { font-size: 1.18em; font-weight: 600; line-height: 1.35; margin: 1.05em 0 0.4em; }
+.prose-cowork h3 { font-size: 1.05em; font-weight: 600; line-height: 1.4; margin: 0.95em 0 0.35em; }
+.prose-cowork h4, .prose-cowork h5, .prose-cowork h6 { font-size: 1em; font-weight: 600; margin: 0.85em 0 0.3em; }
+.prose-cowork strong { font-weight: 600; }
+.prose-cowork em { font-style: italic; }
+.prose-cowork del { text-decoration: line-through; opacity: 0.7; }
+.prose-cowork a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.prose-cowork hr { border: 0; border-top: 1px solid var(--border); margin: 1.1em 0; }
+.prose-cowork ul,
+.prose-cowork ol {
+  padding-left: 1.5em;
+  list-style-position: outside;
+  margin: 0.65em 0;
+}
+.prose-cowork ul { list-style-type: disc; }
+.prose-cowork ol { list-style-type: decimal; }
+.prose-cowork ul ul { list-style-type: circle; }
+.prose-cowork ul ul ul { list-style-type: square; }
+.prose-cowork ol ol { list-style-type: lower-alpha; }
+.prose-cowork ol ol ol { list-style-type: lower-roman; }
+.prose-cowork li { line-height: 1.62; }
+.prose-cowork li > p { margin: 0.2em 0; }
+.prose-cowork li + li { margin-top: 0.42em; }
+.prose-cowork li > ul,
+.prose-cowork li > ol { margin: 0.35em 0 0.2em; }
+.prose-cowork :not(pre) > code {
+  padding: 0.12rem 0.32rem;
+  border-radius: 0.3rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.88em;
+  font-family: var(--font-mono);
+}
+.prose-cowork pre {
+  margin: 0.8em 0;
+}
+.prose-cowork pre code {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 0.9em;
+  white-space: inherit;
+}
+.prose-cowork blockquote {
+  margin: 0.75em 0;
+  padding: 0.35em 0.9em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.prose-cowork blockquote > :first-child { margin-top: 0; }
+.prose-cowork blockquote > :last-child { margin-bottom: 0; }
+.prose-cowork blockquote blockquote {
+  margin-top: 0.4em;
+  border-left-color: var(--text-muted);
+}
+.prose-cowork > :first-child { margin-top: 0; }
+.prose-cowork > :last-child { margin-bottom: 0; }
+.prose-cowork pre,
+.prose-cowork pre code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+.prose-cowork input[type="checkbox"] { margin-right: 0.4em; vertical-align: middle; }
+
+/* ---- opencode-style Activity group: quiet summary row + nested rail body ---- */
+.tool-group-summary { margin: 2px 0; min-width: 0; }
+.tool-group-summary__header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+  transition: color 0.15s ease;
+}
+.tool-group-summary__header:hover { color: var(--text); }
+.tool-group-summary__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.tool-group-summary__arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.65;
+  transition: transform 0.18s ease, opacity 0.15s ease;
+}
+.tool-group-summary__header:hover .tool-group-summary__arrow { opacity: 1; }
+.tool-group-summary__arrow--open { transform: rotate(90deg); }
+.tool-group-summary__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0 2px 12px;
+  margin: 2px 0 6px 7px;
+  border-left: 1px solid var(--border);
+}
+.sendbox-stop-button {
+  background-color: var(--accent-soft);
+  animation: sendbox-stop-breathe 1.4s ease-in-out infinite alternate;
+}
+@keyframes sendbox-stop-breathe {
+  0% {
+    background-color: var(--accent-soft);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  100% {
+    background-color: color-mix(in srgb, var(--accent) 18%, var(--bg-elevated));
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+}
+
+/* Sleek thin Antigravity-style resize splitter: wide invisible hit target,
+   razor-thin 1px highlighted line on hover / drag. */
+.panel-splitter {
+  position: relative;
+  width: 7px;
+  margin: 0 -3px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+  z-index: 20;
+  user-select: none;
+  touch-action: none;
+}
+.panel-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1px;
+  background: rgba(255, 255, 255, 0.52);
+  box-shadow: 0 0 5px 0.5px rgba(255, 255, 255, 0.16);
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  pointer-events: none;
+}
+.panel-splitter:hover::after,
+.panel-splitter:active::after {
+  opacity: 1;
+}
+[data-theme="light"] .panel-splitter::after {
+  background: rgba(15, 23, 42, 0.35);
+  box-shadow: 0 0 4px 0.5px rgba(15, 23, 42, 0.10);
+}
+
+/* Smooth GPU-composited avatar spinner ring (immune to React re-renders) */
+@keyframes vcore-avatar-ring-rotate {
+  from { transform: rotate(0deg) translateZ(0); }
+  to { transform: rotate(360deg) translateZ(0); }
+}
+.vcore-avatar-ring-wrap {
+  position: absolute;
+  inset: -2px;
+  border-radius: 7px;
+  overflow: hidden;
+  pointer-events: none;
+  box-shadow: 0 0 10px 1px rgba(59, 130, 246, 0.55);
+  transform: translateZ(0);
+}
+.vcore-avatar-ring-spin {
+  position: absolute;
+  inset: -100%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 220deg,
+    rgba(59, 130, 246, 0.35) 275deg,
+    #60a5fa 330deg,
+    #e0f2fe 352deg,
+    transparent 360deg
+  );
+  animation: vcore-avatar-ring-rotate 1.6s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+.vcore-avatar-ring-mask {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  pointer-events: none;
+  background: var(--bg-sidebar);
+}
+
+/* Eye-catching pulsing highlight for threads waiting for user answer */
+@keyframes vcore-waiting-bg-pulse {
+  0%, 100% {
+    background-color: rgba(234, 179, 8, 0.10);
+    box-shadow: inset 2.5px 0 0 rgba(234, 179, 8, 0.85);
+  }
+  50% {
+    background-color: rgba(234, 179, 8, 0.22);
+    box-shadow: inset 2.5px 0 0 #facc15, 0 0 10px rgba(234, 179, 8, 0.18);
+  }
+}
+@keyframes vcore-waiting-dot-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.7);
+  }
+  50% {
+    transform: scale(1.18);
+    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0);
+  }
+}
+.vcore-waiting-row {
+  animation: vcore-waiting-bg-pulse 1.9s ease-in-out infinite;
+}
+.vcore-waiting-dot {
+  background: #facc15;
+  border-color: var(--bg-sidebar);
+  animation: vcore-waiting-dot-pulse 1.6s ease-in-out infinite;
+}
+
+/* App-wide toast stack (ToastHost / lib/toast.ts) */
+.vcore-toast {
+  animation: vcore-toast-in 0.18s ease-out both;
+}
+@keyframes vcore-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vcore-toast {
+    animation: none;
+  }
+  .vcore-stream-ink {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * generate_image placeholder ("Creating image") - Cowork web parity
+ *
+ * ChatGPT/Cowork style: a dot grid whose dots light up as the picture is
+ * drawn, the latest PREVIEW FRAME fading in behind them, and a percentage
+ * pill. The percentage is the backend's coarse milestone ramp smoothed in
+ * JS (ImageGenCard.tsx); `--pct` (0-100) drives the mask below.
+ * ------------------------------------------------------------------ */
+.imagegen-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  width: min(300px, 100%);
+  isolation: isolate;
+}
+/* Base grid: every dot faintly there from the start, and the whole grid
+   DRIFTS diagonally - a still grid reads as a disabled skeleton, a moving
+   one reads as work in progress. Background-only animations stay off the
+   main thread. */
+.imagegen-dots,
+.imagegen-dots-fill {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--brand) 34%, transparent) 1px, transparent 1.4px);
+  background-size: 10px 10px;
+}
+.imagegen-dots {
+  animation:
+    imagegen-breathe 2.4s ease-in-out infinite,
+    imagegen-drift 9s linear infinite;
+}
+/* Lit grid: same dots, brighter, revealed from the top-left by `--pct`.
+   It drifts the OTHER way, so the lit/unlit boundary visibly slides even
+   while the percentage is not ticking. */
+.imagegen-dots-fill {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--brand) 95%, white) 1.2px, transparent 1.6px);
+  -webkit-mask-image: linear-gradient(158deg,
+      #000 0%,
+      #000 calc(var(--pct, 0) * 1%),
+      transparent calc(var(--pct, 0) * 1% + 12%));
+  mask-image: linear-gradient(158deg,
+      #000 0%,
+      #000 calc(var(--pct, 0) * 1%),
+      transparent calc(var(--pct, 0) * 1% + 12%));
+  animation: imagegen-drift-reverse 13s linear infinite;
+}
+/* A highlight sweeping across the grid, masked to the DOTS so only they
+   flare (an unmasked gradient would wash the whole panel). */
+.imagegen-shine {
+  position: absolute;
+  inset: -20%;
+  background-image: linear-gradient(115deg,
+      transparent 34%,
+      color-mix(in srgb, var(--brand) 70%, white) 50%,
+      transparent 66%);
+  background-size: 240% 240%;
+  -webkit-mask-image: radial-gradient(circle, #000 1.1px, transparent 1.7px);
+  -webkit-mask-size: 10px 10px;
+  mask-image: radial-gradient(circle, #000 1.1px, transparent 1.7px);
+  mask-size: 10px 10px;
+  animation: imagegen-shine 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+/* The preview frames land on top, blurred and scaled, then settle. */
+.imagegen-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: imagegen-preview-in 0.45s ease-out both;
+}
+/* Once a preview covers the grid the card must not look FROZEN: a faint
+   sheen keeps travelling over the picture until the final frame lands. */
+.imagegen-sheen {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(115deg,
+      transparent 38%,
+      color-mix(in srgb, #ffffff 26%, transparent) 50%,
+      transparent 62%);
+  background-size: 220% 220%;
+  animation: imagegen-shine 3.8s ease-in-out infinite;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+.imagegen-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-subtle) 82%, transparent);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+@keyframes imagegen-breathe {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 0.95; }
+}
+/* One grid cell (10px) of travel, so the loop is seamless. */
+@keyframes imagegen-drift {
+  from { background-position: 0 0; }
+  to { background-position: 20px 20px; }
+}
+@keyframes imagegen-drift-reverse {
+  from { background-position: 0 20px; }
+  to { background-position: 20px 0; }
+}
+@keyframes imagegen-shine {
+  0% { background-position: -80% 0; opacity: 0; }
+  12% { opacity: 0.95; }
+  70% { opacity: 0.45; }
+  100% { background-position: 180% 0; opacity: 0; }
+}
+@keyframes imagegen-preview-in {
+  from { opacity: 0; filter: blur(14px); transform: scale(1.03); }
+  to { opacity: 1; filter: blur(0); transform: scale(1); }
+}
+/* Shimmering working/thinking status label (opencode style light sweep). */
+.vc-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--text-muted) 0%,
+    var(--text-muted) 38%,
+    var(--text) 50%,
+    var(--text-muted) 62%,
+    var(--text-muted) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vc-shimmer-sweep 2.2s ease-in-out infinite;
+}
+@keyframes vc-shimmer-sweep {
+  0% { background-position: 120% 0; }
+  100% { background-position: -100% 0; }
+}
+/* Soft word roll when a live status word changes (Working -> Thinking...). */
+.vc-status-word {
+  animation: vc-status-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes vc-status-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Splash Screen: Kinetic Shutter Ripple ─────────────────────────────────── */
+@keyframes vc-splash-shutter-down {
+  0% { opacity: 0; clip-path: inset(0 0 100% 0); transform: translate(-4px, -10px); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0); transform: translate(0, 0); }
+}
+@keyframes vc-splash-shutter-up {
+  0% { opacity: 0; clip-path: inset(100% 0 0 0); transform: translate(-4px, 12px); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0); transform: translate(0, 0); }
+}
+@keyframes vc-splash-shutter-right {
+  0% { opacity: 0; clip-path: inset(0 0 0 100%); transform: translate(10px, 0); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0); transform: translate(0, 0); }
+}
+@keyframes vc-splash-ripple {
+  0%, 100% { opacity: 1; }
+  35% { opacity: 0.34; }
+  65% { opacity: 1; }
+}
+@keyframes vc-splash-word-in {
+  0% { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.vc-splash-b1 {
+  opacity: 0;
+  animation:
+    vc-splash-shutter-down 460ms cubic-bezier(0.16, 1, 0.3, 1) 40ms forwards,
+    vc-splash-ripple 1800ms ease-in-out 760ms infinite;
+}
+.vc-splash-b2 {
+  opacity: 0;
+  animation:
+    vc-splash-shutter-up 480ms cubic-bezier(0.16, 1, 0.3, 1) 120ms forwards,
+    vc-splash-ripple 1800ms ease-in-out 920ms infinite;
+}
+.vc-splash-b3 {
+  opacity: 0;
+  animation:
+    vc-splash-shutter-right 440ms cubic-bezier(0.16, 1, 0.3, 1) 210ms forwards,
+    vc-splash-ripple 1800ms ease-in-out 1080ms infinite;
+}
+.vc-splash-b4 {
+  opacity: 0;
+  animation:
+    vc-splash-shutter-right 440ms cubic-bezier(0.16, 1, 0.3, 1) 270ms forwards,
+    vc-splash-ripple 1800ms ease-in-out 1240ms infinite;
+}
+.vc-splash-word {
+  opacity: 0;
+  animation: vc-splash-word-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 360ms forwards;
+}
+
+.vc-splash-settled .vc-splash-b1,
+.vc-splash-settled .vc-splash-b2,
+.vc-splash-settled .vc-splash-b3,
+.vc-splash-settled .vc-splash-b4 {
+  animation: none;
+  opacity: 1;
+  clip-path: inset(0 0 0 0);
+  transition: opacity 240ms ease, transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vc-splash-exiting .vc-splash-b1 { transform: translate(-7px, -14px); }
+.vc-splash-exiting .vc-splash-b2 { transform: translate(-5px, 16px); }
+.vc-splash-exiting .vc-splash-b3 { transform: translate(11px, -7px); }
+.vc-splash-exiting .vc-splash-b4 { transform: translate(11px, 7px); }
+
+/* Respect the OS setting: the card still shows the progress and the previews,
+   it just stops moving. */
+@media (prefers-reduced-motion: reduce) {
+  .imagegen-dots,
+  .imagegen-dots-fill,
+  .imagegen-shine,
+  .imagegen-sheen,
+  .imagegen-preview {
+    animation: none;
+  }
+  .vc-splash-b1,
+  .vc-splash-b2,
+  .vc-splash-b3,
+  .vc-splash-b4,
+  .vc-splash-word {
+    animation: none;
+    opacity: 1;
+    clip-path: none;
+    transform: none;
+  }
+  .vc-shimmer-text {
+    animation: none;
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--text);
+  }
+  .vc-status-word { animation: none; }
+}
+
+/* ── Mobile & Touch Responsive Foundation ──────────────────────────────────── */
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  max-width: 100vw;
+  overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+.vc-scroll-x-clean {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.vc-scroll-x-clean::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .panel-splitter {
+    display: none !important;
+  }
+
+  /* Keep markdown tables, code blocks, and media contained on narrow phones */
+  [data-chat-focus-scope] pre,
+  [data-chat-focus-scope] table {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  [data-chat-focus-scope] img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* Respect notched phone bottom safe area for composer */
+  [data-chat-focus-scope] > div:last-child {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* ── User Preferences (Appearance, Reading & Motion) ───────────────────────── */
+.vc-chat-column {
+  width: 100%;
+  max-width: var(--vc-chat-max-w, 820px);
+  margin-inline: auto;
+}
+
+[data-font-size="compact"] [data-chat-focus-scope] .vc-msg-text,
+[data-font-size="large"] [data-chat-focus-scope] .vc-msg-text {
+  font-size: var(--vc-chat-font-size, 14px);
+}
+
+[data-chat-focus-scope] pre code {
+  font-size: var(--vc-code-font-size, 12.5px);
+}
+
+[data-code-wrap="on"] [data-chat-focus-scope] pre,
+[data-code-wrap="on"] [data-chat-focus-scope] pre code {
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+
+[data-reduce-motion="on"] *,
+[data-reduce-motion="on"] *::before,
+[data-reduce-motion="on"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+[data-reduce-motion="on"] .vc-splash-b1,
+[data-reduce-motion="on"] .vc-splash-b2,
+[data-reduce-motion="on"] .vc-splash-b3,
+[data-reduce-motion="on"] .vc-splash-b4,
+[data-reduce-motion="on"] .vc-splash-word {
+  animation: none !important;
+  opacity: 1;
+  clip-path: none;
+  transform: none;
+}
+
+/* ── VCORE Pilot Overlay Animations ────────────────────────────────────────── */
+@keyframes pilot-tap-dip {
+  0% {
+    transform: translate(-3px, -2px) scale(1);
+  }
+  35% {
+    transform: translate(-2px, 0px) scale(0.84);
+  }
+  100% {
+    transform: translate(-3px, -2px) scale(1);
+  }
+}
+
+/* VCORE Pilot companion orb & spring expansion */
+@keyframes pilotSpringIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(-6px);
+  }
+  62% {
+    opacity: 1;
+    transform: scale(1.035) translateY(1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes pilotOrbBreath {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 6px 22px rgba(96, 165, 250, 0.34), 0 0 0 0 rgba(96, 165, 250, 0.28);
+  }
+  50% {
+    transform: scale(1.045);
+    box-shadow: 0 8px 28px rgba(96, 165, 250, 0.48), 0 0 0 6px rgba(96, 165, 250, 0.10);
+  }
+}
+
+.pilot-spring-in {
+  animation: pilotSpringIn 280ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.pilot-orb-breath {
+  animation: pilotOrbBreath 2.6s ease-in-out infinite;
+}
+
+html[data-visual-idle] :is(.vc-shimmer-text, .vc-status-word, .animate-spin, .animate-pulse),
+html[data-visual-saver] :is(.vc-shimmer-text, .vc-status-word) {
+  animation-play-state: paused;
+}
+html[data-visual-saver] .vc-shimmer-text { color: var(--text-muted); background: none; }

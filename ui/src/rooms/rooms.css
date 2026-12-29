@@ -1,0 +1,1769 @@
+.rs {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  --surface: var(--bg-subtle);
+  --edge: 1px solid var(--border);
+  container-type: inline-size;
+}
+/* The room's right panel hosts the app's REAL chat renderer (ChatStage, wrapped
+   in [data-chat-focus-scope]). Nothing these base room rules set for room
+   controls may leak inside it - otherwise the chat's round avatars turn into
+   rounded boxes, icons shrink to 15px and markdown headings lose their
+   typography (the panel must look identical to the full chat view, like the
+   web's floating ChatView is the same component). */
+.rs h1:not([data-chat-focus-scope] *) {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.rs h2:not([data-chat-focus-scope] *) {
+  font-size: 15px;
+  font-weight: 600;
+}
+.rs h3:not([data-chat-focus-scope] *) {
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 9px 0 3px;
+}
+.rs small:not([data-chat-focus-scope] *) {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: block;
+  white-space: normal;
+}
+.rs svg:not([data-chat-focus-scope] *):not(:where(.rs-cinema *)),
+.rs-call svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.rs-line,
+.rs-line > button,
+.rs-stack > button,
+.rs-tabs,
+.rs-call,
+.rs-call button,
+.rs-room-actions > div > button,
+.rs-empty,
+.rs-games button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.rs-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rs-grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs button:not([data-chat-focus-scope] *):not([role='switch']),
+.rs-call button {
+  border-radius: 7px;
+  padding: 6px 9px;
+  justify-content: center;
+  color: var(--text-muted);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+.rs button:not([data-chat-focus-scope] *):not([role='switch']):hover,
+.rs-call button:hover,
+.rs .chosen:not([data-chat-focus-scope] *),
+.rs button:not([data-chat-focus-scope] *):not([role='switch'])[aria-pressed='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.rs button:not([data-chat-focus-scope] *):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.rs :focus-visible:not([data-chat-focus-scope] *) {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.rs button.primary:not([data-chat-focus-scope] *):not([role='switch']) {
+  background: var(--btn-primary-bg, var(--text));
+  color: var(--btn-primary-fg, var(--bg));
+  font-weight: 500;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+}
+.rs button.primary:not([data-chat-focus-scope] *):not([role='switch']):hover {
+  background: var(--btn-primary-hover, var(--text));
+  color: var(--btn-primary-fg, var(--bg));
+}
+.rs input:not([type='checkbox'], [type='range']):not([data-chat-focus-scope] *),
+.rs textarea:not([data-chat-focus-scope] *),
+.rs select:not([data-chat-focus-scope] *) {
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: var(--edge);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.rs input:not([type='checkbox'], [type='range']):not([data-chat-focus-scope] *),
+.rs textarea:not([data-chat-focus-scope] *) {
+  width: 100%;
+}
+.rs textarea:not([data-chat-focus-scope] *) {
+  resize: vertical;
+}
+.rs select:not([data-chat-focus-scope] *) {
+  max-width: 100%;
+}
+.rs i:not([data-chat-focus-scope] *) {
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: var(--success, #29ad77);
+  flex: none;
+}
+.rs [role='alert']:not([data-chat-focus-scope] *) {
+  color: var(--danger, #e35454);
+  overflow-wrap: anywhere;
+}
+.rs-list {
+  margin: 0 auto;
+  max-width: 960px;
+  padding: 16px 8px;
+}
+.rs-list section {
+  margin: 24px 0;
+}
+.rs-search {
+  margin: 15px 0 8px;
+  border-bottom: var(--edge);
+  color: var(--text-muted);
+}
+.rs .rs-search input:not([type]) {
+  border: 0;
+  background: transparent;
+}
+.rs-row {
+  position: relative;
+  padding: 6px 10px;
+  border-radius: 9px;
+  transition: background 0.12s;
+}
+.rs-row::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.rs-row:last-child::after,
+.rs-row:not(.rs-row-archived):hover::after,
+.rs-row:has(+ .rs-row:not(.rs-row-archived):hover)::after {
+  opacity: 0;
+}
+.rs-row:not(.rs-row-archived):hover {
+  background: var(--bg-hover);
+}
+.rs-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: var(--edge);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  flex: none;
+}
+.rs .rs-row > button.rs-more:hover,
+.rs .rs-row > button.rs-more[aria-expanded='true'],
+.rs-more:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.rs .rs-row > button:not(.rs-grow):hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.rs-more svg {
+  width: 15px;
+  height: 15px;
+}
+.rs-pop-item:hover {
+  background: var(--bg-hover) !important;
+}
+.rs-pop-item svg {
+  flex: none;
+}
+.rs .rs-row > button.rs-grow {
+  text-align: left;
+  gap: 12px;
+  padding: 4px 2px;
+  border-radius: 0;
+  background: transparent;
+}
+.rs .rs-row > button.rs-grow:hover,
+.rs .rs-row > button.rs-grow:disabled:hover {
+  background: transparent;
+}
+.rs-icon {
+  background: var(--surface);
+  border: var(--edge);
+  border-radius: 9px;
+  padding: 10px;
+}
+.rs-icon svg {
+  height: 19px;
+  width: 19px;
+}
+.rs-owner-av {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: var(--edge);
+  object-fit: cover;
+  flex: none;
+  background: var(--bg-elevated, var(--surface));
+}
+.rs-owner-av-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.rs-row strong {
+  font-size: 13px;
+  color: var(--text);
+}
+.rs-cover {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 90;
+  background: rgb(0 0 0/0.43);
+  backdrop-filter: blur(3px);
+}
+.rs-dialog {
+  padding: 21px;
+  background: var(--bg);
+  border: var(--edge);
+  border-radius: 15px;
+  width: min(420px, 94vw);
+  box-shadow: 0 20px 70px #0003;
+  max-height: 86vh;
+  overflow: auto;
+}
+.rs-room {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+}
+.rs-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-bottom: var(--edge);
+  overflow-x: auto;
+}
+.rs-room-title { min-width: 0; }
+.rs-room-title strong { font-size: 14px; }
+.rs-room-title small { white-space: nowrap; }
+.rs-room-actions { justify-content: flex-end; }
+.rs-room-actions > div > button {
+  max-width: 125px;
+  overflow: hidden;
+}
+.rs-tabs { gap: 2px; }
+.rs .rs-tabs > button {
+  position: relative;
+  height: 30px;
+  gap: 6px;
+}
+.rs .rs-tabs > button[aria-pressed='true'] {
+  background: transparent;
+  font-weight: 600;
+}
+.rs-tabs > button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 8px 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.rs-layout-picker { display: none; }
+@container (max-width: 767px) {
+  .rs-toolbar .rs-tabs { display: none; }
+  .rs-layout-picker { display: flex; }
+  .rs-room-actions { gap: 2px; }
+  .rs .rs-room-actions button { padding-inline: 6px; }
+}
+@container (max-width: 580px) {
+  .rs-toolbar { grid-template-columns: minmax(34px, 1fr) auto max-content; gap: 3px; }
+  .rs-room-title small { display: none; }
+  .rs-room-actions button > span { display: none; }
+}
+.rs-main,
+.rs-scene,
+.rs-room aside,
+.rs-office {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  position: relative;
+}
+.rs-room aside,
+.rs-scene,
+.rs-office {
+  flex-direction: column;
+}
+.rs-room aside {
+  /* Width is set inline by the splitter drag (web `mc-visual.panel-width`
+     parity); the default/min/max live in ui-state.ts (`readRoomPanelWidth`). */
+  flex: none;
+  border-left: var(--edge);
+  background: var(--bg);
+}
+/* Razor-thin Antigravity-style resize splitter matching `.panel-splitter`:
+   wide invisible hit target overlapping the hairline border, thin 1px line on hover/drag. */
+.rs-splitter {
+  flex: none;
+  width: 7px;
+  margin: 0 -3px;
+  align-self: stretch;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  position: relative;
+  z-index: 20;
+  background: transparent;
+}
+.rs-splitter::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1px;
+  background: rgba(255, 255, 255, 0.52);
+  box-shadow: 0 0 5px 0.5px rgba(255, 255, 255, 0.16);
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  pointer-events: none;
+}
+.rs-splitter:hover::after,
+.rs-splitter:active::after,
+.rs-splitter.dragging::after {
+  opacity: 1;
+}
+[data-theme="light"] .rs-splitter::after {
+  background: rgba(15, 23, 42, 0.35);
+  box-shadow: 0 0 4px 0.5px rgba(15, 23, 42, 0.10);
+}
+.rs-splitter-grip {
+  display: none;
+}
+.rs-sidehead,
+.rs-compose {
+  padding: 10px 14px;
+}
+.rs-sidehead {
+  border-bottom: var(--edge);
+}
+.rs-compose {
+  border-top: var(--edge);
+  padding: 10px 12px;
+  gap: 8px;
+}
+/* Compact composer (ChatStage textbox, room-sized): bordered box with the
+   auto-growing textarea and a round send button tucked in the corner. */
+.rs .rs-target {
+  align-self: flex-start;
+  max-width: 100%;
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+}
+.rs .rs-target-combo {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.rs .rs-target-combo > button {
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+.rs .rs-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 8px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  transition: border-color 0.12s;
+}
+.rs .rs-box:focus-within {
+  border-color: var(--border-strong);
+}
+.rs .rs-box-input {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  resize: none;
+  outline: none;
+  font-size: 13px;
+  line-height: 1.5;
+  max-height: 120px;
+  min-height: 20px;
+  overflow-y: hidden;
+}
+.rs-box-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.rs .rs-box-send {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  transition: opacity 0.12s;
+}
+.rs .rs-box-send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rs-post {
+  overflow-wrap: anywhere;
+}
+.rs-post small {
+  display: inline;
+}
+.rs-post p {
+  white-space: pre-wrap;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+.rs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 13px 14px;
+}
+.rs-scroll .rs-line {
+  flex-wrap: wrap;
+}
+.rs-scroll .rs-line input {
+  flex: 1;
+}
+.rs-scene {
+  background: var(--surface);
+  border-radius: 0 0 0 13px;
+  overflow: auto;
+}
+.rs-call {
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 7px;
+  gap: 4px;
+  background: var(--bg);
+}
+.rs-scene > .rs-call {
+  order: 10;
+  border-top: var(--edge);
+  margin-top: auto;
+}
+.rs-call select {
+  max-width: 130px;
+}
+.rs-call button {
+  font-size: 12px;
+}
+.rs-floor,
+.rs-assign {
+  padding: 6px 10px;
+}
+.rs-assign select {
+  flex: 1;
+}
+.rs-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 200px;
+  overflow: hidden;
+  /* Same stage colour as Cowork web's SceneStudio. */
+  background: #12151f;
+}
+.rs-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.rs-driving {
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+.rs-resident {
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+}
+.rs-empty {
+  justify-content: center;
+  flex: 1;
+  flex-direction: column;
+  color: var(--text-muted);
+  min-height: 100px;
+}
+.rs-screen {
+  display: flex;
+  flex: 1;
+  min-height: 170px;
+  background: var(--bg);
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.rs-screen video,
+.rs-float video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.rs-hidden {
+  display: none;
+}
+.rs-float {
+  position: absolute;
+  right: 12px;
+  bottom: 68px;
+  width: 42%;
+  background: var(--bg);
+  z-index: 3;
+}
+.rs-cinema-tools {
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 4px;
+  background: var(--bg);
+}
+.rs-cinema-tools > button { display:flex; align-items:center; gap:6px; }
+.rs .rs-cinema button.group\/cinema-seat {
+  color: #e2edf2;
+  background: transparent;
+  justify-content: flex-start;
+  white-space: normal;
+}
+
+.rs-projector .rs-screen {
+  height: 100%;
+  min-height: 0;
+  background: #0e1018;
+  color: #afc7d4;
+}
+.rs-projector .rs-empty {
+  font-size: calc(13px * var(--projector-scale));
+  gap: calc(6px * var(--projector-scale));
+}
+.rs-projector .rs-empty svg { width: 1.5em; height: 1.5em; }
+.rs .rs-projector .rs-empty button {
+  color: #e2edf2;
+  background: #293343;
+  border: 1px solid #435366;
+  border-radius: .55em;
+  padding: .4em .9em;
+  font-size: inherit;
+}
+@container (max-width:780px) {
+  .rs-room .rs-panelwrap {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    /* The dragged width stays, capped to the viewport so the sheet never
+       covers the whole scene. */
+    max-width: 93%;
+    z-index: 5;
+    box-shadow: -8px 0 24px #0001;
+  }
+  .rs-room .rs-panelwrap > div {
+    width: 100% !important;
+  }
+  .rs-room .rs-panelwrap aside {
+    position: static;
+    max-width: none;
+    width: 100% !important;
+    box-shadow: none;
+    z-index: auto;
+  }
+  .rs-splitter {
+    display: none;
+  }
+  .rs-call button {
+    padding: 5px;
+    font-size: 11px;
+  }
+  .rs-list > .rs-line {
+    flex-wrap: wrap;
+  }
+
+}
+
+.rs-header-voice .rs-call {
+  padding: 0;
+  flex-wrap: nowrap;
+}
+.rs-header-voice .rs-float {
+  position: fixed;
+  bottom: 80px;
+  right: 24px;
+  width: min(38vw, 480px);
+  z-index: 40;
+  box-shadow: 0 10px 35px #0004;
+}
+/* Scope control surfaces to People and Manage, away from chat and scene controls. */
+.rs-tools-head {
+  min-height: 52px;
+  font-size: 14px;
+  gap: 10px;
+}
+.rs-tools-head > svg { color: var(--text-muted); }
+.rs-tools { padding: 14px; gap: 10px; background: var(--bg); }
+.rs-tools > * { flex-shrink: 0; }
+.rs .rs-tools h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-weight: 600;
+  color: var(--text);
+  font-size: 13px;
+}
+.rs .rs-people > h3 { margin: 6px 0 0; }
+.rs-tools h3 svg { color: var(--text-muted); }
+.rs-tools h3 > span, .rs-role {
+  font-size: 10.5px;
+  line-height: 17px;
+  border-radius: 5px;
+  background: var(--bg-active);
+  color: var(--text-muted);
+  padding: 0 6px;
+  font-weight: 500;
+  display: inline-block;
+}
+.rs-role { margin-left: 7px; vertical-align: middle; }
+.rs .rs-tools small { font-size: 11.5px; line-height: 1.5; }
+.rs-tools .rs-section, .rs-tools .rs-member {
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+.rs-tools .rs-member { padding: 10px; }
+.rs-tools .rs-member .rs-line, .rs-tools .rs-member.rs-line { flex-wrap: nowrap; gap: 10px; }
+.rs-tools .rs-member .rs-resident {
+  width: 38px;
+  height: 38px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--bg-active);
+  flex: none;
+}
+.rs-member strong { display: block; text-overflow: ellipsis; overflow: hidden; font-size: 12.5px; }
+.rs-member small { overflow-wrap: anywhere; }
+.rs-tools .rs-search {
+  margin: 0;
+  padding: 0 10px;
+  border-radius: 9px;
+  flex-wrap: nowrap;
+}
+.rs .rs-tools .rs-search, .rs .rs-tools :is(input:not([type='range']), textarea) {
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--text);
+}
+.rs .rs-tools .rs-search input:not([type]) { border: 0; background: transparent; outline: none; padding: 9px 0; }
+.rs .rs-tools .rs-search:focus-within { border-color: var(--input-border-focus); }
+.rs .rs-tools button, .rs .rs-tools-head button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 550;
+  transition: box-shadow 120ms, border-color 120ms;
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid var(--input-border-hover);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px #0001;
+}
+.rs .rs-tools-head button, .rs .rs-tools .rs-search button { padding: 5px; min-height: 28px; }
+.rs .rs-tools button[aria-expanded] {
+  background: var(--input-bg) !important;
+  border-color: var(--input-border) !important;
+  justify-content: space-between;
+}
+.rs .rs-tools button.rs-action {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.rs .rs-tools button.rs-danger {
+  color: light-dark(#ac2323, #ffa5a5);
+  border-color: color-mix(in srgb, currentColor 48%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.rs .rs-tools button:enabled:hover, .rs .rs-tools-head button:hover {
+  border-color: var(--text-muted);
+  box-shadow: inset 0 0 0 40px var(--bg-active);
+}
+.rs .rs-tools button:focus-visible, .rs .rs-tools-head button:focus-visible {
+  outline: 2px solid var(--input-border-focus);
+  outline-offset: 2px;
+}
+.rs-manage .rs-section > .rs-line:last-child > button:not(:only-child) { flex: 1; }
+.rs-tools button[role='switch'] span {
+  border-radius: 10px;
+  padding: 3px;
+  width: 30px;
+  background: var(--text-dim);
+}
+.rs-tools button[role='switch'] span::before {
+  display: block;
+  content: '';
+  background: white;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transition: transform 120ms;
+}
+.rs-tools button[aria-checked='true'] span { background: #168357; }
+.rs-tools button[aria-checked='true'] span::before { transform: translateX(12px); }
+.rs-tools .rs-confirm { position: sticky; bottom: 0; box-shadow: 0 -4px 22px #0002; }
+.rs-emotes {
+  position: absolute;
+  left: 9px;
+  top: 43px;
+  z-index: 6;
+  width: min(340px, calc(100% - 18px));
+  max-height: 60%;
+  overflow: auto;
+  padding: 8px 10px 10px;
+  border: var(--edge);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 10px 30px #0003;
+}
+.rs-emotes b {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 6px 0 4px;
+}
+.rs-emotes .rs-emote-hint {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  white-space: normal;
+}
+.rs-emotes .rs-line {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rs-emotes button {
+  font-size: 11px;
+  padding: 4px 7px;
+  border: var(--edge);
+  background: var(--bg);
+}
+
+/* ── Room chat panel (Cowork web `panel-chat.tsx` + resident card parity) ─── */
+.rs-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.rs-panelhead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 12px 12px 14px;
+  border-bottom: var(--edge);
+  background: var(--surface);
+  flex: none;
+  transition: background 0.12s;
+}
+.rs-panelhead:has(> button.rs-panelhead-id:hover) {
+  background: var(--bg-hover);
+}
+.rs-panelav {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex: none;
+  background: var(--bg-elevated, var(--bg-hover));
+}
+.rs-panelav-round {
+  border-radius: 50%;
+}
+.rs-panelav-letter {
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text);
+}
+.rs-panelid {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rs-panelid strong {
+  font-size: 14px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs-panelid small {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.rs-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: var(--edge);
+  background: var(--bg-elevated, var(--bg));
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rs-chip i {
+  width: 6px;
+  height: 6px;
+}
+.rs-chip-working {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #22c55e;
+}
+.rs .rs-panelhead > button.rs-panelhead-id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--text);
+}
+.rs .rs-panelhead > button.rs-panelhead-id:hover {
+  background: transparent;
+}
+.rs-paneltabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 10px;
+  border-bottom: var(--edge);
+  flex: none;
+}
+.rs .rs-paneltabs button,
+.rs .rs-filestabs button {
+  border-radius: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+}
+.rs .rs-paneltabs button.chosen,
+.rs .rs-filestabs button.active {
+  color: var(--text);
+  border-bottom-color: var(--text);
+  background: transparent;
+}
+.rs-threadbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: var(--edge);
+  flex: none;
+  min-height: 40px;
+  /* The conversation picker's dropdown positions against this row and must
+     paint above the chat body below it. */
+  position: relative;
+  z-index: 25;
+}
+.rs-threadbar .rs-grow {
+  flex: 1;
+}
+.rs .rs-shared {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: var(--edge);
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rs-shared em {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 500;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+.rs .rs-shared.rs-plain {
+  border: 0;
+  background: transparent;
+  font-weight: 400;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+.rs .rs-iconbtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: var(--edge);
+  background: var(--surface);
+  flex: none;
+}
+.rs-iconbtn svg {
+  width: 14px;
+  height: 14px;
+}
+.rs-rename {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.rs-rename input {
+  height: 28px;
+  padding: 0 7px;
+  font-size: 11px;
+  flex: 1;
+  min-width: 0;
+}
+.rs-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 18px;
+  text-align: center;
+  flex: 1;
+  justify-content: center;
+}
+.rs-notice-icon {
+  color: var(--text-muted);
+}
+.rs-notice strong {
+  font-size: 12px;
+}
+.rs-notice p {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  margin: 0;
+  max-width: 240px;
+  white-space: normal;
+}
+.rs .rs-notice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+  font-size: 12px;
+}
+.rs-about {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+.rs-about p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.rs-about-note {
+  font-size: 11px;
+}
+.rs-about-note strong {
+  color: var(--text);
+  margin-right: 4px;
+}
+.rs-about-code {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+/* The compact ChatStage fills the rest of the panel below the toolbar. Its
+   inherited typography is reset to the app default (.rs sets 12px/1.5 for room
+   controls) so it renders exactly like the full chat view. */
+.rs-panel [data-chat-focus-scope] {
+  flex: 1;
+  min-height: 0;
+  font-size: 16px;
+  line-height: normal;
+}
+/* Panel body below the tabs: hosts the chat AND the floating files overlay
+   (web `floatingFiles` / `absolute inset-0` inside the card). */
+.rs-panelbody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.rs-files {
+  position: absolute;
+  inset: 0;
+  /* Above the threadbar (z-index 25): the overlay replaces the whole panel
+     body like web's floating files card, with its own header + close button. */
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+  animation: rs-sheet-in 220ms cubic-bezier(0.34, 1.2, 0.64, 1) both;
+}
+
+/* ── Conversation picker (web AssistantChatPanel custom list) ────────────── */
+.rs-picker {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.rs .rs-picker .rs-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: var(--edge);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rs .rs-picker .rs-picker-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.rs-picker-current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs-picker-chevron {
+  flex: none;
+  opacity: 0.7;
+  transition: transform 150ms ease;
+}
+.rs-picker-chevron.open {
+  transform: rotate(180deg);
+}
+.rs-picker-menu {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 100%;
+  z-index: 30;
+  margin-top: 2px;
+  overflow: hidden;
+  border-radius: 10px;
+  border: var(--edge);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
+  transform-origin: top center;
+  animation: rs-pop-in 180ms cubic-bezier(0.34, 1.25, 0.64, 1) both;
+}
+@keyframes rs-sheet-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes rs-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.rs-picker-searchwrap {
+  padding: 6px 8px;
+  border-bottom: var(--edge);
+}
+.rs .rs-picker-menu .rs-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: var(--edge);
+  background: var(--bg);
+}
+.rs .rs-picker-menu .rs-picker-search:focus-within {
+  border-color: var(--brand, var(--accent));
+}
+.rs .rs-picker-menu .rs-picker-search svg {
+  color: var(--text-muted);
+}
+.rs .rs-picker-menu .rs-picker-search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.rs-picker-list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.rs-picker-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.rs-picker-head {
+  padding: 8px 8px 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.rs-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px;
+  border-radius: 6px;
+}
+.rs-picker-row:hover {
+  background: var(--bg-hover);
+}
+.rs-picker-row.chosen,
+.rs-picker-row.chosen:hover {
+  background: var(--accent-soft, var(--bg-hover));
+}
+.rs .rs-picker-menu .rs-picker-rowbtn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rs-picker-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs-picker-time {
+  flex: none;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.rs .rs-picker-menu .rs-picker-act {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.rs .rs-picker-menu .rs-picker-act:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.rs .rs-picker-menu .rs-picker-act.danger:hover {
+  color: var(--danger, #e35454);
+}
+.rs-picker-renaming {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+}
+.rs .rs-picker-menu .rs-picker-renaming input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border-color: var(--brand, var(--accent));
+  background: var(--bg);
+  font-size: 11px;
+}
+.rs-picker-foot {
+  padding: 6px 8px;
+  border-top: var(--edge);
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* ── Room files panel (admin only): shared attachments of the room chat ──── */
+.rs-roomfiles {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  background: var(--bg-subtle, var(--bg));
+}
+.rs-filesshell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  background: var(--bg-subtle, var(--bg));
+}
+.rs-filestabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  border-bottom: var(--edge);
+  flex: none;
+}
+.rs .rs-filestabs button {
+  padding: 8px 10px;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rs .rs-filestabs button:hover {
+  background: transparent;
+  color: var(--text);
+}
+.rs .rs-filestabs button.active {
+  background: transparent;
+  color: var(--text);
+  border-bottom-color: var(--text);
+  font-weight: 600;
+}
+.rs-filesbody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.rs-roomfiles-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: var(--edge);
+  flex: none;
+}
+.rs-roomfiles-head strong {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.rs-roomfiles-note {
+  font-size: 10px;
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+.rs .rs-roomfiles .rs-roomfiles-head button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+.rs .rs-roomfiles .rs-roomfiles-head button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.rs-roomfiles-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rs-roomfiles-empty {
+  margin: 0;
+  padding: 22px 12px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.rs-roomfiles-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 7px;
+}
+.rs-roomfiles-row:hover {
+  background: var(--bg-hover);
+}
+.rs-roomfiles-thumb,
+.rs-roomfiles-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: var(--edge);
+  background: var(--bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--text-muted);
+}
+.rs-roomfiles-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.rs-roomfiles-id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rs-roomfiles-id strong {
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs-roomfiles-id small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.rs .rs-roomfiles .rs-roomfiles-row button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+.rs .rs-roomfiles .rs-roomfiles-row button:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+.rs .rs-roomfiles .rs-roomfiles-row button.danger:hover {
+  color: var(--danger, #e35454);
+}
+.rs-roomfiles-error {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--danger, #e35454);
+}
+.rs-seatrow {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.rs-seatnum {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: var(--edge);
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.rs-seatrow.dup {
+  outline: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 8px;
+  padding: 2px 4px;
+}
+.rs-dup {
+  flex: none;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+  white-space: nowrap;
+}
+.rs-note {
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: 2px 0 0;
+}
+
+/* Dialog entrance + reduced-motion guard for room overlays/dropdowns. */
+@keyframes rs-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.rs-dialog {
+  animation: rs-dialog-in 220ms cubic-bezier(0.34, 1.3, 0.64, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rs-picker-menu,
+  .rs-files,
+  .rs-dialog {
+    animation: none;
+  }
+}
+
+.rs-watch { max-height: 65vh; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 12px; }
+.rs-watch video { display: block; aspect-ratio: 16/9; height: auto; background: black; border-radius: 8px; }
+.rs-watch button { width: 100%; text-align: right; color: var(--text-muted); font-size: 12px; padding: 5px; }
+
+.rs-jukebox {position:absolute; bottom:12px; left:12px; display:flex; align-items:center; z-index:3; border-radius:10px; background:#171a2eef; border:1px solid #ffffff35; box-shadow:0 3px 12px #0004}
+.rs .rs-jukebox button {color:#f4efff; display:flex; gap:9px; align-items:center; max-width:160px; background:transparent; border:0; font-size:12px;padding:8px 11px}
+
+/* Create Room dialog (Cowork web parity) */
+.rs-dialog-wide { width: min(560px, 95vw); gap: 14px; }
+.rs-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rs-label { font-size: 12px; font-weight: 600; color: var(--text); }
+.rs-card-grid { display: grid; gap: 8px; min-width: 0; }
+.rs-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rs-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rs .rs-dialog button.rs-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 3px;
+  min-width: 0;
+  width: 100%;
+  height: auto;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  transition: border-color 120ms, background 120ms;
+}
+.rs .rs-dialog button.rs-choice-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.rs .rs-dialog button.rs-choice-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.rs .rs-dialog button.rs-choice-card strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+  white-space: normal;
+}
+.rs .rs-dialog button.rs-choice-card span {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: normal;
+}
+.rs-seg-bar {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+.rs .rs-dialog .rs-seg-bar button {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: transparent;
+}
+.rs .rs-dialog .rs-seg-bar button[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.rs-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.rs-toggle-row > .rs-grow {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.rs-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-muted);
+}
+.rs .rs-dialog .rs-dialog-footer button {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rs .rs-dialog .rs-dialog-footer button.rs-cancel {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+.rs .rs-dialog .rs-dialog-footer button.rs-cancel:hover {
+  background: var(--bg-hover);
+}
+/* Phone drive pad (Cowork web `.cowork-move-pad` parity): analog stick left,
+   jump right; hidden on desktop where the keyboard drives the office. */
+.rs-move-pad {
+  display: none;
+  position: absolute;
+  bottom: 16px;
+  z-index: 6;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (max-width: 1024px) {
+  .rs-move-pad { display: flex; }
+  .rs-viewport .rs-jukebox { bottom: 140px; }
+}
+.rs-move-pad--stick { left: 16px; }
+.rs-move-pad--jump { right: 16px; flex-direction: column; gap: 4px; }
+.rs-move-stick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 108px;
+  height: 108px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.15);
+  touch-action: none;
+  cursor: grab;
+}
+.rs-move-stick:active { cursor: grabbing; }
+.rs-move-stick-ring {
+  position: absolute;
+  inset: 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  pointer-events: none;
+}
+.rs-move-stick-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+  will-change: transform;
+}
+.rs .rs-move-pad--jump button.rs-move-jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.15);
+  color: rgba(255, 255, 255, 0.9);
+  touch-action: none;
+}
+.rs .rs-move-pad--jump button.rs-move-jump:active {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 45%, transparent);
+  color: #fff;
+}
+.rs .rs-move-pad--jump button.rs-move-jump svg { width: 20px; height: 20px; }
+
+@media (max-width: 520px) {
+  .rs-cols-3 { grid-template-columns: 1fr; }
+}
+@media (max-width: 767px) {
+  .rs-room .rs-panelwrap {
+    width: 100% !important;
+    max-width: 100% !important;
+    left: 0;
+  }
+  .rs-toolbar {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .rs-list-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+.rs .rs-jukebox button:hover {background:#ffffff20}
+.rs-jukebox i {position:relative; width:16px; height:20px; flex:none; border:2px solid #f4ac68; border-radius:6px 6px 0 0; background:radial-gradient(circle at 50% 68%,#241d38 23%,#a681fc 25% 35%,transparent 38%), linear-gradient(#8be2d0 25%,#773f59 25%); box-shadow:2px 2px #964e3d}
+.rs-jukebox b {position:absolute;top:-16px;left:8px;color:#99f9ef;font-style:normal}
+@media(prefers-reduced-motion:no-preference){.rs-jukebox b{animation:rs-note 1.6s ease-out infinite}}
+@keyframes rs-note {from{transform:translateY(6px)}to{transform:translate(6px,-10px);opacity:0}}

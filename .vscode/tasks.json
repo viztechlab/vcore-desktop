@@ -1,0 +1,160 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "setup: rust toolchain",
+      "detail": "Verify/install Rust + MinGW-w64 (scripts/setup-rust.ps1)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/setup-rust.ps1",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "dev: ui (vite)",
+      "detail": "Vite dev server on http://localhost:5173 (proxies /api, /health, /socket.io to :8788)",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": { "cwd": "${workspaceFolder}/ui" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "reveal": "always", "group": "dev" }
+    },
+    {
+      "label": "dev: server (vcore-server)",
+      "detail": "Standalone Rust API server on :8788 (use with dev: ui when testing the web UI in a browser)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/cargo-env.ps1 run -p vcore-server",
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "reveal": "always", "group": "dev2" }
+    },
+    {
+      "label": "dev: desktop (tauri)",
+      "detail": "Run the Tauri desktop shell in dev mode (devUrl http://localhost:5173). Start dev: ui first. Do not run together with dev: server (both bind :8788).",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/cargo-env.ps1 run -p vcore-cowork-desktop --no-default-features",
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "reveal": "always", "group": "desktop" }
+    },
+    {
+      "label": "dev: quick desktop",
+      "detail": "One-click dev mode: starts Vite (http://localhost:5173) + Tauri desktop window with HMR.",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/dev-quick.ps1 -Target desktop",
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "reveal": "always", "group": "dev" }
+    },
+    {
+      "label": "dev: quick browser",
+      "detail": "One-click web dev mode: starts Vite (http://localhost:5173) + vcore-server (:8788). Open http://localhost:5173.",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/dev-quick.ps1 -Target browser",
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "reveal": "always", "group": "dev" }
+    },
+    {
+      "label": "check: rust workspace",
+      "detail": "cargo check --workspace --all-targets",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/cargo-env.ps1 check --workspace --all-targets",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "test: rust workspace",
+      "detail": "cargo test --workspace",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/cargo-env.ps1 test --workspace",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "test",
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "check: ui types",
+      "detail": "TypeScript type check only (tsc --noEmit)",
+      "type": "shell",
+      "command": "npx tsc --noEmit",
+      "options": { "cwd": "${workspaceFolder}/ui" },
+      "group": "test",
+      "problemMatcher": ["$tsc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "build: ui",
+      "detail": "Type-check + build the React UI into ui/dist",
+      "type": "shell",
+      "command": "npm run build",
+      "options": { "cwd": "${workspaceFolder}/ui" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$tsc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "build: desktop (release)",
+      "detail": "Release desktop binary with embedded UI (cargo build --release -p vcore-cowork-desktop --features custom-protocol). Run build: ui first.",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/cargo-env.ps1 build --release -p vcore-cowork-desktop --features custom-protocol",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "build: installer",
+      "detail": "Full pipeline: UI build + workspace tests + release desktop binary + NSIS installer -> dist\\VCORE-Cowork-Desktop-Setup-<ver>.exe (scripts/build-installer.ps1)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/build-installer.ps1",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "build: portable",
+      "detail": "UI build + release binary + portable folder and zip -> dist\\VCORE-Cowork-Desktop-Portable-<ver>.zip (scripts/build-portable.ps1)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/build-portable.ps1",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "clean: rust debug cache",
+      "detail": "Delete CARGO_TARGET_DIR/debug (keeps release binary & cache)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/clean-rust-cache.ps1 -Mode debug",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "clean: rust release cache",
+      "detail": "Delete CARGO_TARGET_DIR/release (keeps debug cache)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/clean-rust-cache.ps1 -Mode release",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "clean: rust target (all)",
+      "detail": "Delete the entire CARGO_TARGET_DIR (debug + release)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/clean-rust-cache.ps1 -Mode all",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    }
+  ]
+}

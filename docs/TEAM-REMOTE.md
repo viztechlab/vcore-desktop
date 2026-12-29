@@ -1,0 +1,47 @@
+# Team and remote workspaces in VCORE Desktop
+
+## Sharing a folder through Team
+
+1. On computer A, choose **Host** in Settings and complete the account setup. The default Team port is 8790. The private desktop API stays on loopback. The new Rust Host generates a local TLS certificate valid until December 31, 9999. A Host that already has a certificate keeps using the old one.
+2. Open **Team → New Team**. In **AI assistants**, pick one or more assistants and designate the Leader through the crown icon. The same assistant can fill several slots. In **Users**, add members. A Team without an assistant can also be created if there are users to invite.
+3. Enter a name and open the **Workspace** picker. Choose **Choose folder…**, use a folder from another chat, or keep the initial choice for a separate Team folder. Check the selected folder before inviting members. Use a dedicated directory without secrets. **Owner mode** disables the Team delegation tools. **Audio** opens microphone and screen sharing access over a direct LAN connection after a member chooses to join.
+4. Choose **Confirm Create**. Send A's LAN address together with each member's code privately. The code binds the connection to the Host certificate and is valid for one use within 30 minutes. Anyone holding the code can use it before the intended recipient.
+5. On B, choose **Join** in Settings and fill in A's address, for example 192.168.1.8:8790. Open **Team → Join / private chat**, paste the code and choose **Join live channel**. B's private workspace stays on B.
+6. Choose **Open chat**. Use **Channel only** to talk with members, or mention an assistant with @. Assistants reply in turn using the model and credentials of the sending computer. The Team context and the contents of files the assistant reads can be sent to that provider. Text, tasks and attachment references are shared with members.
+
+### Shared attachments and music
+
+Attach files from the composer in the Team chat. The Host stores the file contents and assigns a unique ID, so two files with the same name do not collide. Click an attachment to fetch the file from the Host. For supported images, click again on the preview to download. An assistant in Agent mode can read UTF-8 text attachments through team_read_attachment when Owner mode is off. Old messages that were already truncated are not restored.
+
+Enable **Audio** in the Team settings and then open **Music → Add audio**. Pick songs to start the queue. Other members press **Listen** to hear along. Play, pause, seek and next apply to the whole channel. Volume and **Stop listening** only affect your own device. Close the menu to keep listening while you are in that channel. The next song is triggered when a listener's player reaches the end of the song. The owner and the uploader can delete songs.
+
+Desktop does not set a Team quota or a size limit per attachment or song. Make sure the Host has enough disk space for the database and temporary files. Transfers run in stages, fetching parts of a file as needed while streaming. Use the latest desktop version on Host and Join for these transfers. Attachments and music from earlier versions can still be opened. Attachments remain until the Team is deleted, including when the message is deleted. Do not upload data that must not be readable by all members.
+
+### Access rights in People
+
+| Permission | B's access on A |
+| --- | --- |
+| Viewer | Read and search project files |
+| Editor | Also create, modify, move and delete files |
+| Editor + full host terminal | Also run commands as the OS user on A, including outside the project folder. Only for trusted members |
+
+The Host can change or revoke permissions through **People**. Existing Editors do not automatically get the terminal. Stop processes that were already launched if needed. Changing permissions does not undo the effects of previous commands.
+
+File operations go directly to A. There is no need for Pull or Publish. The Explorer refreshes the view roughly every three seconds while active. A needs to stay online. In Preview, active text files that are clean and up to about one million characters are checked every four seconds. On save, the editor merges changes made on separate lines. If there is a conflict, look at the comparison and adjust the draft, then confirm the draft or discard the draft and use the latest version on disk. The Host checks the version again when writing. If the file changed during the save, repeat Save. This processing does not sync cursors or unsaved keystrokes. Terminal commands, external editors, Office files and old EXE agents do not use this locking. Uploading and downloading files through the Team Explorer also runs in stages without an app-level size limit on the file. Processing limits for text, tools and external agents still apply. Some hidden files and credential files are excluded. The Git panel and the Team terminal require terminal permission.
+
+## Remote Workspaces in Settings
+
+**Desktop as agent** — Enable Host on A. Choose **Use this desktop as an agent**, set the name, folder and permissions, then create a code. On B, enter A's address and the **Desktop pairing code**, then choose **Pair and open private chat**. B can keep using Local mode. Only workspace operations are sent to A. Private chat history is not shared with the Team. Revoke pairing through the agent settings on A.
+
+**Agent only** — The agent package is no longer bundled into the app (it was previously ~729 MiB in the `remote-agents/` folder). In **Remote Workspaces → Agent only**, if the agent files are not yet in the app data folder (`<data_dir>/remote-agents`, default `%LOCALAPPDATA%\VCORE\CoworkDesktop\data\remote-agents`), the **Generate agent** button builds those files locally from the builder snapshot bundled in the app (`resources/remote-workspace-builder`, copied to `<data_dir>/remote-workspace-builder`; npm dependencies are installed automatically on the first generate), shows progress + the build log, and then copies the tar.gz/zip/EXE along with a SHA-256 version JSON to the app data folder. No checkout of DPCORE/VCORE and no `VCORE_DPCORE_SOURCE` is needed; Node.js 22+ + npm and internet are enough. Once the files are there, the download link and SSH auto-install are available again. CLI alternative: `scripts/stage-remote-agents.ps1` (which also writes to the app data folder). Binary artifacts are not committed to Git.
+
+- **Windows** uses an HTTPS URL and a DPCORE agent token. For a local certificate, match the fingerprint through the target device before saving trust. Verify again if the certificate changes. The agent certificate's validity follows its package. Host updates are available for Windows agents that support self-update. Save your work before updating because the agent restarts.
+- **Linux SSH** uses OpenSSH with a local key, ssh-agent, or the optional **SSH key file** field (path to the private key, for example `C:\Users\you\.ssh\id_ed25519`). The host key is trusted on the first connection (`accept-new`), after which OpenSSH rejects it if the host key changes. Have Python 3, tar, grep and timeout available on the target. When adding an SSH remote, enter the name, host, port, username (and key file if needed) and then choose **Create & install agent**: the host uploads the Linux x64 bundle (~195 MB), checks SHA-256 on both sides, extracts it, runs the agent under `~/.vcore-agent`, and then verifies `/health` before stopping the old agent. Progress and errors appear in Remote Workspaces; the agent can also be installed or updated through the **Install agent / Update agent** button in the connection row. **Coexistence with the DPCORE website:** both use the same `~/.vcore-agent` (version dir, `state.json`, `config.json` containing the token and roots). If a healthy agent of the same or a newer version is already running on Linux (for example installed from the Cowork website), VCORE Desktop only adopts it: it reads `state.json` + `config.json`, verifies `/health`, then syncs the token/port — without upload, reinstall, restart or downgrade. Upgrading from an older version keeps the token/roots and reuses the old loopback port so the website tunnel stays connected; if the upgrade fails, the old process is restored. Save your work before updating. Check `~/.vcore-agent/agent.log` if startup fails. Linux file and terminal access still goes through SSH; use absolute folders, for example `/home/developer/app`.
+
+For a direct Windows or SSH connection, choose **Test**, **Open folder** and **Open remote chat**. Use the Explorer, terminal or assistant tools for work on the target. Use the assistant tools for Git on these connections. Foreground tools have a 60 second timeout. Background process and LSP support depend on the agent. The target account's permissions determine the shell's reach.
+
+## Profile and notifications
+
+In **Settings → Profile**, choose **Scene avatar** or create a character in Avatar Studio. Chat profile photos are configured separately.
+
+In **Settings → Notifications**, pick categories and test desktop notifications. In **Email notifications**, fill in the SMTP server and port, TLS or STARTTLS, credentials, sender and recipient addresses. Use **Save email** to save or **Save and send test** to send a test email. Email settings apply on each desktop and the app has to be running. Team invitations are still shared through a code.

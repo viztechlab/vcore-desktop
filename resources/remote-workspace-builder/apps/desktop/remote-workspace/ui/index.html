@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+<title>vcore-workspace</title>
+<style>
+    /* Tokens ported from apps/web/app/styles/tokens.css: one accent hue, 1px
+       hairlines, no ad-hoc palette. Light is the default and the dark block
+       follows the OS, the same way the VCORE app themes itself. */
+    :root {
+        --background: #ffffff;
+        --foreground: #171717;
+        --card: #ffffff;
+        --muted: #f5f5f5;
+        --surface-muted: #f5f5f5;
+        --muted-foreground: #737373;
+        --border: #e5e5e5;
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --destructive: #dc2626;
+        --success: #166534;
+        --success-bg: #dcfce7;
+        --warning: #92400e;
+        --warning-bg: #fef3c7;
+        --radius: 0.5rem;
+        --font: "Segoe UI", "Trebuchet MS", sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --fs-2xs: 10px;
+        --fs-xs: 11px;
+        --fs-sm: 12px;
+        --fs-base: 13px;
+        --fs-md: 14px;
+        --fs-lg: 15px;
+
+        /* Aliases so the existing component rules keep their names. */
+        --bg: var(--background);
+        --panel: var(--card);
+        --panel-2: var(--muted);
+        --text: var(--foreground);
+        --text-muted: var(--muted-foreground);
+        --accent: var(--primary);
+        --accent-hover: #1d4ed8;
+        --green: var(--success);
+        --red: var(--destructive);
+        --amber: var(--warning);
+    }
+    @media (prefers-color-scheme: dark) {
+        :root {
+            --background: hsl(0 0% 5%);
+            --foreground: hsl(0 0% 92%);
+            --card: hsl(0 0% 8%);
+            --muted: hsl(0 0% 11%);
+            --surface-muted: hsl(0 0% 11%);
+            --muted-foreground: hsl(0 0% 58%);
+            --border: hsl(0 0% 15%);
+            --primary: hsl(212 100% 52%);
+            --primary-foreground: hsl(0 0% 100%);
+            --destructive: hsl(350 89% 60%);
+            --success: hsl(142 69% 58%);
+            --success-bg: hsl(142 45% 12%);
+            --warning: hsl(40 90% 75%);
+            --warning-bg: hsl(38 45% 12%);
+            --accent-hover: hsl(212 100% 44%);
+            color-scheme: dark;
+        }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+        font-family: var(--font);
+        font-size: var(--fs-base);
+        background: var(--background);
+        color: var(--foreground);
+        padding: 18px 18px 24px;
+        user-select: none;
+    }
+    /* Log output must be selectable: it is the only copyable diagnostic. */
+    #logs { user-select: text; -webkit-user-select: text; cursor: text; }
+
+    .app-title { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .app-title .logo {
+        width: 34px; height: 34px;
+        border-radius: 8px;
+        object-fit: contain;
+        flex: none;
+        border: 1px solid var(--border);
+    }
+    .app-title h1 { font-size: var(--fs-md); font-weight: 600; letter-spacing: -0.01em; }
+    .app-title .sub { color: var(--muted-foreground); font-size: var(--fs-sm); margin-top: 1px; }
+    .app-title .version {
+        margin-left: auto;
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        color: var(--muted-foreground);
+        background: var(--muted);
+        border-radius: 999px;
+        padding: 2px 8px;
+        white-space: nowrap;
+    }
+
+    .status-bar {
+        display: flex; align-items: center; gap: 8px;
+        margin-bottom: 12px;
+        padding: 9px 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--card);
+        font-size: var(--fs-sm);
+    }
+    .status-bar .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--destructive); flex: none; }
+    .status-bar.running .pulse { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent); }
+    .status-bar .spacer { flex: 1; }
+    .status-bar .url { color: var(--primary); font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+    .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 14px 16px;
+        margin-bottom: 12px;
+    }
+    .card.locked { opacity: .55; pointer-events: none; }
+    .card h2 {
+        display: flex; align-items: center; gap: 6px;
+        font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase;
+        letter-spacing: .06em; color: var(--muted-foreground);
+        margin-bottom: 12px;
+    }
+    .card h2 svg { width: 13px; height: 13px; }
+
+    .field { margin-bottom: 12px; }
+    .field:last-child { margin-bottom: 0; }
+    .field label { display: block; font-size: var(--fs-sm); color: var(--muted-foreground); margin-bottom: 5px; }
+    .hint { font-size: var(--fs-xs); color: var(--muted-foreground); margin-top: 4px; line-height: 1.45; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .row .grow { flex: 1; }
+
+    input[type="text"], input[type="password"], input[type="number"], textarea {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--background);
+        color: var(--foreground);
+        font-size: var(--fs-base);
+        font-family: var(--font-mono);
+        outline: none;
+    }
+    textarea {
+        min-height: 74px;
+        resize: vertical;
+        line-height: 1.45;
+    }
+    input:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--muted); }
+
+    .btn {
+        padding: 8px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--foreground);
+        font-family: var(--font);
+        font-size: var(--fs-sm);
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+    .btn svg { width: 14px; height: 14px; flex: none; }
+    .btn:hover:not(:disabled) { background: var(--muted); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-danger { color: var(--destructive); border-color: var(--border); }
+    .btn-danger:hover:not(:disabled) { background: var(--muted); border-color: var(--destructive); }
+
+    .start-area { display: flex; gap: 8px; }
+    .start-area .btn { flex: 1; padding: 11px; font-size: var(--fs-base); }
+    .update-area { display: flex; gap: 8px; margin-top: 10px; }
+    .progress-track {
+        height: 6px; margin-top: 10px;
+        border-radius: 999px;
+        background: var(--muted);
+        overflow: hidden;
+    }
+    .progress-fill { height: 100%; width: 0%; background: var(--primary); transition: width .2s linear; }
+    .progress-meta { margin-top: 6px; font-size: var(--fs-2xs); color: var(--muted-foreground); font-family: var(--font-mono); }
+
+    .autostart-row {
+        display: flex; align-items: flex-start; gap: 9px;
+        margin-top: 12px; padding-top: 12px;
+        border-top: 1px solid var(--border);
+        font-size: var(--fs-sm);
+        cursor: pointer;
+    }
+    .autostart-row input[type="checkbox"] { width: 15px; height: 15px; margin-top: 1px; accent-color: var(--primary); cursor: pointer; }
+    .autostart-row .sub { color: var(--muted-foreground); font-size: var(--fs-xs); margin-top: 2px; }
+
+    /* Session rows: label on the left, mono value on the right. */
+    .session-grid { display: grid; gap: 6px; margin-bottom: 10px; }
+    .session-row { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
+    .session-key { color: var(--muted-foreground); min-width: 74px; }
+    .session-value { font-family: var(--font-mono); font-size: var(--fs-sm); }
+    .badge {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 1px 7px; border-radius: 999px;
+        font-family: var(--font);
+        font-size: var(--fs-2xs); font-weight: 600;
+        background: var(--muted); color: var(--muted-foreground);
+    }
+    .badge.ok { background: var(--success-bg); color: var(--success); }
+    .badge.warn { background: var(--warning-bg); color: var(--warning); }
+    .badge.err { background: var(--muted); color: var(--destructive); }
+
+    #logs {
+        height: 132px;
+        overflow-y: auto;
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        line-height: 1.5;
+        color: var(--muted-foreground);
+        white-space: pre-wrap;
+        word-break: break-all;
+    }
+    #logs .info { color: var(--muted-foreground); }
+    #logs .ok { color: var(--success); }
+    #logs .err { color: var(--destructive); }
+
+    #msg { margin-top: 10px; font-size: var(--fs-sm); min-height: 16px; color: var(--muted-foreground); }
+    #msg.err, #sessionMsg.err { color: var(--destructive); }
+    #msg.ok, #sessionMsg.ok { color: var(--success); }
+    #sessionMsg { margin-top: 8px; }
+
+    .token-ok { border-color: var(--success) !important; }
+    .token-ok + .hint { color: var(--success); }
+    .token-label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+    }
+    .token-label-row label { margin-bottom: 0; }
+    .token-masked {
+        -webkit-text-security: disc;
+        text-security: disc;
+    }
+
+    .advanced { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+    .advanced > summary {
+        cursor: pointer; font-size: var(--fs-sm); font-weight: 600;
+        color: var(--muted-foreground); list-style: none; user-select: none;
+    }
+    .advanced > summary::-webkit-details-marker { display: none; }
+    .advanced > summary::before { content: '\25B8  '; }
+    .advanced[open] > summary::before { content: '\25BE  '; }
+    .advanced > summary:hover { color: var(--foreground); }
+    .advanced .field:first-of-type { margin-top: 12px; }
+    #rootsHint { font-family: var(--font-mono); font-size: var(--fs-2xs); word-break: break-all; }
+</style>
+</head>
+<body>
+    <div class="app-title">
+        <img class="logo" src="icon.png" alt="VCORE" />
+        <div>
+            <h1>vcore-workspace</h1>
+            <div class="sub">AI Cowork - remote workspace share</div>
+        </div>
+        <div class="version" id="versionBadge" title="Client version - compare with the one shown in VCORE"></div>
+    </div>
+
+    <div class="status-bar" id="statusBar">
+        <div class="pulse"></div>
+        <span id="statusText">Stopped</span>
+        <span class="spacer"></span>
+        <span class="url" id="urlText" style="display:none"></span>
+        <button class="btn" id="copyUrlBtn" style="display:none; font-size:11px; padding:3px 8px;" title="Copy base URL for the VCORE remote workspace form">Copy</button>
+    </div>
+
+    <div class="card" id="sessionCard">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Session</h2>
+        <div class="session-grid">
+            <div class="session-row">
+                <span class="session-key">Session</span>
+                <span class="session-value" id="sessionName">-</span>
+            </div>
+            <div class="session-row">
+                <span class="session-key">State</span>
+                <span class="session-value"><span class="badge" id="sessionState">-</span></span>
+            </div>
+            <div class="session-row">
+                <span class="session-key">Browser audio</span>
+                <span class="session-value"><span class="badge" id="sessionAudio">-</span></span>
+            </div>
+            <div class="session-row">
+                <span class="session-key">Audio capture</span>
+                <span class="session-value"><span class="badge" id="capturerState">-</span></span>
+            </div>
+            <div class="session-row">
+                <span class="session-key">Auto reclaim</span>
+                <span class="session-value"><span class="badge" id="reclaimTaskState">-</span></span>
+            </div>
+        </div>
+        <div class="hint">
+            Windows gives every session its own audio devices, so only a session that
+            lives on the console has a device to record. A session sitting in a
+            disconnected RDP window has none at all. "Audio capture" is the loopback
+            device this app installs for your Windows user - no administrator, no
+            driver, no restart. "Auto reclaim" installs the SYSTEM task that moves
+            this session back to the console after every RDP disconnect, which is
+            what keeps the audio device alive without clicking anything.
+        </div>
+        <div class="row" style="margin-top:10px">
+            <button class="btn" id="reclaimBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Reclaim console</button>
+            <button class="btn" id="reclaimSetupBtn"><span id="reclaimSetupLabel">Install auto-reclaim</span></button>
+            <button class="btn" id="capturerBtn"><span id="capturerBtnLabel">Enable audio capture</span></button>
+            <button class="btn" id="sessionRefreshBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>Refresh</button>
+        </div>
+        <div class="hint" id="sessionMsg"></div>
+    </div>
+
+    <div class="card" id="accessCard">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5-8.5 8.5"/><path d="m21 2-2 2"/><path d="m2 22 2-2"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>Access</h2>
+        <div class="field">
+            <div class="token-label-row">
+                <label for="tokens">Tokens (one per line)</label>
+                <button type="button" class="btn" id="toggleTokensBtn" style="font-size:11px; padding:2px 8px;" title="Show or hide access tokens">Show</button>
+            </div>
+            <textarea id="tokens" class="token-masked" rows="3" placeholder="rw_...&#10;rw_..." autocomplete="off" spellcheck="false"></textarea>
+            <div class="hint" id="tokenHint">Paste one or more tokens from VCORE &gt; AI Cowork &gt; Remote workspaces. Put each token on its own line; any listed token can connect.</div>
+        </div>
+        <details class="advanced" id="advancedCard">
+            <summary>Advanced</summary>
+            <div class="field">
+                <label for="port">Port</label>
+                <input type="number" id="port" min="1" max="65535" value="8787" />
+                <div class="hint">Default 8787. If taken, the next free port is used automatically.</div>
+            </div>
+            <div class="field">
+                <label for="tls" style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+                    <input type="checkbox" id="tls" checked style="width:auto;margin:0" />
+                    Serve HTTPS (recommended)
+                </label>
+                <div class="hint">Self-signed certificate generated on this machine; keeps antivirus from flagging the remote terminal as a reverse shell. Turn off only if an external TLS proxy or SSH tunnel already fronts this machine. Restart the app to apply.</div>
+            </div>
+            <div class="field">
+                <label>Allowed roots</label>
+                <div class="hint" id="rootsHint">No folder registered yet. VCORE picks the folder when you attach a chat to this machine.</div>
+            </div>
+        </details>
+    </div>
+
+    <div class="card" id="updateCard" style="display:none">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Update</h2>
+        <div class="hint" id="updateText"></div>
+        <div id="updateProgress" style="display:none">
+            <div class="progress-track"><div class="progress-fill" id="updateFill"></div></div>
+            <div class="progress-meta" id="updateMeta"></div>
+        </div>
+        <div class="update-area">
+            <button class="btn btn-primary" id="updateBtn">Update now</button>
+            <button class="btn" id="updateLaterBtn" style="display:none">Later</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Control</h2>
+        <div class="start-area">
+            <button class="btn btn-primary" id="startBtn"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 4.5v15a1 1 0 0 0 1.5.87l13-7.5a1 1 0 0 0 0-1.74l-13-7.5A1 1 0 0 0 6 4.5z"/></svg>Start sharing</button>
+            <button class="btn btn-danger" id="stopBtn" disabled><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+        </div>
+        <label class="autostart-row" for="autoStart">
+            <input type="checkbox" id="autoStart" />
+            <div>
+                Start with Windows
+                <div class="sub">Runs hidden in the tray and auto-shares when your PC signs in.</div>
+            </div>
+        </label>
+        <div id="msg">Ready.</div>
+    </div>
+
+    <div class="card">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>Logs</h2>
+        <div class="row" style="margin-bottom:8px">
+            <button class="btn" id="copyLogsBtn" style="font-size:11px; padding:3px 8px;">Copy logs</button>
+            <button class="btn" id="clearLogsBtn" style="font-size:11px; padding:3px 8px;">Clear</button>
+        </div>
+        <div id="logs"></div>
+    </div>
+
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const api = window.workspaceAPI;
+    let running = false;
+    let currentPort = null;
+    let lanIp = '127.0.0.1';
+    // Scheme for the "Connect from VCORE" URL. https by default (the server
+    // serves TLS unless the config disabled it).
+    let scheme = 'https';
+
+    function setStatus(runningNow, port) {
+        running = runningNow;
+        currentPort = port || null;
+        const bar = $('statusBar');
+        bar.classList.toggle('running', runningNow);
+        $('statusText').textContent = runningNow ? 'Running' : 'Stopped';
+        // Only show the URL once BOTH ip and port are known - avoids the
+        // confusing "http://ip:?" flash right after auto-start.
+        const url = runningNow && currentPort ? scheme + '://' + lanIp + ':' + currentPort : '';
+        $('urlText').style.display = url ? '' : 'none';
+        $('urlText').textContent = url;
+        $('copyUrlBtn').style.display = url ? '' : 'none';
+        $('startBtn').disabled = runningNow;
+        $('stopBtn').disabled = !runningNow;
+
+        // While running, access settings are locked and tokens stay masked.
+        // They unlock again after Stop (config cannot change mid-share).
+        $('accessCard').classList.toggle('locked', runningNow);
+        $('tokens').disabled = runningNow;
+        $('port').disabled = runningNow;
+        if (runningNow) {
+            $('tokens').classList.add('token-masked');
+            if ($('toggleTokensBtn')) $('toggleTokensBtn').textContent = 'Show';
+        }
+    }
+
+    /**
+     * Show the folders this machine currently allows. Empty is the normal
+     * first-run state: the folder is chosen from VCORE when a chat attaches to
+     * this machine, not here.
+     */
+    function renderRoots(roots, primary) {
+        const list = Array.isArray(roots) ? roots.filter(Boolean) : [];
+        if (list.length === 0) {
+            $('rootsHint').textContent = 'No folder registered yet. VCORE picks the folder when you attach a chat to this machine.';
+            return;
+        }
+        $('rootsHint').textContent = list
+            .map((r) => (r === primary ? r + '  (default)' : r))
+            .join('\n');
+    }
+
+    /** Re-read the allowed roots from the running server (they grow per chat). */
+    async function refreshRoots() {
+        if (!api.getRoots) return;
+        try {
+            const r = await api.getRoots();
+            if (r) renderRoots(r.allowedRoots, r.folder);
+        } catch { /* keep the last rendered list */ }
+    }
+
+    function currentBaseUrl() {
+        return currentPort ? scheme + '://' + lanIp + ':' + currentPort : '';
+    }
+
+    async function copyUrl() {
+        const url = currentBaseUrl();
+        if (!url) return;
+        let ok = false;
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(url);
+                ok = true;
+            }
+        } catch (e) { /* fall through */ }
+        if (!ok) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = url;
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+            } catch (e) { ok = false; }
+        }
+        const btn = $('copyUrlBtn');
+        btn.textContent = ok ? 'Copied!' : 'Failed';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    }
+
+    function logLine(text, cls) {
+        const el = $('logs');
+        const line = document.createElement('div');
+        line.className = cls || 'info';
+        line.textContent = '[' + new Date().toLocaleTimeString() + '] ' + text;
+        el.appendChild(line);
+        el.scrollTop = el.scrollHeight;
+    }
+
+    function msg(text, cls) {
+        const el = $('msg');
+        el.textContent = text;
+        el.className = cls || '';
+    }
+
+    function parseTokens() {
+        const seen = new Set();
+        const out = [];
+        const bad = [];
+        String($('tokens').value || '').split(/\r?\n|,/).forEach((raw) => {
+            const t = raw.trim();
+            if (!t) return;
+            if (/\s/.test(t)) { bad.push(t); return; }
+            if (seen.has(t)) return;
+            seen.add(t);
+            out.push(t);
+        });
+        return { list: out, bad };
+    }
+
+    function validateTokens() {
+        const { list, bad } = parseTokens();
+        const ok = list.length > 0 && bad.length === 0;
+        $('tokens').classList.toggle('token-ok', ok);
+        $('tokenHint').textContent = bad.length
+            ? 'A token cannot contain spaces. Put each token on its own line.'
+            : ok
+                ? `${list.length} token${list.length === 1 ? '' : 's'} ready. Any of them can connect.`
+                : 'Paste one or more tokens from VCORE > AI Cowork > Remote workspaces, one per line.';
+        return ok;
+    }
+
+    async function init() {
+        const cfg = await api.getConfig();
+        if (cfg.port) $('port').value = cfg.port;
+        renderRoots(cfg.allowedRoots, cfg.folder);
+        const initialTokens = Array.isArray(cfg.tokens) && cfg.tokens.length
+            ? cfg.tokens
+            : (cfg.token ? [cfg.token] : []);
+        if (initialTokens.length) {
+            $('tokens').value = initialTokens.join('\n');
+            validateTokens();
+        }
+        if (cfg.lanIp) lanIp = cfg.lanIp;
+        scheme = cfg.tls === false ? 'http' : 'https';
+        $('tls').checked = cfg.tls !== false;
+        // Version badge: prefer the value from config:get (one round trip),
+        // fall back to the dedicated channel for older preload builds.
+        const version = cfg.version || (api.getVersion ? await api.getVersion() : '');
+        if (version) $('versionBadge').textContent = 'v' + version;
+        // Pass the configured port so an auto-started server shows the full
+        // URL immediately (previously flashed "http://ip:?" until restart).
+        setStatus(cfg.running, cfg.port);
+        if (cfg.running) logLine('Server is running (auto-started from saved config).', 'ok');
+
+        const autoStart = typeof cfg.autoStart === 'boolean' ? cfg.autoStart : await api.getAutoStart();
+        $('autoStart').checked = !!autoStart;
+
+        $('tokens').addEventListener('input', validateTokens);
+        $('toggleTokensBtn').addEventListener('click', () => {
+            const masked = $('tokens').classList.toggle('token-masked');
+            $('toggleTokensBtn').textContent = masked ? 'Show' : 'Hide';
+        });
+        $('copyUrlBtn').addEventListener('click', copyUrl);
+
+        api.onServerStarted((p) => {
+            if (p.lanIp) lanIp = p.lanIp;
+            setStatus(true, p.port);
+            logLine('Server started on port ' + p.port + '.', 'ok');
+            msg('Sharing started. Add this URL in VCORE: ' + scheme + '://' + lanIp + ':' + p.port, 'ok');
+        });
+        api.onServerStopped(() => {
+            setStatus(false);
+            logLine('Server stopped.', 'err');
+            msg('Sharing stopped.', 'ok');
+        });
+
+        // ── Update ───────────────────────────────────────────────────────
+        // Two steps on purpose: "Download update" stages the build (progress
+        // bar, the app keeps working, checksum verified), then "Restart &
+        // install" restarts on the new build - which installs itself over the
+        // old EXE once it is up. The main process owns every state change and
+        // pushes it over `update:state`, so this page only renders.
+        let updateInfo = null;
+        const updateView = { dismissed: null };
+
+        function humanBytes(n) {
+            const bytes = Number(n) || 0;
+            if (bytes < 1024) return bytes + ' B';
+            const mb = bytes / (1024 * 1024);
+            if (mb < 1) return (bytes / 1024).toFixed(0) + ' KB';
+            return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(mb < 10 ? 1 : 0) + ' MB';
+        }
+
+        function renderUpdate() {
+            const info = updateInfo;
+            if (!info) return;
+            const st = info.update || {};
+            const phase = st.phase || 'idle';
+            const latest = info.latestVersion || st.stagedVersion || '';
+            const forced = phase === 'downloading' || phase === 'applying';
+            const dismissed = !!latest && updateView.dismissed === latest;
+            const visible = forced || phase === 'error' || (!!latest && info.updateAvailable && !dismissed);
+            const btn = $('updateBtn');
+            const laterBtn = $('updateLaterBtn');
+            const wrap = $('updateProgress');
+            const fill = $('updateFill');
+            const meta = $('updateMeta');
+
+            if (info.version) $('versionBadge').textContent = 'v' + info.version;
+            $('versionBadge').title = info.updateAvailable
+                ? 'Client v' + info.version + ' - newest build v' + latest
+                : 'Client version - compare with the one shown in VCORE';
+            $('versionBadge').style.color = (info.updateAvailable || forced) ? 'var(--amber)' : '';
+            $('updateCard').style.display = visible ? '' : 'none';
+            if (!visible) return;
+
+            wrap.style.display = 'none';
+            laterBtn.style.display = 'none';
+            btn.disabled = false;
+
+            if (phase === 'downloading') {
+                const p = st.progress || {};
+                const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+                wrap.style.display = '';
+                fill.style.width = pct + '%';
+                meta.textContent = (p.total
+                    ? humanBytes(p.received) + ' of ' + humanBytes(p.total) + ' - ' + pct.toFixed(1) + '%'
+                    : humanBytes(p.received)) + (p.bytesPerSec ? ' - ' + humanBytes(p.bytesPerSec) + '/s' : '');
+                $('updateText').textContent = 'Downloading v' + latest + '. The app keeps working - it only restarts when you press Restart.';
+                btn.textContent = 'Downloading...';
+                btn.disabled = true;
+                return;
+            }
+            if (phase === 'ready') {
+                $('updateText').textContent = 'v' + (st.stagedVersion || latest) + ' is downloaded and verified. Restart the app to install it - nothing changes until you do.';
+                btn.textContent = 'Restart & install';
+                laterBtn.style.display = '';
+                return;
+            }
+            if (phase === 'applying') {
+                $('updateText').textContent = 'Installing v' + latest + ' and restarting...';
+                btn.textContent = 'Restarting...';
+                btn.disabled = true;
+                return;
+            }
+            if (phase === 'error') {
+                $('updateText').textContent = 'Update failed: ' + (st.error || 'unknown error');
+                btn.textContent = 'Try again';
+                return;
+            }
+            $('updateText').textContent = 'Version ' + latest + ' is available. It downloads in the background with a progress bar and is verified against its checksum before it can be installed - no manual download.';
+            btn.textContent = 'Download update';
+        }
+
+        const refreshUpdate = async () => {
+            try {
+                const info = api.getUpdateInfo ? await api.getUpdateInfo() : null;
+                if (!info) return;
+                updateInfo = info;
+                renderUpdate();
+            } catch { /* keep the last state */ }
+        };
+
+        $('updateBtn').addEventListener('click', async () => {
+            const st = (updateInfo && updateInfo.update) || {};
+            const btn = $('updateBtn');
+            if (st.phase === 'ready') {
+                btn.disabled = true;
+                btn.textContent = 'Restarting...';
+                try {
+                    const body = await api.updateApply();
+                    if (!body || !body.ok) {
+                        msg((body && body.error) || 'Could not restart to install the update.', 'err');
+                    } else {
+                        msg(body.detail || 'Restarting to install the update...', 'ok');
+                    }
+                } catch (e) {
+                    msg('Could not restart: ' + (e && e.message ? e.message : e), 'err');
+                }
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Starting...';
+            try {
+                const body = await api.updateNow();
+                if (!body || !body.ok) {
+                    msg((body && body.error) || 'Could not start the download.', 'err');
+                } else {
+                    msg(body.detail || 'Downloading the update...', 'ok');
+                    logLine('Update download started: ' + (body.detail || ''), 'ok');
+                }
+            } catch (e) {
+                msg('Could not start the download: ' + (e && e.message ? e.message : e), 'err');
+            }
+            await refreshUpdate();
+        });
+
+        $('updateLaterBtn').addEventListener('click', () => {
+            const st = (updateInfo && updateInfo.update) || {};
+            updateView.dismissed = (updateInfo && (updateInfo.latestVersion || st.stagedVersion)) || null;
+            renderUpdate();
+        });
+
+        if (api.onUpdateState) {
+            api.onUpdateState((st) => {
+                if (!updateInfo) {
+                    void refreshUpdate();
+                    return;
+                }
+                updateInfo.update = st;
+                renderUpdate();
+            });
+        }
+        void refreshUpdate();
+        setInterval(refreshUpdate, 60_000);
+    }
+
+    $('startBtn').addEventListener('click', async () => {
+        const { list: tokens } = parseTokens();
+        const port = Number($('port').value);
+        if (!validateTokens()) { msg('Enter at least one token (one per line, no spaces).', 'err'); return; }
+        if (!port || port < 1 || port > 65535) { msg('Enter a valid port (1-65535).', 'err'); return; }
+
+        msg('Starting...');
+        $('startBtn').disabled = true;
+        const tls = $('tls').checked;
+        scheme = tls ? 'https' : 'http';
+        try {
+            const r = await api.start({ tokens, port, tls });
+            if (r.ok) {
+                msg(r.saved ? 'Config saved. Sharing active.' : 'Sharing active (config not saved).', 'ok');
+                await refreshRoots();
+            } else {
+                msg(r.error || 'Failed to start.', 'err');
+                logLine('Start failed: ' + (r.error || 'unknown'), 'err');
+                $('startBtn').disabled = false;
+            }
+        } catch (e) {
+            msg('Start error: ' + e.message, 'err');
+            $('startBtn').disabled = false;
+        }
+    });
+
+    $('stopBtn').addEventListener('click', async () => {
+        msg('Stopping...');
+        try {
+            await api.stop();
+        } catch (e) {
+            msg('Stop error: ' + e.message, 'err');
+        }
+    });
+
+    $('autoStart').addEventListener('change', async (e) => {
+        const want = e.target.checked;
+        try {
+            const r = await api.setAutoStart(want);
+            if (r && r.ok) {
+                logLine('Start with Windows: ' + (r.enabled ? 'ON' : 'OFF'), 'ok');
+                msg(r.enabled ? 'Will start with Windows.' : 'Removed from Windows startup.', 'ok');
+            } else {
+                msg((r && r.error) || 'Failed to update auto-start.', 'err');
+                e.target.checked = !want;
+            }
+        } catch (err) {
+            msg('Auto-start error: ' + err.message, 'err');
+            e.target.checked = !want;
+        }
+    });
+
+    $('copyLogsBtn').addEventListener('click', async () => {
+        const text = Array.from($('logs').children).map((el) => el.textContent).join('\n');
+        if (!text) { msg('Nothing to copy yet.', 'err'); return; }
+        try {
+            if (api && api.copyText) {
+                const r = await api.copyText(text);
+                if (r && r.ok) { msg('Logs copied to clipboard.', 'ok'); return; }
+            }
+            await navigator.clipboard.writeText(text);
+            msg('Logs copied to clipboard.', 'ok');
+        } catch (e) {
+            msg('Copy failed: ' + e.message, 'err');
+        }
+    });
+
+    $('clearLogsBtn').addEventListener('click', () => {
+        $('logs').innerHTML = '';
+        msg('Logs cleared.', 'ok');
+    });
+
+    // Keep token field from being cleared on reload (Electron keeps it).
+
+    // ── Session (console reclaim) ────────────────────────────────────────────
+    // Windows exposes audio endpoints PER SESSION, so a session that lives in a
+    // disconnected RDP window cannot record anything. The automatic fix is the
+    // SYSTEM task in powershell-script/setup-console-reclaim.ps1 (Event 24 ->
+    // tscon); this button is the manual equivalent and asks for elevation once,
+    // because tscon needs an Administrator token.
+    function sessionBadge(id, text, kind) {
+        const el = $(id);
+        el.textContent = text;
+        el.className = 'badge' + (kind ? ' ' + kind : '');
+    }
+
+    async function refreshSession() {
+        if (!api || !api.sessionInfo) return;
+        try {
+            const info = await api.sessionInfo();
+            if (!info || !info.ok) {
+                sessionBadge('sessionState', 'unknown', 'err');
+                sessionBadge('sessionAudio', 'unknown', 'err');
+                $('sessionMsg').textContent = (info && info.error) || 'Could not read the session state.';
+                $('sessionMsg').className = 'hint err';
+                return;
+            }
+            $('sessionName').textContent = (info.name || '?') + '  (id ' + info.id + ')';
+            sessionBadge('sessionState', info.state || '?', info.state === 'Active' ? 'ok' : 'warn');
+            const onConsole = info.name === 'console' && info.state === 'Active';
+            sessionBadge('sessionAudio', onConsole ? 'available' : 'not available', onConsole ? 'ok' : 'err');
+            $('reclaimBtn').disabled = onConsole;
+            if (onConsole) {
+                $('sessionMsg').textContent = 'This session already runs on the console.';
+                $('sessionMsg').className = 'hint ok';
+            }
+        } catch (e) {
+            $('sessionMsg').textContent = 'Could not read the session state: ' + (e && e.message ? e.message : e);
+            $('sessionMsg').className = 'hint err';
+        }
+    }
+
+    $('sessionRefreshBtn').addEventListener('click', () => { void refreshSession(); void refreshReclaimTask(); });
+
+    $('reclaimBtn').addEventListener('click', async () => {
+        const btn = $('reclaimBtn');
+        btn.disabled = true;
+        $('sessionMsg').textContent = 'Moving this session to the console... accept the Windows prompt.';
+        $('sessionMsg').className = 'hint';
+        try {
+            const res = await api.reclaimConsole();
+            if (res && res.ok) {
+                $('sessionMsg').textContent = res.note || 'Session moved to the console.';
+                $('sessionMsg').className = 'hint ok';
+            } else {
+                $('sessionMsg').textContent = (res && res.error) || 'Could not move the session.';
+                $('sessionMsg').className = 'hint err';
+            }
+        } catch (e) {
+            $('sessionMsg').textContent = 'Could not move the session: ' + (e && e.message ? e.message : e);
+            $('sessionMsg').className = 'hint err';
+        } finally {
+            btn.disabled = false;
+            void refreshSession();
+        }
+    });
+
+    // ── Session: the automatic reclaim task ──────────────────────────────────
+    // The button above is a one-off: it moves THIS session, and only while
+    // somebody is in it. This one registers the SYSTEM task (Event 24 -> tscon)
+    // from the script that ships inside the app, so the session walks back to the
+    // console by itself after every RDP disconnect - the audio device comes with
+    // it. One elevation per install; the scheduler runs the rest.
+    async function refreshReclaimTask() {
+        if (!api || !api.reclaimTaskStatus) return;
+        try {
+            const st = await api.reclaimTaskStatus();
+            if (!st || !st.ok) {
+                sessionBadge('reclaimTaskState', 'unknown', 'err');
+                return;
+            }
+            sessionBadge('reclaimTaskState', st.installed ? 'installed' : 'not installed', st.installed ? 'ok' : 'warn');
+            $('reclaimSetupLabel').textContent = st.installed ? 'Remove auto-reclaim' : 'Install auto-reclaim';
+        } catch (e) {
+            sessionBadge('reclaimTaskState', 'unknown', 'err');
+        }
+    }
+
+    $('reclaimSetupBtn').addEventListener('click', async () => {
+        const btn = $('reclaimSetupBtn');
+        btn.disabled = true;
+        try {
+            const st = await api.reclaimTaskStatus();
+            const remove = !!(st && st.ok && st.installed);
+            $('sessionMsg').textContent = (remove ? 'Removing' : 'Installing')
+                + ' the automatic reclaim task... accept the Windows prompt.';
+            $('sessionMsg').className = 'hint';
+            const res = await api.reclaimTaskSetup({ remove });
+            if (res && res.ok) {
+                $('sessionMsg').textContent = remove
+                    ? 'The automatic reclaim task was removed.'
+                    : 'Installed: after an RDP disconnect this session comes back to the console by itself.';
+                $('sessionMsg').className = 'hint ok';
+            } else {
+                $('sessionMsg').textContent = (res && res.error) || 'The task could not be registered.';
+                $('sessionMsg').className = 'hint err';
+            }
+        } catch (e) {
+            $('sessionMsg').textContent = 'Could not register the task: ' + (e && e.message ? e.message : e);
+            $('sessionMsg').className = 'hint err';
+        } finally {
+            btn.disabled = false;
+            void refreshReclaimTask();
+        }
+    });
+
+    // ── Audio capture device (per user, no admin) ────────────────────────────
+    // "Browser audio" records a LOOPBACK of what this machine plays. A host with
+    // no "Stereo Mix" and no virtual cable has no such device and the panel says
+    // "No audio capture device on this machine"; this button registers the filter
+    // that SHIPS with the app (audio_sniffer-x64.dll, device
+    // "virtual-audio-capturer") in HKCU, so nothing is downloaded, no driver is
+    // installed and no reboot is needed. Same registration as
+    // powershell-script/setup-audio-capturer.ps1 - never run elevated, because an
+    // elevated process would write the ADMINISTRATOR's hive.
+    async function refreshCapturer() {
+        if (!api || !api.audioCapturerStatus) return;
+        try {
+            const st = await api.audioCapturerStatus();
+            const btn = $('capturerBtn');
+            const label = $('capturerBtnLabel');
+            if (!st || !st.supported) {
+                sessionBadge('capturerState', 'windows only', 'warn');
+                btn.style.display = 'none';
+                return;
+            }
+            btn.style.display = '';
+            if (st.installed) {
+                sessionBadge('capturerState', 'installed', 'ok');
+                btn.dataset.action = 'remove';
+                label.textContent = 'Remove capture device';
+                btn.disabled = false;
+                btn.title = 'Remove the per-user registration. The DLL stays in %LOCALAPPDATA%.';
+            } else {
+                const ready = st.bundled === true;
+                sessionBadge('capturerState', ready ? 'not installed' : 'missing from build', ready ? 'warn' : 'err');
+                btn.dataset.action = 'setup';
+                label.textContent = 'Enable audio capture';
+                btn.disabled = !ready;
+                btn.title = ready
+                    ? 'Register the loopback capture device for this Windows user: no administrator, no driver, no restart.'
+                    : 'This build has no resources/audio-capturer/audio_sniffer-x64.dll.';
+            }
+        } catch (e) {
+            sessionBadge('capturerState', 'unknown', 'err');
+        }
+    }
+
+    $('capturerBtn').addEventListener('click', async () => {
+        const btn = $('capturerBtn');
+        const action = btn.dataset.action === 'remove' ? 'remove' : 'setup';
+        btn.disabled = true;
+        $('sessionMsg').textContent = action === 'remove'
+            ? 'Removing the capture device for this user...'
+            : 'Installing the capture device for this user...';
+        $('sessionMsg').className = 'hint';
+        try {
+            const res = action === 'remove' ? await api.audioCapturerRemove() : await api.audioCapturerSetup();
+            if (res && res.ok) {
+                $('sessionMsg').textContent = res.note || (action === 'remove' ? 'Capture device removed.' : 'Capture device installed.');
+                $('sessionMsg').className = 'hint ok';
+            } else {
+                $('sessionMsg').textContent = (res && res.error) || 'Could not change the capture device.';
+                $('sessionMsg').className = 'hint err';
+            }
+        } catch (e) {
+            $('sessionMsg').textContent = 'Could not change the capture device: ' + (e && e.message ? e.message : e);
+            $('sessionMsg').className = 'hint err';
+        } finally {
+            await refreshCapturer();
+        }
+    });
+
+    // Fill the card on open instead of leaving it at "-": both probes are local
+    // and cheap, and a stale "-" reads like a broken card.
+    void refreshSession();
+    void refreshReclaimTask();
+    void refreshCapturer();
+
+    window.addEventListener('beforeunload', () => { /* noop */ });
+
+    init();
+})();
+</script>
+</body>
+</html>

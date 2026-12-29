@@ -1,0 +1,62 @@
+// JSON API starter: no HTML, one table, one migration.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { query, get, exec } from '@vcore/db';
+
+const PORT = Number(process.env.PORT ?? 0);
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+    const text = JSON.stringify(body);
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
+    res.end(text);
+}
+
+function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => {
+        let raw = '';
+        req.on('data', (chunk: Buffer) => { raw += chunk.toString('utf8'); if (raw.length > 65536) reject(new Error('body too large')); });
+        req.on('end', () => { try { resolve(raw ? JSON.parse(raw) as Record<string, unknown> : {}); } catch (error) { reject(error); } });
+        req.on('error', reject);
+    });
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const parts = url.pathname.split('/').filter(Boolean);
+
+    if (req.method === 'GET' && parts[0] === 'health') {
+        return send(res, 200, { ok: true, at: new Date().toISOString() });
+    }
+
+    if (parts[0] !== 'api' || parts[1] !== 'items') return send(res, 404, { error: 'not found' });
+    const id = /^\d+$/.test(parts[2] ?? '') ? Number(parts[2]) : NaN;
+
+    if (req.method === 'GET' && !Number.isFinite(id)) {
+        const rows = query('SELECT id, title, done, created_at FROM items ORDER BY id DESC LIMIT 200');
+        return send(res, 200, { items: rows });
+    }
+    if (req.method === 'GET' && Number.isFinite(id)) {
+        const row = get('SELECT id, title, done, created_at FROM items WHERE id = ?', [id]);
+        return row ? send(res, 200, row) : send(res, 404, { error: 'not found' });
+    }
+    if (req.method === 'POST' && !Number.isFinite(id)) {
+        const body = await readJson(req);
+        const title = String(body.title ?? '').trim();
+        if (!title) return send(res, 400, { error: 'title is required' });
+        const result = exec('INSERT INTO items (title, done) VALUES (?, 0)', [title.slice(0, 120)]);
+        return send(res, 201, { id: Number(result.lastInsertRowid), title });
+    }
+    if (req.method === 'DELETE' && Number.isFinite(id)) {
+        const result = exec('DELETE FROM items WHERE id = ?', [id]);
+        return send(res, result.changes ? 200 : 404, { deleted: result.changes });
+    }
+    return send(res, 405, { error: 'method not allowed' });
+}
+
+const server = createServer((req, res) => {
+    void handle(req, res).catch((error: unknown) => {
+        if (!res.headersSent) send(res, 500, { error: String(error) });
+        else res.end();
+    });
+});
+
+server.listen(PORT, '127.0.0.1', () => console.log('[api] listening on ' + PORT));

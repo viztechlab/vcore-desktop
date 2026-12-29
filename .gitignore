@@ -1,0 +1,67 @@
+# Rust / Cargo
+target/
+src-tauri/target/
+src-tauri/gen/
+**/*.rs.bk
+*.pdb
+
+# Local Toolchain & Managed Binaries
+tools/*
+!tools/task-runner/
+tools/task-runner/*
+!tools/task-runner/vcore-task-runner.exe
+bin/
+
+# Node / Vite / UI
+node_modules/
+ui/node_modules/
+ui/dist/
+ui/dist-ssr/
+ui/.vite/
+*.local
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# SQLite & Runtime Data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+storage/
+.vcore/
+dist/
+*.zip
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+.idea/
+*.swp
+*.swo
+
+# Bundled remote-workspace builder snapshot (shipped inside the app resources)
+!resources/remote-workspace-builder/tools/
+!resources/remote-workspace-builder/tools/**
+
+/src-tauri/remote-agents/*
+!/src-tauri/remote-agents/README.md
+/ui/public/emulatorjs/
+
+/resources/artifact-node/
+/resources/opencode-cli/

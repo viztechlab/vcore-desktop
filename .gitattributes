@@ -1,0 +1,38 @@
+# Normalize text files to LF in the repository so CRLF/LF phantom diffs do not
+# appear regardless of a machine's core.autocrlf setting.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF (PowerShell / cmd expect it)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binaries: never normalize or diff
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.avif binary
+*.bmp  binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.otf  binary
+*.eot  binary
+*.pdf  binary
+*.zip  binary
+*.gz   binary
+*.7z   binary
+*.exe  binary
+*.dll  binary
+*.node binary
+*.webm binary
+*.mp4  binary
+*.mov  binary
+*.mp3  binary
+*.wav  binary
+*.ogg  binary
+*.sqlite binary
+*.db   binary

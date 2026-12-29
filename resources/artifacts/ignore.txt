@@ -1,0 +1,11 @@
+# Runtime output. The app source, the manifest and the migrations are
+# tracked: git is the artifact version history (there is no version table).
+data/
+logs/
+.vcore-build/
+node_modules/
+__pycache__/
+*.pyc
+.vcore/
+.skills/
+.mcp/

@@ -1,0 +1,102 @@
+// CRUD starter: a server-rendered list with a form, one table, one migration.
+// The schema lives in db/migrations/001-items.sql - do NOT create tables here,
+// or a database made earlier drifts from the one running today.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { query, exec } from '@vcore/db';
+
+const PORT = Number(process.env.PORT ?? 0);
+const BASE_PATH = (process.env.BASE_PATH ?? '').replace(/\/+$/, '');
+const link = (path: string): string => BASE_PATH + path;
+const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, (ch) => ESCAPES[ch] ?? ch);
+
+interface Item { id: number; title: string; done: number }
+
+const CSS = [
+    '*{box-sizing:border-box}',
+    'body{margin:0;background:#f4f6fb;color:#141922;font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}',
+    'main{max-width:760px;margin:0 auto;padding:32px 18px 64px}',
+    'h1{font-size:20px;margin:0 0 4px}',
+    '.sub{color:#69707d;margin:0 0 22px;font-size:13px}',
+    '.card{background:#fff;border:1px solid #e3e7f0;border-radius:12px;padding:16px 18px}',
+    'form.add{display:flex;gap:8px;margin-bottom:16px}',
+    'input[type=text]{flex:1;padding:9px 11px;border:1px solid #d5dbe7;border-radius:8px;font:inherit}',
+    'button{padding:8px 13px;border:1px solid #2452d8;background:#2452d8;color:#fff;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}',
+    'button.ghost{background:#fff;color:#2452d8;border-color:#cfd8ee}',
+    'button.danger{background:#fff;color:#b42318;border-color:#f0c6c2}',
+    'ul{list-style:none;margin:0;padding:0}',
+    'li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #eef1f6}',
+    'li:last-child{border-bottom:0}',
+    'li span.title{flex:1}',
+    '.done{text-decoration:line-through;color:#8a90a0}',
+    '.empty{padding:26px 0;text-align:center;color:#69707d}',
+].join('');
+
+function page(body: string): string {
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        + '<title>Items</title><style>' + CSS + '</style></head><body><main>'
+        + '<h1>Items</h1><p class="sub">CRUD starter: one table, one migration, @vcore/db.</p>'
+        + '<div class="card">' + body + '</div></main></body></html>';
+}
+
+function renderList(): string {
+    const rows = query<Item>('SELECT id, title, done FROM items ORDER BY id DESC LIMIT 200');
+    const items = rows.length
+        ? rows.map((item) => '<li>'
+            + '<form method="post" action="' + link('/items/' + item.id + '/toggle') + '">'
+            + '<button class="ghost" type="submit">' + (item.done ? 'Undo' : 'Done') + '</button></form>'
+            + '<span class="title' + (item.done ? ' done' : '') + '">' + esc(item.title) + '</span>'
+            + '<form method="post" action="' + link('/items/' + item.id + '/delete') + '">'
+            + '<button class="danger" type="submit">Delete</button></form>'
+            + '</li>').join('')
+        : '<li class="empty">No items yet. Add the first one above.</li>';
+    return '<form class="add" method="post" action="' + link('/items') + '">'
+        + '<input type="text" name="title" maxlength="120" placeholder="What needs doing?" aria-label="Title">'
+        + '<button type="submit">Add</button></form>'
+        + '<ul>' + items + '</ul>';
+}
+
+function readBody(req: IncomingMessage): Promise<URLSearchParams> {
+    return new Promise((resolve, reject) => {
+        let raw = '';
+        req.on('data', (chunk: Buffer) => { raw += chunk.toString('utf8'); if (raw.length > 65536) reject(new Error('body too large')); });
+        req.on('end', () => resolve(new URLSearchParams(raw)));
+        req.on('error', reject);
+    });
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const parts = url.pathname.split('/').filter(Boolean);
+    const id = /^\d+$/.test(parts[1] ?? '') ? Number(parts[1]) : 0;
+
+    if (req.method === 'POST' && parts[0] === 'items') {
+        if (parts[1] === undefined) {
+            const body = await readBody(req);
+            const title = String(body.get('title') ?? '').trim();
+            if (title) exec('INSERT INTO items (title, done) VALUES (?, 0)', [title.slice(0, 120)]);
+        } else if (Number.isFinite(id) && id > 0 && parts[2] === 'toggle') {
+            exec('UPDATE items SET done = CASE done WHEN 0 THEN 1 ELSE 0 END WHERE id = ?', [id]);
+        } else if (Number.isFinite(id) && id > 0 && parts[2] === 'delete') {
+            exec('DELETE FROM items WHERE id = ?', [id]);
+        }
+        res.writeHead(303, { location: link('/'), 'content-length': 0 });
+        res.end();
+        return;
+    }
+
+    const html = page(renderList());
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(html), 'cache-control': 'no-store' });
+    res.end(html);
+}
+
+const server = createServer((req, res) => {
+    void handle(req, res).catch((error: unknown) => {
+        console.error('[crud] handler error:', error);
+        if (!res.headersSent) { res.writeHead(500, { 'content-type': 'text/plain' }); res.end('Internal error'); }
+        else res.end();
+    });
+});
+
+server.listen(PORT, '127.0.0.1', () => console.log('[crud] listening on ' + PORT));

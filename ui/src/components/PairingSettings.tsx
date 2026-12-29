@@ -1,0 +1,808 @@
+import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import QRCode from 'qrcode';
+import { Check, Copy, Download, Globe, Laptop, Loader2, Lock, RefreshCw, Shield, Smartphone, Trash2, Wifi, X } from 'lucide-react';
+import { getApiBase, req } from '../lib/api';
+import { isTauriDesktop, tauriBridge } from '../lib/tauri';
+import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
+import { Combobox } from './ui/Combobox';
+import { Switch } from './ui/Switch';
+
+type TunnelMode = 'lan' | 'cloudflare-quick' | 'cloudflare-token' | 'custom';
+
+interface PairedDeviceDto {
+  id: string;
+  label: string;
+  pairedAt: string;
+  lastSeen: string;
+}
+
+interface PairingStatusDto {
+  enabled: boolean;
+  port: number;
+  httpsEnabled?: boolean;
+  certFingerprint?: string | null;
+  certValidUntil?: string | null;
+  certSans?: string[];
+  tunnelMode: TunnelMode;
+  customUrl: string;
+  cloudflareDomain: string;
+  hasCloudflareToken: boolean;
+  cloudflaredInstalled: boolean;
+  lanIp: string | null;
+  lanUrl: string | null;
+  tunnelUrl: string | null;
+  tunnelStatus: string;
+  tunnelError: string | null;
+  code: string | null;
+  codeExpiresAt: string | null;
+  pairUrl: string | null;
+  lanPairUrl: string | null;
+  devices: PairedDeviceDto[];
+}
+
+const TUNNEL_OPTIONS: Array<{ value: TunnelMode; label: string; sublabel: string }> = [
+  { value: 'lan', label: 'Local Wi-Fi / LAN only', sublabel: 'Connect via local IP address (no internet needed)' },
+  { value: 'cloudflare-quick', label: 'Cloudflare Quick Tunnel (Free)', sublabel: 'Instant random *.trycloudflare.com HTTPS URL' },
+  { value: 'cloudflare-token', label: 'Cloudflare Named Tunnel (Fixed domain)', sublabel: 'Use your own Zero Trust tunnel token & domain' },
+  { value: 'custom', label: 'Custom / External Tunnel URL', sublabel: 'Tailscale Funnel, ngrok, frp, or reverse proxy' },
+];
+
+export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
+  const [status, setStatus] = useState<PairingStatusDto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [installingCf, setInstallingCf] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [keepScreenActive, setKeepScreenActive] = useState(false);
+  const [qrSource, setQrSource] = useState<'internet' | 'lan'>('internet');
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+
+  const [portDraft, setPortDraft] = useState('8792');
+  const [customUrlDraft, setCustomUrlDraft] = useState('');
+  const [cfDomainDraft, setCfDomainDraft] = useState('');
+  const [cfTokenDraft, setCfTokenDraft] = useState('');
+
+  const inTauri = isTauriDesktop();
+  const closeModal = useCallback(() => setPairModalOpen(false), []);
+  const modalBackdrop = useBackdropDismiss(closeModal);
+
+  const load = useCallback(async () => {
+    if (!serverOnline) return;
+    try {
+      const data = await req<PairingStatusDto>('/api/pairing/status');
+      setStatus(data);
+      setPortDraft(String(data.port || 8792));
+      setCustomUrlDraft(data.customUrl || '');
+      setCfDomainDraft(data.cloudflareDomain || '');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [serverOnline]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!inTauri) return;
+    void tauriBridge
+      .getKeepScreenActive()
+      .then((v) => {
+        if (typeof v === 'boolean') setKeepScreenActive(v);
+      })
+      .catch(() => {});
+  }, [inTauri]);
+
+  // Poll while Cloudflare Quick Tunnel is booting so the random URL appears live.
+  useEffect(() => {
+    if (!serverOnline) return;
+    if (!pairModalOpen && status?.tunnelStatus !== 'starting') return;
+    const t = window.setInterval(() => void load(), 2000);
+    return () => window.clearInterval(t);
+  }, [serverOnline, pairModalOpen, status?.tunnelStatus, load]);
+
+  useEffect(() => {
+    if (!pairModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeModal();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pairModalOpen, closeModal]);
+
+  const hasInternetLink = Boolean(status?.pairUrl && status.pairUrl !== status.lanPairUrl);
+  const activeQrUrl =
+    qrSource === 'internet' && hasInternetLink
+      ? status?.pairUrl ?? null
+      : status?.lanPairUrl || status?.pairUrl || null;
+
+  useEffect(() => {
+    if (!pairModalOpen || !activeQrUrl) {
+      setQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(activeQrUrl, {
+      width: 210,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#111111', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pairModalOpen, activeQrUrl]);
+
+  async function installCloudflared() {
+    setInstallingCf(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/install-cloudflared', {
+        method: 'POST',
+      });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setInstallingCf(false);
+    }
+  }
+
+  async function saveConfig(patch: Record<string, unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/config', {
+        method: 'POST',
+        body: JSON.stringify(patch),
+      });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openPairModal() {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/code', { method: 'POST' });
+      setStatus(next);
+      setPairModalOpen(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeDevice(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>(`/api/pairing/devices/${id}`, { method: 'DELETE' });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function regenerateCert() {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/cert/regenerate', { method: 'POST' });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function downloadCert() {
+    const token = localStorage.getItem('vcore.accessToken');
+    const pairToken = localStorage.getItem('vcore.pairToken');
+    const authHeader: Record<string, string> = {};
+    if (token) authHeader.Authorization = `Bearer ${token}`;
+    else if (pairToken) authHeader.Authorization = `Bearer ${pairToken}`;
+    if (pairToken) authHeader['X-Vcore-Pair-Token'] = pairToken;
+    void fetch(`${getApiBase()}/api/pairing/cert`, { headers: authHeader })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'vcore-pairing.crt';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }
+
+  function copy(key: string, text: string) {
+    void navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+  }
+
+  const mode = status?.tunnelMode ?? 'lan';
+  const enabled = Boolean(status?.enabled);
+  const httpsEnabled = Boolean(status?.httpsEnabled);
+  const formattedCode = status?.code ? `${status.code.slice(0, 3)} ${status.code.slice(3)}` : '------';
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div>
+        <h2 className="text-base font-semibold tracking-tight">Pairing</h2>
+        <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+          Connect a phone, tablet, browser, or mobile app to this machine&apos;s VCORE Cowork server over local Wi-Fi or the internet.
+        </p>
+      </div>
+
+      {/* Primary OpenCode-style Pairing card */}
+      <div
+        className="rounded-xl border divide-y"
+        style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}
+      >
+        <div className="p-4 flex items-center justify-between gap-4" style={{ borderColor: 'var(--border-muted)' }}>
+          <div className="min-w-0">
+            <div className="font-semibold text-[13px]">Pair a device</div>
+            <div className="mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Generate a one-time 6-digit pairing code and link for a phone, tablet, or another computer (cookie + Bearer token ready for Android/iOS apps).
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={!serverOnline || busy}
+            onClick={() => void openPairModal()}
+            className="h-8 px-3.5 rounded-lg border font-medium shrink-0 hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors"
+            style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-elevated)', color: 'var(--text)' }}
+          >
+            Pair device
+          </button>
+        </div>
+
+        <div className="p-4 flex items-center justify-between gap-4" style={{ borderColor: 'var(--border-muted)' }}>
+          <div className="min-w-0">
+            <div className="font-semibold text-[13px]">Remote access</div>
+            <div className="mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Allow paired devices to reach this computer&apos;s VCORE server. Turning it off immediately stops the gateway and tunnel.
+            </div>
+          </div>
+          <Switch
+            checked={enabled}
+            disabled={!serverOnline || busy}
+            ariaLabel="Remote access"
+            onCheckedChange={(checked) => void saveConfig({ enabled: checked })}
+          />
+        </div>
+
+        <div className="p-4 flex items-center justify-between gap-4" style={{ borderColor: 'var(--border-muted)' }}>
+          <div className="min-w-0">
+            <div className="font-semibold text-[13px] flex items-center gap-1.5">
+              <Lock size={13} /> Local HTTPS (Self-signed)
+            </div>
+            <div className="mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Serve the LAN Pairing gateway over HTTPS with a long-lived self-signed certificate (valid until 9999-12-31). Enables microphone access (Record Audio &amp; Voice Mode) over local Wi-Fi without needing a tunnel.
+            </div>
+          </div>
+          <Switch
+            checked={httpsEnabled}
+            disabled={!serverOnline || busy}
+            ariaLabel="Local HTTPS (Self-signed)"
+            onCheckedChange={(checked) => void saveConfig({ httpsEnabled: checked })}
+          />
+        </div>
+
+        <div className="p-4 flex items-center justify-between gap-4" style={{ borderColor: 'var(--border-muted)' }}>
+          <div className="min-w-0">
+            <div className="font-semibold text-[13px]">Keep screen active</div>
+            <div className="mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Prevent this computer&apos;s display and system from sleeping while VCORE Cowork is running.
+            </div>
+          </div>
+          <Switch
+            checked={keepScreenActive}
+            disabled={!inTauri}
+            ariaLabel="Keep screen active"
+            onCheckedChange={async (checked) => {
+              const res = await tauriBridge.setKeepScreenActive(checked);
+              setKeepScreenActive(Boolean(res));
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Transport & Tunnel Mode */}
+      <div
+        className="rounded-xl border p-4 space-y-3"
+        style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold text-[13px]">Connection &amp; Tunnel</div>
+            <div style={{ color: 'var(--text-muted)' }}>
+              Choose Local LAN only, free Cloudflare Quick Tunnel, or a fixed domain tunnel.
+            </div>
+          </div>
+          {enabled && (
+            <span
+              className="px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0"
+              style={{
+                borderColor: status?.tunnelError ? 'var(--error)' : 'var(--border-strong)',
+                color: status?.tunnelError ? 'var(--error)' : 'var(--success)',
+                background: 'var(--bg)',
+              }}
+            >
+              {status?.tunnelError
+                ? 'Tunnel error'
+                : status?.tunnelStatus === 'starting'
+                  ? 'Starting tunnel…'
+                  : status?.tunnelUrl
+                    ? 'Tunnel online'
+                    : 'LAN active'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_110px] gap-2.5">
+          <div>
+            <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+              Access mode
+            </label>
+            <Combobox
+              value={mode}
+              options={TUNNEL_OPTIONS}
+              disabled={busy}
+              onChange={(val) => void saveConfig({ tunnelMode: val })}
+              className="w-full"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+              Gateway port
+            </label>
+            <input
+              type="number"
+              min={1024}
+              max={65535}
+              value={portDraft}
+              onChange={(e) => setPortDraft(e.target.value)}
+              onBlur={() => {
+                const n = Number(portDraft);
+                if (Number.isInteger(n) && n >= 1024 && n <= 65535 && n !== status?.port) {
+                  void saveConfig({ port: n });
+                }
+              }}
+              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none font-mono"
+              style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+            />
+          </div>
+        </div>
+
+        {(mode === 'cloudflare-quick' || mode === 'cloudflare-token') && !status?.cloudflaredInstalled && (
+          <div
+            className="p-3 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+          >
+            <div style={{ color: 'var(--text-muted)' }}>
+              <strong style={{ color: 'var(--text)' }}>cloudflared</strong> is required for Cloudflare Tunnels. Download and install it directly inside VCORE Cowork (no restart needed).
+            </div>
+            <button
+              type="button"
+              disabled={installingCf || busy}
+              onClick={() => void installCloudflared()}
+              className="h-7 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+            >
+              {installingCf ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+              {installingCf ? 'Installing…' : 'Install cloudflared'}
+            </button>
+          </div>
+        )}
+
+        {mode === 'cloudflare-token' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                Fixed public URL
+              </label>
+              <input
+                value={cfDomainDraft}
+                onChange={(e) => setCfDomainDraft(e.target.value)}
+                placeholder="https://cowork.yourdomain.com"
+                className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
+                style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                Cloudflare Tunnel Token {status?.hasCloudflareToken ? '(saved)' : ''}
+              </label>
+              <input
+                type="password"
+                value={cfTokenDraft}
+                onChange={(e) => setCfTokenDraft(e.target.value)}
+                placeholder={status?.hasCloudflareToken ? 'Leave blank to keep saved token' : 'eyJhIjoi...'}
+                className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none font-mono"
+                style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+              />
+            </div>
+            <div className="sm:col-span-2 flex justify-end">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void saveConfig({
+                    cloudflareDomain: cfDomainDraft,
+                    ...(cfTokenDraft.trim() ? { cloudflareToken: cfTokenDraft.trim() } : {}),
+                  })
+                }
+                className="h-7 px-3 rounded-lg text-[11px] font-medium"
+                style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+              >
+                Save Cloudflare Tunnel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {httpsEnabled && (
+          <div
+            className="p-3 rounded-lg border space-y-2 text-[11px]"
+            style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--text)' }}>
+                <Shield size={13} style={{ color: 'var(--success)' }} />
+                <span>Self-signed TLS certificate active</span>
+                {status?.certValidUntil && (
+                  <span
+                    className="px-1.5 py-0.5 rounded-full border text-[10px] font-mono"
+                    style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                  >
+                    Valid until {status.certValidUntil}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={downloadCert}
+                  className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
+                  title="Download vcore-pairing.crt to install as a trusted certificate on your phone or PC"
+                >
+                  <Download size={11} /> Download .crt
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void regenerateCert()}
+                  className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                  title="Regenerate certificate for the current LAN IP address"
+                >
+                  <RefreshCw size={11} /> Regenerate
+                </button>
+              </div>
+            </div>
+            {status?.certFingerprint && (
+              <div className="font-mono text-[10px] break-all" style={{ color: 'var(--text-dim)' }}>
+                SHA-256: {status.certFingerprint}
+              </div>
+            )}
+            <div style={{ color: 'var(--text-muted)' }}>
+              On first visit in a browser, tap <strong>Advanced &rarr; Proceed</strong> to trust this local certificate (or install <code className="font-mono">vcore-pairing.crt</code> once as a Trusted Root CA for zero warnings).
+            </div>
+          </div>
+        )}
+
+        {mode === 'custom' && (
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                External public URL (pointing to {httpsEnabled ? 'https' : 'http'}://127.0.0.1:{status?.port ?? 8792})
+              </label>
+              <input
+                value={customUrlDraft}
+                onChange={(e) => setCustomUrlDraft(e.target.value)}
+                placeholder="https://my-pc.tailnet.ts.net or https://abc.ngrok-free.app"
+                className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
+                style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void saveConfig({ customUrl: customUrlDraft })}
+              className="h-8 px-3 rounded-lg text-[11px] font-medium shrink-0"
+              style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+            >
+              Save URL
+            </button>
+          </div>
+        )}
+
+        {/* Active endpoints summary */}
+        {enabled && (
+          <div className="pt-1 space-y-1.5">
+            {status?.lanUrl && (
+              <div
+                className="px-3 py-2 rounded-lg border flex items-center justify-between gap-2"
+                style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wifi size={13} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                  <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>Local LAN:</span>
+                  <code className="font-mono text-[11.5px] truncate">{status.lanUrl}</code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copy('lan', status.lanUrl!)}
+                  className="p-1 rounded hover:bg-[var(--bg-hover)] shrink-0"
+                  title="Copy LAN URL"
+                >
+                  {copiedKey === 'lan' ? <Check size={12} /> : <Copy size={12} />}
+                </button>
+              </div>
+            )}
+            {status?.tunnelUrl && (
+              <div
+                className="px-3 py-2 rounded-lg border flex items-center justify-between gap-2"
+                style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Globe size={13} style={{ color: 'var(--success)' }} className="shrink-0" />
+                  <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>Internet:</span>
+                  <code className="font-mono text-[11.5px] truncate">{status.tunnelUrl}</code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copy('tunnel', status.tunnelUrl!)}
+                  className="p-1 rounded hover:bg-[var(--bg-hover)] shrink-0"
+                  title="Copy Internet URL"
+                >
+                  {copiedKey === 'tunnel' ? <Check size={12} /> : <Copy size={12} />}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(error || status?.tunnelError) && (
+          <div className="text-[11px]" style={{ color: 'var(--error)' }} role="alert">
+            {error || status?.tunnelError}
+          </div>
+        )}
+      </div>
+
+      {/* Paired Devices */}
+      <div
+        className="rounded-xl border p-4 space-y-2.5"
+        style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}
+      >
+        <div className="flex items-center justify-between">
+          <div className="font-semibold text-[13px] flex items-center gap-1.5">
+            <Shield size={13} style={{ color: 'var(--text-muted)' }} />
+            Paired devices ({status?.devices.length ?? 0})
+          </div>
+        </div>
+        {!status?.devices.length ? (
+          <div className="text-[11.5px] py-2" style={{ color: 'var(--text-dim)' }}>
+            No devices paired yet. Click <strong>Pair device</strong> above to connect a phone, tablet, or browser.
+          </div>
+        ) : (
+          <div className="divide-y" style={{ borderColor: 'var(--border-muted)' }}>
+            {status.devices.map((d) => (
+              <div key={d.id} className="py-2 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {/iphone|ipad|android/i.test(d.label) ? (
+                    <Smartphone size={14} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                  ) : (
+                    <Laptop size={14} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{d.label}</div>
+                    <div className="text-[10.5px]" style={{ color: 'var(--text-dim)' }}>
+                      Last seen {new Date(d.lastSeen).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void revokeDevice(d.id)}
+                  className="h-7 px-2.5 rounded-lg border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                  style={{ borderColor: 'var(--border)', color: 'var(--error)' }}
+                >
+                  <Trash2 size={11} /> Revoke
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Pair Device Modal */}
+      {pairModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[1050] flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.62)', backdropFilter: 'blur(3px)' }}
+          {...modalBackdrop}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pair a device"
+            className="w-[440px] max-w-full rounded-2xl border shadow-2xl overflow-hidden"
+            style={{ background: 'var(--bg-popover)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+          >
+            <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'var(--border)' }}>
+              <h3 className="text-[14px] font-semibold m-0">Pair a device</h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={closeModal}
+                className="w-7 h-7 rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
+              {/* QR Code */}
+              {qrDataUrl && (
+                <div className="flex flex-col items-center gap-2.5">
+                  {hasInternetLink && status?.lanPairUrl && (
+                    <div
+                      className="inline-flex p-0.5 rounded-lg border text-[11px]"
+                      style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setQrSource('internet')}
+                        className="px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 transition-colors"
+                        style={
+                          qrSource === 'internet'
+                            ? { background: 'var(--bg-elevated)', color: 'var(--text)' }
+                            : { color: 'var(--text-muted)' }
+                        }
+                      >
+                        <Globe size={11} /> Internet Tunnel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQrSource('lan')}
+                        className="px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 transition-colors"
+                        style={
+                          qrSource === 'lan'
+                            ? { background: 'var(--bg-elevated)', color: 'var(--text)' }
+                            : { color: 'var(--text-muted)' }
+                        }
+                      >
+                        <Wifi size={11} /> Local Wi-Fi
+                      </button>
+                    </div>
+                  )}
+                  <div className="p-2.5 rounded-xl bg-white shadow-sm border" style={{ borderColor: 'var(--border)' }}>
+                    <img
+                      src={qrDataUrl}
+                      alt="Scan QR code to pair device"
+                      className="w-[188px] h-[188px] block rounded"
+                    />
+                  </div>
+                  <div className="text-[11px] text-center" style={{ color: 'var(--text-muted)' }}>
+                    Scan with your phone camera or VCORE mobile app to pair instantly
+                  </div>
+                </div>
+              )}
+
+              <div className="text-center space-y-2 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
+                <div className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  One-time pairing code (valid 5 min)
+                </div>
+                <div
+                  className="py-3 px-4 rounded-xl border font-mono text-2xl font-bold tracking-[0.28em] select-all"
+                  style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+                >
+                  {formattedCode}
+                </div>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  {status?.code && (
+                    <button
+                      type="button"
+                      onClick={() => copy('code', status.code!)}
+                      className="h-7 px-2.5 rounded-lg border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      {copiedKey === 'code' ? <Check size={12} /> : <Copy size={12} />} Copy code
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void openPairModal()}
+                    className="h-7 px-2.5 rounded-lg border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <RefreshCw size={12} /> Regenerate
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border)' }}>
+                <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                  Or open a one-click pairing link on your other device:
+                </div>
+                {status?.lanPairUrl && (
+                  <div
+                    className="px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2"
+                    style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px]" style={{ color: 'var(--text-dim)' }}>Local Wi-Fi / LAN</div>
+                      <code className="font-mono text-[11px] block truncate">{status.lanPairUrl}</code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copy('lan-link', status.lanPairUrl!)}
+                      className="px-2 py-1 rounded border text-[11px] shrink-0 hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      {copiedKey === 'lan-link' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
+                {status?.pairUrl && status.pairUrl !== status.lanPairUrl && (
+                  <div
+                    className="px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2"
+                    style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px]" style={{ color: 'var(--success)' }}>Internet Tunnel</div>
+                      <code className="font-mono text-[11px] block truncate">{status.pairUrl}</code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copy('pub-link', status.pairUrl!)}
+                      className="px-2 py-1 rounded border text-[11px] shrink-0 hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      {copiedKey === 'pub-link' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
+                {status?.tunnelStatus === 'starting' && (
+                  <div className="text-[11px] vc-shimmer-text">
+                    Starting Cloudflare Quick Tunnel to get your public HTTPS URL…
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,54 @@
+[package]
+name = "vcore-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+quick-xml = "0.42"
+lettre={version="0.11",default-features=false,features=["builder","smtp-transport","tokio1-rustls-tls"]}
+rustls = {version="0.23",default-features=false,features=["ring","std"]}
+axum-server = {version="0.7",features=["tls-rustls-no-provider"]}
+rcgen = "0.13"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+anyhow.workspace = true
+async-trait.workspace = true
+argon2.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+ignore.workspace = true
+globset.workspace=true
+jsonwebtoken.workspace = true
+rand.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socketioxide.workspace = true
+sqlx.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
+tempfile = "3"
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+vcore-core = { path = "../vcore-core" }
+vcore-db = { path = "../vcore-db" }
+vcore-llm = { path = "../vcore-llm" }
+vcore-tools = { path = "../vcore-tools" }
+vcore-agent = { path = "../vcore-agent" }
+vcore-terminal = { path = "../vcore-terminal" }
+vcore-git = { path = "../vcore-git" }
+vcore-remote = { path = "../vcore-remote" }
+vcore-office = { path = "../vcore-office" }
+vcore-mcp = { path = "../vcore-mcp" }
+vcore-workflow = { path = "../vcore-workflow" }
+vcore-pilot = { path = "../vcore-pilot" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }

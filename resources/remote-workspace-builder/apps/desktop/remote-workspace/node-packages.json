@@ -1,0 +1,49 @@
+{
+    "//": "Modules a Cowork artifact may load. Anything else is refused by node-guard.js BEFORE the require runs. VCORE owns this list; a user cannot add to it (docs/contributing/artifacts.md, decision 4).",
+    "builtins": [
+        "assert",
+        "async_hooks",
+        "buffer",
+        "console",
+        "constants",
+        "crypto",
+        "diagnostics_channel",
+        "dns",
+        "events",
+        "fs",
+        "http",
+        "http2",
+        "https",
+        "net",
+        "os",
+        "path",
+        "perf_hooks",
+        "process",
+        "punycode",
+        "querystring",
+        "readline",
+        "stream",
+        "string_decoder",
+        "timers",
+        "tls",
+        "tty",
+        "url",
+        "util",
+        "zlib"
+    ],
+    "denied": [
+        "child_process",
+        "cluster",
+        "inspector",
+        "module",
+        "sqlite",
+        "trace_events",
+        "v8",
+        "vm",
+        "wasi",
+        "worker_threads"
+    ],
+    "packages": [
+        "@vcore/db"
+    ]
+}

@@ -1,0 +1,55 @@
+[package]
+name = "vcore-cowork-desktop"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "vcore_cowork_desktop_lib"
+crate-type = ["rlib"]
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri-plugin-notification = "2"
+base64 = { workspace = true }
+tower-http = { workspace = true, features = ["fs"] }
+tempfile = "3"
+axum.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["unstable", "tray-icon", "devtools"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url = "2"
+vcore-core = { path = "../crates/vcore-core" }
+vcore-db = { path = "../crates/vcore-db" }
+vcore-server = { path = "../crates/vcore-server" }
+
+# Native Save As / folder picker dialogs for downloads (already in Cargo.lock
+# through Tauri's own Windows stack - no network fetch needed).
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"
+webview2-com = "0.39.1"
+windows-core = "0.62"
+windows-sys = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+  "Win32_System_Com",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }

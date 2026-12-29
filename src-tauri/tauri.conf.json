@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VCORE Cowork Desktop",
+  "version": "0.1.0",
+  "identifier": "com.vcore.cowork.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev --prefix ui",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build --prefix ui",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "VCORE Cowork Desktop",
+        "width": 1380,
+        "height": 860,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "dragDropEnabled": false,
+        "maximized": true,
+        "decorations": false,
+        "shadow": true,
+        "backgroundColor": "#111214"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": {
+      "../ui/node_modules/playwright-core/": "agent-modules/playwright-core/",
+      "../resources/artifacts/": "artifacts/",
+      "../resources/artifact-node/": "artifact-node/",
+      "../resources/opencode-cli/": "opencode-cli/",
+      "../ui/node_modules/@types/node/": "agent-modules/@types/node/",
+      "../ui/node_modules/undici-types/": "agent-modules/undici-types/",
+      "../ui/node_modules/typescript/": "agent-modules/typescript/",
+      "../resources/remote-workspace-builder/": "remote-workspace-builder/"
+    },
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}

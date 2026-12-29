@@ -1,0 +1,137 @@
+ .vc-media-shade {
+  position: fixed; inset: 0; z-index: 10020; display: flex; justify-content: flex-end;
+  background: rgb(0 0 0 / 22%);
+}
+.vc-media {
+  width: min(410px, 100%); color: var(--text); background: var(--bg);
+  border-left: 1px solid var(--border); box-shadow: -10px 0 42px #0002;
+  display: flex; flex-direction: column; padding: 18px; gap: 14px; overflow: auto;
+  font-size: 13px; line-height: 1.5; outline: none; white-space: normal;
+}
+.vc-media header, .vc-media .vc-row, .vc-media button {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.vc-media header { font-size: 16px; border-bottom: 1px solid var(--border); padding-bottom: 12px }
+.vc-media small { font-size: 12px; color: var(--text-muted) }
+.vc-media button { border-radius: 9px; padding: 8px 10px; justify-content: center }
+.vc-media button:disabled { opacity: .48; cursor: default }
+.vc-media button:enabled:hover, .vc-media button[aria-pressed=true] { background: var(--brand-soft); color: var(--brand-text) }
+.vc-media .vc-card, .vc-media input[type=search] {
+  padding: 14px; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 14px;
+}
+.vc-media input[type=search] { padding: 9px 12px; border-radius: 9px; width: 100% }
+.vc-media input { accent-color: var(--brand-text); min-width: 0 }
+.vc-media .vc-primary, .vc-media .vc-primary:enabled:hover {
+  color: var(--bg); background: var(--text); font-weight: 600;
+}
+.vc-media .vc-primary:enabled:hover { opacity: .88 }
+.vc-media .vc-list { min-height: 120px; overflow-y: auto; flex: 1 }
+.vc-media .vc-list button:first-child { justify-content: flex-start; flex: 1 }
+.vc-media video { width: 100%; aspect-ratio: 16/9; background: black; border-radius: 10px }
+.vc-media [role=alert] { color: #e47160; overflow-wrap: anywhere }
+
+.vc-media .vc-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+  min-height: 100%;
+  padding: 12px 20px;
+}
+.vc-empty svg { color: var(--text-muted); }
+.vc-defaults { position: relative; flex-shrink: 0; }
+.vc-media .vc-library-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vc-media .vc-library-actions .vc-primary { flex: 1; min-width: 0; }
+.vc-media .vc-defaults-btn {
+  height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  gap: 5px;
+  border: 1px solid var(--input-border-hover);
+  background: var(--bg-elevated);
+  white-space: nowrap;
+}
+.vc-media .vc-defaults-btn small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.vc-credit-hint {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  width: 240px;
+  visibility: hidden;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-popover);
+  color: var(--text);
+  font-size: 12px;
+  border-radius: 9px;
+  box-shadow: 0 4px 18px #0003;
+}
+.vc-defaults button:hover + .vc-credit-hint,
+.vc-defaults button:focus-visible + .vc-credit-hint,
+.vc-credit-hint:hover, .vc-credit-hint:focus-within { visibility: visible; }
+.vc-media .vc-credit { padding: 0; }
+
+.vc-moods { display: flex; flex-wrap: wrap; gap: 5px; }
+.vc-media .vc-moods button {
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+}
+.vc-media .vc-moods button[aria-pressed=true] {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.vc-media .vc-list .vc-moods button:first-child { flex: none; }
+.vc-edit { background: var(--bg-subtle); border-radius: 10px; padding: 9px; margin: 4px 0; }
+.vc-media .vc-list .vc-edit button:first-of-type { flex: none; }
+.vc-media .vc-list svg { flex-shrink: 0; }
+
+.vm-art {
+  position:relative; display:grid; place-items:center; width:48px; aspect-ratio:1; flex:none;
+  background:radial-gradient(circle at 15% 20%,#91e2db,transparent 50%),linear-gradient(130deg,#6591cf,#7154b9 65%,#cc86b0);
+  border-radius:11px; color:white; overflow:hidden;
+}
+.vm-art::before {content:''; position:absolute; inset:12%; border-radius:50%; border:1px solid #ffffff60; box-shadow:0 0 0 4px #ffffff16}
+.vm-art img {position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
+.vm-mini {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px; padding:7px;
+  font-size:12px; color:var(--text); background:var(--bg-elevated); border:1px solid var(--border); border-radius:14px; margin:6px 0;
+}
+.vm-float {position:fixed; bottom:14px; left:12px; width:216px; z-index:1000}
+.vm-mini .vm-art {width:34px; border-radius:8px}
+.vm-mini button,.vm-mini .vc-row {display:flex; align-items:center; gap:6px; min-width:0}
+.vm-mini button {padding:5px; border-radius:7px}
+.vm-mini button:enabled:hover {background:var(--bg-hover)}
+.vm-mini button:disabled {opacity:.5}
+.vm-mini small {font-size:11px; color:var(--text-muted)}
+.vm-mini input,.vm-mini progress {width:100%;height:3px;accent-color:var(--accent)}
+.vm-tabs {display:flex; border-bottom:1px solid var(--border); padding-bottom:6px}
+.vc-media .vm-tabs button {flex:auto; font-size:12px; padding:7px 3px; font-weight:600}
+.vc-media:has(.vm-tabs) {gap:10px; width:min(436px,100%)}
+.vc-media .vc-card:has(.vm-art) {background:linear-gradient(140deg,var(--brand-soft),var(--bg-subtle) 68%); padding:12px 16px}
+.vc-media .vc-card:has(.vm-art) > * {margin-bottom:5px}
+.vc-media .vc-card:has(.vm-art) > button {float:right; font-size:11px; padding:1px 4px; color:var(--brand-text)}
+.vm-tools {display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere}
+.vm-tools label,.vm-tools strong {display:flex; align-items:center; gap:9px}
+.vm-tools strong {font-size:14px}
+.vm-tools input[type=checkbox] {flex:none}
+.vm-entry {background:var(--bg-subtle);border:1px solid var(--border);border-radius:12px;padding:8px}
+.vc-media .vm-entry button,.vc-media .vc-list .vc-row button {padding:7px}
+.vc-media .vc-list .vc-row {gap:2px}
+.vc-media .vc-list .vm-track {flex:1;justify-content:flex-start}
+.vc-media .vc-list .vm-track small {font-size:11px}
+.vc-media .vc-list button[title="Like track"][aria-pressed=true] svg {fill:currentColor}
+.vc-media .vc-moods {align-items:center}
+.vc-media .vc-moods > small {margin-left:auto;font-size:11px}

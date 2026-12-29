@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TITLE_MARKER</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #12161f; background: #f7f8fc; }
+        header { padding: 72px 20px 56px; text-align: center; background: linear-gradient(160deg, #eef2ff, #f7f8fc); }
+        h1 { margin: 0 0 12px; font-size: clamp(28px, 5vw, 44px); letter-spacing: -0.02em; }
+        p.lead { margin: 0 auto; max-width: 620px; color: #5b6473; font-size: 17px; }
+        main { max-width: 980px; margin: 0 auto; padding: 40px 20px 72px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+        .card { background: #fff; border: 1px solid #e3e7f0; border-radius: 14px; padding: 20px; }
+        .card h2 { margin: 0 0 6px; font-size: 16px; }
+        .card p { margin: 0; color: #5b6473; font-size: 14px; }
+        footer { padding: 24px 20px 40px; text-align: center; color: #8a90a0; font-size: 13px; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>TITLE_MARKER</h1>
+        <p class="lead">A single self-contained page: everything is inline, no CDN, no build step. Edit app/index.html and release.</p>
+    </header>
+    <main>
+        <div class="grid">
+            <div class="card">
+                <h2>Inline everything</h2>
+                <p>Styles and scripts live in this file. The artifact CSP refuses external hosts.</p>
+            </div>
+            <div class="card">
+                <h2>Relative paths</h2>
+                <p>The page is served under /a/&lt;slug&gt;/, so link with relative paths and they keep working.</p>
+            </div>
+            <div class="card">
+                <h2>Release to publish</h2>
+                <p>Viewers only see a release. Dev is your working tree and stays private.</p>
+            </div>
+        </div>
+    </main>
+    <footer>Built as a Cowork artifact.</footer>
+</body>
+</html>

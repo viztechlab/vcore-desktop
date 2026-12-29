@@ -1,0 +1,14 @@
+# VCORE AI Studio
+
+Open **VCORE AI Studio** from the main navigation. Tabs:
+
+- **Assistants** - built-in specialist personas plus custom assistants. Fields include name, system prompt, starter prompts, default skills, default MCP servers, default model, and per-assistant tool policy (`local`/`remote` scopes with `active` and `forbidden` tool lists). Duplicate official assistants to customize.
+- **Skills** - reusable slash-command playbooks and auto-injected workspace rules. Create/duplicate skills, edit files in the skill folder, share with workspace. Stored in `cowork_skills`; APIs under `/api/ai-cowork/skills`.
+- **MCP** - Model Context Protocol servers and built-in templates (product tools, cloud, code, databases, design, AI, communication, etc.). Add local/remote servers, configure auth/OAuth, probe connectivity, manage fallback rules and ACP info.
+- **Credentials Vault** - encrypted secrets (`AES-256-GCM`) injected only as `{cred.<code>.token}` placeholders for allowlisted destination hostnames; never printed.
+- **Workflows** - visual DAG automations with real node execution: Manual/Webhook Trigger, LLM Prompt, Cowork Agent, JSON Extract, Branch/If (edge conditions), Template, KV Set/Get, Delay, HTTP Request, Shell Command, Output. Run, inspect runs/logs, share, import/export. A workflow `cronExpression` is synced into an Automation that runs the workflow on schedule.
+- **Automations** (formerly Scheduled Tasks) - trigger + action jobs with lifecycle status (`active`/`paused`/`done`), expiry, timeout, persisted state, run history, pause/resume, and run-now. **Simple scheduler** mode sends a prompt into a thread on a schedule so the agent replies like someone typing there (`action.type=prompt`; optional `senderName`, default `User`). Advanced triggers: `at` (once / "in 10 minutes"), `every` interval, 5-field `cron` with IANA timezone, or `event` (exact, `prefix.*`, `*`; emit via `POST /api/ai-cowork/automations/events`). Actions: `prompt` an agent in a thread, `shell` command, `workflow` by id with input, or `code` (sandboxed JavaScript with persistent `state`, `input`, `console`, `fetch`). The agent can manage them with the `automation` tool (`list/get/create/update/delete/pause/resume/run/runs/emit`).
+- **Artifacts** - HTML and Node applications. Create a Blank, CRUD, API or Landing starter. Edit app/ in the selected workspace, test Dev, then Release to Live. Sharing and public access are separate. Rollback changes the build and preserves Live data.
+- **External Channels** - bridge Telegram, Slack, Discord or WhatsApp into dedicated Cowork threads via isolated webhook tokens and pairing contacts.
+
+`vcore_settings` focuses on core app settings (AI backends, mail, profile/users, remote workspaces, mode, downloads, notifications, maintenance). For Studio entities, guide the user through VCORE AI Studio; use the `automation` tool for automations and `vcore_settings` `list` to see editable core areas.

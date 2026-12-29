@@ -1,0 +1,21 @@
+pub mod capture;
+pub mod cost;
+pub mod diagnostics;
+pub mod display;
+pub mod engine;
+pub mod input;
+pub mod input_guard;
+pub mod live;
+pub mod local_commands;
+pub mod local_model;
+pub mod pixel_diff;
+pub mod types;
+pub mod uia;
+pub mod voice_guard;
+pub mod whisper;
+pub mod workflows;
+
+pub use engine::{PilotCustomStream, PilotEngine, PilotLlmBackend};
+pub use local_model::{LocalVisionManager, LocalVisionStatus, LOCAL_VISION_PROVIDER_ID};
+pub use types::*;
+pub use whisper::{LocalWhisperManager, LocalWhisperStatus};

@@ -1,0 +1,32 @@
+{
+  "name": "vcore-remote-workspace-builder",
+  "private": true,
+  "description": "Bundled remote-workspace build toolchain for VCORE Cowork Desktop (snapshot of the Cowork web builder dependencies).",
+  "dependencies": {
+    "@cantoo/pdf-lib": "2.6.5",
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "@napi-rs/canvas": "0.1.80",
+    "@saadeh/xlsx": "0.20.3",
+    "7zip-bin-win": "2.2.0",
+    "ag-psd": "34.1.0",
+    "bson": "7.3.4",
+    "esbuild": "0.28.2",
+    "fast-xml-parser": "5.12.1",
+    "iconv-lite": "0.7.3",
+    "js-yaml": "4.3.3",
+    "json5": "2.2.3",
+    "jszip": "3.10.1",
+    "marked": "18.0.2",
+    "midi-file": "1.2.4",
+    "pdfjs-dist": "6.5.438",
+    "playwright": "1.62.1",
+    "sharp": "0.35.5",
+    "smol-toml": "1.9.1",
+    "wawoff2": "2.0.1"
+  },
+  "allowScripts": {
+    "@ffmpeg-installer/win32-x64": true,
+    "esbuild": true,
+    "sharp": true
+  }
+}

@@ -1,0 +1,89 @@
+.wa-studio {
+  /* Use the app-wide theme tokens instead of a local blue palette. */
+  --surface: var(--bg-subtle);
+  --surface-muted: var(--bg-elevated);
+  --line: var(--border);
+  color: var(--text);
+}
+.wa-studio button:not(:disabled) {
+  cursor: pointer;
+}
+.wa-studio button:disabled {
+  opacity: 0.55;
+}
+.wa-studio :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--border-hover);
+  outline-offset: 1px;
+}
+.wa-studio option {
+  background: var(--bg-popover);
+  color: var(--text);
+}
+.wa-studio .wa-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid var(--btn-sec-border);
+  border-radius: 9px;
+  background: var(--btn-sec-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.wa-card {
+  transition: border-color 0.16s;
+}
+.wa-studio .wa-btn:hover,
+.wa-card:hover {
+  border-color: var(--border-hover);
+}
+.wa-studio .wa-btn:hover {
+  background: var(--btn-sec-hover);
+}
+.wa-studio .wa-primary {
+  background: var(--btn-primary-bg);
+  border-color: transparent;
+  color: var(--btn-primary-fg);
+}
+.wa-studio .wa-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  border-color: transparent;
+}
+.wa-studio .wa-action-primary {
+  background: var(--btn-primary-bg);
+  border: 1px solid transparent;
+  color: var(--btn-primary-fg);
+}
+.wa-studio .wa-action-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+}
+.wa-studio .wa-action-danger {
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+  color: var(--error);
+}
+.wa-studio .wa-action-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+}
+.wa-studio .wa-action-active {
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  color: var(--text);
+}
+.wa-studio .wa-warn-box {
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  color: var(--warning);
+}
+.wa-studio .wa-warn-pill {
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 38%, transparent);
+  color: var(--warning);
+}
+.wa-sky {
+  background:
+    radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 1.25px) 0 0 / 16px 16px,
+    linear-gradient(125deg, var(--accent-soft), var(--surface-muted));
+}

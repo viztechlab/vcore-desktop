@@ -1,0 +1,12 @@
+// Provided by the artifact runtime at RUN time; this file only teaches
+// TypeScript about it. Do not add a node_modules entry for @vcore/db.
+declare module '@vcore/db' {
+    export interface RunResult {
+        changes: number;
+        lastInsertRowid: number | bigint;
+    }
+    export function query<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[];
+    export function get<T = Record<string, unknown>>(sql: string, params?: unknown[]): T | undefined;
+    export function exec(sql: string, params?: unknown[]): RunResult;
+    export function transaction<T>(fn: () => T): T;
+}

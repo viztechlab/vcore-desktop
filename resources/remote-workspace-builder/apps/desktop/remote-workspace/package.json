@@ -1,0 +1,106 @@
+{
+    "name": "vcore-workspace",
+    "version": "1.9.102",
+    "private": true,
+    "description": "VCORE Workspace",
+    "main": "electron-main.js",
+    "scripts": {
+        "start": "electron .",
+        "start:headless": "node server.js",
+        "vendor:chromium": "node scripts/vendor-chromium.js",
+        "sync:artifact-slot": "node scripts/sync-artifact-slot.js",
+        "dist": "npm run sync:artifact-slot && npm run vendor:chromium && electron-builder --win dir && node scripts/build-portable.js",
+        "dist:dir": "npm run sync:artifact-slot && npm run vendor:chromium && electron-builder --win dir"
+    },
+    "devDependencies": {
+        "electron": "^44.13.3",
+        "electron-builder": "^26.15.3"
+    },
+    "dependencies": {
+        "node-pty": "^1.0.0",
+        "patchright": "^1.63.0",
+        "playwright": "^1.49.0",
+        "typescript": "5.9.3"
+    },
+    "build": {
+        "appId": "com.vcore.workspace",
+        "productName": "vcore-workspace",
+        "npmRebuild": false,
+        "files": [
+            "electron-main.js",
+            "electron-preload.js",
+            "audio-capturer.js",
+            "server.js",
+            "lazy-resources.js",
+            "terminal.js",
+            "lsp.js",
+            "audit.js",
+            "browser.js",
+            "motion.js",
+            "media.js",
+            "cli.js",
+            "motion-runtime.js",
+            "self-signed.js",
+            "format-project.js",
+            "self-update.js",
+            "artifact-slot.js",
+            "artifact-desktop.js",
+            "node-guard.js",
+            "node-packages.json",
+            "db.js",
+            "git-binding.js",
+            "git-credential-helper.js",
+            "git-machine-login.js",
+            "ui/**/*"
+        ],
+        "asarUnpack": [
+            "node_modules/node-pty/**/*",
+            "node_modules/playwright/**/*",
+            "node_modules/playwright-core/**/*",
+            "node_modules/patchright/**/*",
+            "node_modules/patchright-core/**/*"
+        ],
+        "extraResources": [
+            { "from": "../../../artifact-desktop", "to": "artifact-desktop" },
+            {
+                "from": "vendor/ms-playwright",
+                "to": "ms-playwright",
+                "filter": [
+                    "**/*"
+                ]
+            },
+            {
+                "from": "../../../node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe",
+                "to": "ffmpeg/ffmpeg.exe"
+            },
+            {
+                "from": "../../../tools/audio-capturer/audio_sniffer-x64.dll",
+                "to": "audio-capturer/audio_sniffer-x64.dll"
+            },
+            {
+                "from": "../../../powershell-script/setup-console-reclaim.ps1",
+                "to": "powershell-script/setup-console-reclaim.ps1"
+            },
+            {
+                "from": "convert",
+                "to": "convert",
+                "filter": [
+                    "**/*"
+                ]
+            }
+        ],
+        "win": {
+            "target": "dir",
+            "icon": "ui/icon.ico",
+            "signAndEditExecutable": false
+        },
+        "portable": {
+            "artifactName": "vcore-workspace.exe"
+        }
+    },
+    "allowScripts": {
+        "electron@44.13.3": true,
+        "node-pty@1.1.0": true,
+        "electron-winstaller@5.4.0": true
+    }
+}
