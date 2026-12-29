@@ -32,7 +32,7 @@ pub fn definitions() -> Vec<ToolMetadata> {
     let summary = json!({"type":"string","description":"Optional brief 2-5 word summary of this command for live status display (e.g. 'Typecheck and build UI', 'Check git status')."});
     let run = json!({"command":string,"summary":summary,"cwd":string,"shell":string,"sessionId":string,"timeoutMs":number,"background":{"type":"boolean"}});
     vec![
-        tool("run_task",ToolTier::Core,false,"List or launch a .vcore or .vscode workspace task in a shared terminal. A background task reports its exit automatically.",json!({"action":{"type":"string","enum":["list","run"]},"query":string,"label":string,"source":string,"shell":string,"inputs":{"type":"object","additionalProperties":{"type":"string"}}}),&["action"]),
+        tool("run_task",ToolTier::Core,false,"List or launch a .vcore or .vscode workspace task in the shared terminal the user watches (VS Code isBackground tasks return immediately but stay in the panel). Pass detach:true for a tracked chat background job instead (chat strip only, notified on exit, stop with process_kill).",json!({"action":{"type":"string","enum":["list","run"]},"query":string,"label":string,"source":string,"shell":string,"detach":{"type":"boolean"},"inputs":{"type":"object","additionalProperties":{"type":"string"}}}),&["action"]),
         tool("terminal_run",ToolTier::Core,false,"Run a one-shot shell command in the workspace without cluttering the user's Terminal panel (auto-cleaned from memory on exit). Foreground waits up to timeoutMs (default 30s) and returns output; a timed-out or Ctrl+B detached command keeps running in the background. background:true starts a tracked background job and notifies on exit (do NOT poll). Use `terminal` instead when the user should watch interactively or to take over an existing terminal tab.",run.clone(),&["command"]),
         tool("terminal_read",ToolTier::Core,true,"List this thread's interactive terminals and background jobs, or read new output by sessionId. since:0 for tail. waitMs up to 30000 waits for a live command; no need to poll a tracked background job (it reports on exit).",json!({"sessionId":string,"since":number,"maxChars":number,"waitMs":number}),&[]),
         tool("terminal",ToolTier::Core,false,"Control shared, persistent interactive PTYs in the user's Terminal panel. Use this when the user wants to watch live, for interactive prompts/REPLs, or to take over a terminal tab the user is already working in (`list` -> `type`/`run` with its `sessionId`). For ordinary one-shot commands, prefer `run_command` instead. Actions: create, list, focus, release, run, type, read, interrupt (Ctrl+C), background, stop, close.",json!({
@@ -140,6 +140,10 @@ pub async fn execute(name: &str, a: &Value, ctx: &ToolContext) -> Result<Value> 
             "Missing task input or command"
         );
         let cwd = vcore_terminal::tasks::resolve_task_cwd(task, root, &inputs)?;
+        // Cowork web parity: a chat `run_task` runs in the SHARED terminal
+        // panel the user watches (`isBackground` only means non-blocking
+        // there). `detach:true` is the tracked chat-background path.
+        let detached = flag("detach");
         let s = ctx
             .terminals
             .create_session(
@@ -150,15 +154,18 @@ pub async fn execute(name: &str, a: &Value, ctx: &ToolContext) -> Result<Value> 
                 Some(&command),
                 Some(task.label.clone()),
                 Some(ctx.thread_id.clone()),
-                task.is_background,
+                if detached { true } else { task.is_background },
+                if detached { "chat_background" } else { "panel" },
             )
             .await?;
         let sid = s.snapshot().id;
         notify_bg(ctx, &sid, "started");
-        if task.is_background {
+        if detached {
             notify_bg(ctx, &sid, "track");
         }
-        s.set_focused_by_agent(true);
+        if !detached {
+            s.set_focused_by_agent(true);
+        }
         return Ok(json!(s.snapshot()));
     }
     let id = if name == "process_kill" {
@@ -187,7 +194,7 @@ pub async fn execute(name: &str, a: &Value, ctx: &ToolContext) -> Result<Value> 
             .filter(owned)
             .filter(|s| name != "process_list" || s.background)
         {
-            let mut item = json!({"sessionId":s.id,"title":s.title,"shell":s.shell,"running":!s.exited,"interactive":!s.command_run,"exitCode":s.exit_code,"background":s.background});
+            let mut item = json!({"sessionId":s.id,"title":s.title,"shell":s.shell,"running":!s.exited,"interactive":!s.command_run,"exitCode":s.exit_code,"background":s.background,"origin":s.origin});
             if name == "process_list" {
                 if let Some(session) = manager.get(&s.id).await {
                     item["tail"] = session.read_output(Some(0), 240, false)["output"].clone();
@@ -245,6 +252,17 @@ pub async fn execute(name: &str, a: &Value, ctx: &ToolContext) -> Result<Value> 
                 }),
                 Some(ctx.thread_id.clone()),
                 bg,
+                // Cowork web parity: `terminal create` is a shared panel
+                // shell; `run_command`/`terminal_run` foreground are chat
+                // one-shots (hidden from the panel); `background:true` is a
+                // detached chat job (chat strip only, never a panel tab).
+                if action == "create" {
+                    "panel"
+                } else if bg {
+                    "chat_background"
+                } else {
+                    "chat"
+                },
             )
             .await?;
         let sid = s.snapshot().id;
@@ -515,6 +533,7 @@ mod tests {
                 None,
                 Some("u1".into()),
                 false,
+                "panel",
             )
             .await
             .unwrap();

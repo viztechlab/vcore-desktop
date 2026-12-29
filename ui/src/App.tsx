@@ -3094,7 +3094,8 @@ export function App() {
     providers.find((p) => p.isDefault) ||
     providers[0] ||
     null;
-  const contextLimit = activeProvider?.contextWindow ?? 0;
+  const contextLimit =
+    activeProvider?.effectiveContextWindow ?? activeProvider?.contextWindow ?? 0;
   const contextModelLabel = activeProvider
     ? `${activeProvider.providerType} / ${activeProvider.modelId}`
     : null;

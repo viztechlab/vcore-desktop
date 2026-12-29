@@ -739,25 +739,180 @@ pub async fn fetch_agy_usage() -> AgyUsageStatus {
         };
     }
 
-    if let Ok(val) = serde_json::from_str::<Value>(&stdout) {
-        let groups = parse_usage_json(&val);
-        if !groups.is_empty() {
-            return AgyUsageStatus {
-                installed: true,
-                available: true,
-                groups,
-                raw: None,
-                error: None,
-            };
-        }
+    let groups = parse_agy_usage_output(&stdout);
+    if !groups.is_empty() {
+        return AgyUsageStatus {
+            installed: true,
+            available: true,
+            groups,
+            raw: None,
+            error: None,
+        };
     }
 
     AgyUsageStatus {
         installed: true,
         available: !stdout.is_empty(),
         groups: Vec::new(),
-        raw: if stdout.is_empty() { None } else { Some(stdout) },
+        raw: None,
         error: None,
+    }
+}
+
+fn parse_agy_usage_output(stdout: &str) -> Vec<AgyUsageGroup> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    // 1. Pure JSON output
+    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+        let groups = parse_usage_json(&val);
+        if !groups.is_empty() {
+            return groups;
+        }
+    }
+
+    // 2. Embedded JSON objects (e.g. JSONL or text prefix + JSON payload)
+    for (idx, ch) in trimmed.char_indices() {
+        if ch == '{' {
+            let slice = &trimmed[idx..];
+            let mut stream = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
+            if let Some(Ok(val)) = stream.next() {
+                let groups = parse_usage_json(&val);
+                if !groups.is_empty() {
+                    return groups;
+                }
+            }
+        }
+    }
+
+    // 3. Plain-text / tab-separated quota lines (e.g. "Gemini\tWeekly\t68%\t2026-12-29")
+    parse_usage_text_lines(trimmed)
+}
+
+fn parse_usage_text_lines(text: &str) -> Vec<AgyUsageGroup> {
+    let mut groups: Vec<AgyUsageGroup> = Vec::new();
+    let mut current_group: Option<String> = None;
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty()
+            || line.starts_with('{')
+            || line.starts_with('}')
+            || line.starts_with('[')
+            || line.starts_with(']')
+            || line.starts_with('"')
+        {
+            continue;
+        }
+
+        // Tab-separated columns:
+        // - 3+ cols: <group>\t<window>\t<percent>[%\t<reset>]
+        // - 2 cols: <window>\t<percent>% (under current_group or "Antigravity Quota")
+        if line.contains('\t') {
+            let cols: Vec<&str> = line
+                .split('\t')
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .collect();
+            if cols.len() >= 3 {
+                if let Some(pct) = parse_percent_token(cols[2]) {
+                    let group_name = cols[0].to_string();
+                    let label = cols[1].to_string();
+                    let reset = cols.get(3).map(|s| (*s).to_string());
+                    push_usage_group_item(&mut groups, group_name, label, pct, reset);
+                    continue;
+                }
+            }
+            if cols.len() >= 2 {
+                if let Some(pct) = parse_percent_token(cols[1]) {
+                    let group_name = current_group
+                        .clone()
+                        .unwrap_or_else(|| "Antigravity Quota".to_string());
+                    let label = cols[0].to_string();
+                    let reset = cols.get(2).map(|s| (*s).to_string());
+                    push_usage_group_item(&mut groups, group_name, label, pct, reset);
+                    continue;
+                }
+            }
+        }
+
+        // Colon-separated line: "<window>: <percent>% [(reset ...)]"
+        if let Some((lhs, rhs)) = line.split_once(':') {
+            let rhs_trim = rhs.trim();
+            if let Some(pct) = parse_percent_token(rhs_trim) {
+                let group_name = current_group
+                    .clone()
+                    .unwrap_or_else(|| "Antigravity Quota".to_string());
+                let reset = extract_reset_suffix(rhs_trim);
+                push_usage_group_item(&mut groups, group_name, lhs.trim().to_string(), pct, reset);
+                continue;
+            }
+        }
+
+        // Standalone section header (short non-sentence line without digits/percent)
+        if !line.contains('%') && !line.contains(':') && line.len() <= 48 {
+            current_group = Some(line.to_string());
+        }
+    }
+
+    groups
+}
+
+fn parse_percent_token(s: &str) -> Option<f64> {
+    let pct_idx = s.find('%')?;
+    let before = s[..pct_idx].trim();
+    let num_str = before
+        .rsplit(|c: char| !c.is_ascii_digit() && c != '.')
+        .next()
+        .unwrap_or("");
+    let val: f64 = num_str.parse().ok()?;
+    if (0.0..=100.0).contains(&val) {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+fn extract_reset_suffix(s: &str) -> Option<String> {
+    let pct_idx = s.find('%')?;
+    let rest = s[pct_idx + 1..].trim().trim_matches(|c| c == '(' || c == ')' || c == '-');
+    let rest = rest.trim();
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest.to_string())
+    }
+}
+
+fn push_usage_group_item(
+    groups: &mut Vec<AgyUsageGroup>,
+    group_name: String,
+    label: String,
+    remaining_percent: f64,
+    reset: Option<String>,
+) {
+    let (reset_at, reset_text) = match reset {
+        Some(r) if r.len() >= 10 && r.as_bytes().get(4) == Some(&b'-') && r.as_bytes().get(7) == Some(&b'-') => {
+            (Some(r), None)
+        }
+        Some(r) => (None, Some(r)),
+        None => (None, None),
+    };
+    let item = AgyUsageItem {
+        label,
+        remaining_percent,
+        reset_at,
+        reset_text,
+    };
+    if let Some(existing) = groups.iter_mut().find(|g| g.name == group_name) {
+        existing.items.push(item);
+    } else {
+        groups.push(AgyUsageGroup {
+            name: group_name,
+            items: vec![item],
+        });
     }
 }
 
@@ -1459,5 +1614,39 @@ mod tests {
         assert!(content.contains("echo hi"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_agy_usage_handles_mixed_tsv_and_json_fragments() {
+        let sample = "\
+Gemini\tWeekly\t68%\t2026-12-29T00:00:00Z
+Gemini\tFive Hour\t70%\tResets in 2h
+Claude & GPT\tWeekly\t100%
+Claude & GPT\tFive Hour\t100%
+{\"name\":\"usage\",\"input_tokens\":1200}
+";
+        let groups = parse_agy_usage_output(sample);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].name, "Gemini");
+        assert_eq!(groups[0].items.len(), 2);
+        assert_eq!(groups[0].items[0].label, "Weekly");
+        assert!((groups[0].items[0].remaining_percent - 68.0).abs() < 0.01);
+        assert_eq!(
+            groups[0].items[0].reset_at.as_deref(),
+            Some("2026-12-29T00:00:00Z")
+        );
+        assert_eq!(groups[0].items[1].label, "Five Hour");
+        assert_eq!(groups[0].items[1].reset_text.as_deref(), Some("Resets in 2h"));
+        assert_eq!(groups[1].name, "Claude & GPT");
+        assert_eq!(groups[1].items.len(), 2);
+    }
+
+    #[test]
+    fn parse_agy_usage_handles_pure_json_groups() {
+        let sample = r#"{"groups":[{"name":"Gemini","items":[{"label":"Weekly","remaining_fraction":0.68,"reset_time":"2026-12-29"}]}]}"#;
+        let groups = parse_agy_usage_output(sample);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Gemini");
+        assert!((groups[0].items[0].remaining_percent - 68.0).abs() < 0.01);
     }
 }

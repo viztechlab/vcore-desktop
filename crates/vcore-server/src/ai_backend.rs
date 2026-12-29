@@ -405,8 +405,11 @@ pub(crate) fn row_to_provider_dto(row: &SqliteRow) -> ProviderDto {
             .flatten()
             .filter(|&n| n > 0)
             .or_else(|| {
+                let pt: String = row.try_get("provider_type").unwrap_or_default();
                 let mid: String = row.try_get("model_id").unwrap_or_default();
-                detect_model_profile(&mid).map(|p| p.context_window)
+                vcore_core::catalog::model_defaults(&pt, &mid)
+                    .context_window
+                    .or_else(|| detect_model_profile(&mid).map(|p| p.context_window))
             }),
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),

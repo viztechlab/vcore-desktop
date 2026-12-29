@@ -26,11 +26,12 @@ interface TaskOutput {
 /**
  * Background tasks the agent detached (OpenChamber / DPCORE parity).
  *
- * `run_command` / `terminal_run` with `background:true`, or a running command
- * the user moved to the background from its tool row, produces a thread-local
- * background session. This strip keeps those visible above the composer with a
- * live elapsed clock, expandable output (polled from the session), a button to
- * reveal its terminal, and Stop.
+ * `run_command` / `terminal_run` with `background:true`, a chat `run_task`
+ * with `detach:true`, or a running command the user moved to the background
+ * from its tool row, produces a thread-local background session. This strip
+ * keeps those visible above the composer with a live elapsed clock,
+ * expandable output (polled from the session), a button to reveal its
+ * terminal, and Stop. Panel-origin sessions never appear here.
  */
 export function BackgroundTasks({ threadId }: { threadId: string | null }) {
   const [sessions, setSessions] = useState<TerminalSessionInfo[]>([]);
@@ -58,7 +59,13 @@ export function BackgroundTasks({ threadId }: { threadId: string | null }) {
     }
     try {
       const list = await vcoreApi.listTerminalSessions(threadId);
-      const next = (Array.isArray(list) ? list : []).filter((s) => s.background && !s.exited);
+      // Cowork web parity: the strip is backed by the tracked-processes
+      // registry, not the terminal store - only detached chat jobs
+      // (`origin: 'chat_background'`) belong here. Panel shells, panel
+      // tasks/jobs and shared-terminal `run_task` sessions never appear.
+      const next = (Array.isArray(list) ? list : []).filter(
+        (s) => s.origin === 'chat_background' && !s.exited,
+      );
       setSessions((prev) => {
         const same =
           prev.length === next.length &&

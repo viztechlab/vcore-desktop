@@ -239,19 +239,25 @@ export function TerminalPanel({
         if (disposed || n !== serial.current) return;
         const requested = pendingFocus.current;
         pendingFocus.current = undefined;
-        const isAgentOneShot = (s: TerminalSessionInfo) =>
-          Boolean(
-            s.commandRun &&
+        const isPanelSession = (s: TerminalSessionInfo) =>
+          s.origin === 'panel' ||
+          // Pre-origin sessions (older server build): fall back to the old
+          // foreground-one-shot heuristic.
+          (s.origin === undefined &&
+            !(
+              s.commandRun &&
               !s.background &&
               !s.focusedByAgent &&
-              (s.title || '').startsWith('Agent · '),
-          );
+              (s.title || '').startsWith('Agent · ')
+            ));
         const visible = list.filter((s) => {
           if (closedSessions.current.has(s.id)) return false;
-          // Only hide non-background AI one-shot `run_command` sessions.
-          // Workspace tasks (`run_task` / Tasks menu), interactive shells, and
-          // background jobs stay visible in the Terminal panel.
-          if (isAgentOneShot(s) && requested !== s.id) return false;
+          // Cowork web parity: the panel shows only panel-origin sessions
+          // (interactive shells, panel tasks/jobs, agent `terminal create`
+          // and shared-terminal `run_task`). Detached chat background jobs
+          // live in the chat strip; foreground chat one-shots stay hidden
+          // unless `terminal:focus` explicitly requested this session.
+          if (!isPanelSession(s) && requested !== s.id) return false;
           return true;
         });
         const local = visible.map((s) => tabOf(s, localScope));

@@ -200,6 +200,9 @@ async fn create_session(
             req.task_label,
             req.thread_id,
             req.background.unwrap_or(false),
+            // The panel's own jobs/tasks live in the panel; anything the user
+            // starts here never appears in the chat background strip.
+            "panel",
         )
         .await
         .map_err(|e| AppError::bad_request(e.to_string()))?;
@@ -294,6 +297,10 @@ async fn run_task(
             Some(task.label),
             Some(thread_id),
             task.is_background,
+            // Panel "Run task..." picker: VS Code `isBackground` only decides
+            // non-blocking inside the shared terminal (web parity) - it stays
+            // a panel tab, never a chat background row.
+            "panel",
         )
         .await
         .map_err(|e| AppError::bad_request(e.to_string()))?;
@@ -349,7 +356,7 @@ async fn handle_terminal_ws(state: AppState, q: TerminalWsQuery, mut socket: Web
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             match state
                 .terminals
-                .create_session(cwd, q.shell.as_deref(), 100, 28, None, None, None, false)
+                .create_session(cwd, q.shell.as_deref(), 100, 28, None, None, None, false, "panel")
                 .await
             {
                 Ok(s) => s,

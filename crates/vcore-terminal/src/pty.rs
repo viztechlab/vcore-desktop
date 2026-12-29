@@ -29,6 +29,14 @@ pub struct TerminalSessionInfo {
     pub thread_id: Option<String>,
     pub background: bool,
     pub command_run: bool,
+    /// Who created this session - drives the panel/chat split (cowork web
+    /// parity): `chat_background` (detached `run_command`/`terminal_run
+    /// background:true`, a chat `run_task` with `detach:true`, or a session
+    /// the user moved to the background from chat) belongs to the chat strip
+    /// only; `chat` (foreground agent one-shots) is hidden from the panel;
+    /// `panel` (interactive shells, panel tasks/jobs, `terminal create`,
+    /// agent `run_task` without detach) is what the Terminal panel shows.
+    pub origin: String,
     pub ended_at: Option<String>,
     pub pid: Option<u32>,
     pub shell: String,
@@ -134,6 +142,10 @@ impl PtySession {
         let mut info = self.info.lock().unwrap();
         anyhow::ensure!(info.command_run && !info.exited, "No active command");
         info.background = true;
+        // Moving a command to the background moves it to the chat strip only:
+        // it leaves the Terminal panel tabs (cowork web parity - the strip is
+        // backed by the separate processes registry there).
+        info.origin = "chat_background".into();
         Ok(info.clone())
     }
 
@@ -285,6 +297,7 @@ impl TerminalManager {
         task_label: Option<String>,
         thread_id: Option<String>,
         background: bool,
+        origin: &str,
     ) -> Result<Arc<PtySession>> {
         let shells = Self::list_shells();
         let profile = match shell_id.filter(|s| !s.is_empty()) {
@@ -381,6 +394,7 @@ impl TerminalManager {
                 thread_id,
                 command_run: command_override.is_some(),
                 background,
+                origin: origin.to_string(),
                 ended_at: None,
                 shell: profile.id.clone(),
                 cwd: resolved_cwd.to_string_lossy().to_string(),

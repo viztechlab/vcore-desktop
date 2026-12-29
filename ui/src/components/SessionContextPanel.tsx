@@ -639,11 +639,11 @@ export function SessionContextPanel({
                   </div>
                 ))}
               </div>
-            ) : agyUsage.raw ? (
-              <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap text-[0.65rem] text-[var(--text-muted)]">
-                {agyUsage.raw}
-              </pre>
-            ) : null}
+            ) : (
+              <div className="mt-2 text-[0.6875rem] text-[var(--text-muted)]">
+                Usage format not recognized.
+              </div>
+            )}
           </div>
         ) : null}
 

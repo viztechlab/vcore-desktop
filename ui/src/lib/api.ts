@@ -433,6 +433,8 @@ export interface TerminalSessionInfo {
   endedAt?: string | null;
   background: boolean;
   commandRun: boolean;
+  /** `panel` | `chat` | `chat_background` - drives the panel/chat split. */
+  origin?: string;
   command?: string | null;
   id: string;
   pid?: number | null;

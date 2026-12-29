@@ -43,7 +43,9 @@ impl DbPool {
             .connect_with(opts)
             .await?;
 
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        let migrator = sqlx::migrate!("./migrations");
+        repair_legacy_migration_checksums(&pool, &migrator).await?;
+        migrator.run(&pool).await?;
         seed::ensure_defaults(&pool).await?;
         reconcile_interrupted_messages(&pool).await?;
 
@@ -53,6 +55,61 @@ impl DbPool {
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
+}
+
+/// Known legacy SHA-384 checksums for applied migrations whose comments/line
+/// endings were normalized (em dash -> ASCII hyphen or CRLF -> LF) while
+/// sanitizing the repository for open source. Existing databases recorded the
+/// old SHA-384 checksums, so sqlx rejects them with `migration N was previously
+/// applied but has been modified` and the desktop stays on the splash screen.
+/// Rewrite only these known legacy checksums before running the migrator so
+/// old and new databases both open cleanly.
+const LEGACY_MIGRATION_CHECKSUMS: &[(i64, &str)] = &[
+    (
+        1,
+        "32f8619e8b19c297833602e12a8f71cc3c8ac35e2914073967d0d468d5f4b3aa7f76e57029b360a2dd3e71d10118470c",
+    ),
+    (
+        7,
+        "28508d999c431587728389d841802958c8d4d30875d47b5711c46f21b56f803ae777b9f99de98e0f76813017c4a4597e",
+    ),
+    (
+        41,
+        "f8d78316b85a0c862f8a9ad5f209e03ba29909d676353a7d5d4e63c2ae7fdaf97b630836380bf673aa8e9e6dfd5ebf0c",
+    ),
+    (
+        43,
+        "aec6c0001edfd8f9f236f80f4c30049983745984c9dc45e05d99848c133a845a4981512e07c710844fe463e1a30d6916",
+    ),
+];
+
+async fn repair_legacy_migration_checksums(
+    pool: &SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+) -> Result<()> {
+    let table_exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if table_exists == 0 {
+        return Ok(());
+    }
+    for &(version, legacy_checksum) in LEGACY_MIGRATION_CHECKSUMS {
+        let Some(migration) = migrator.iter().find(|m| m.version == version) else {
+            continue;
+        };
+        sqlx::query(
+            "UPDATE _sqlx_migrations SET checksum = ? \
+             WHERE version = ? AND lower(hex(checksum)) = ?",
+        )
+        .bind(migration.checksum.to_vec())
+        .bind(version)
+        .bind(legacy_checksum)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 /// A `streaming` message only means anything while its in-process run is alive.
@@ -182,5 +239,37 @@ mod tests {
             .await
             .expect("count assistants after");
         assert_eq!(assistant_count_after, 24);
+    }
+
+    #[tokio::test]
+    async fn repairs_legacy_init_migration_checksum() {
+        let path = std::env::temp_dir().join(format!(
+            "vcore-db-migration-repair-{}.db",
+            vcore_core::new_uuid_v7()
+        ));
+        let db = DbPool::open(&path).await.expect("open db");
+        sqlx::query(&format!(
+            "UPDATE _sqlx_migrations SET checksum = X'{}' WHERE version = 1",
+            LEGACY_MIGRATION_1_CHECKSUM
+        ))
+        .execute(db.pool())
+        .await
+        .expect("restore legacy checksum");
+        drop(db);
+
+        let reopened = DbPool::open(&path)
+            .await
+            .expect("reopen database with legacy migration checksum");
+        let checksum_hex: String = sqlx::query_scalar(
+            "SELECT lower(hex(checksum)) FROM _sqlx_migrations WHERE version = 1",
+        )
+        .fetch_one(reopened.pool())
+        .await
+        .expect("read repaired checksum");
+        assert_ne!(checksum_hex, LEGACY_MIGRATION_1_CHECKSUM);
+        drop(reopened);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

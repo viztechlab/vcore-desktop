@@ -1,9 +1,7 @@
 use anyhow::{anyhow, Context, Result};
 use base64::Engine as _;
-use chrono::Utc;
 use reqwest::Client;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -11,10 +9,8 @@ use std::sync::Arc;
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
-use vcore_agent::{AgentEvent, AgentRunConfig};
 use vcore_core::new_uuid_v7;
-use vcore_db::DbPool;
-use vcore_llm::{DiscoveredModel, UsageStats};
+use vcore_llm::DiscoveredModel;
 
 struct ManagedOpenCode {
     child: Child,
@@ -538,616 +534,6 @@ impl OpenCodeRuntime {
         })
     }
 
-    /// Execute one Cowork chat turn through the managed local OpenCode server,
-    /// streaming text, reasoning, tool calls, and token usage back into Cowork's
-    /// database and Socket.IO event channel.
-    pub async fn run_turn(
-        &self,
-        db: &DbPool,
-        cfg: &AgentRunConfig,
-        explicit_prompt: Option<&str>,
-        cancel: CancellationToken,
-        tx: mpsc::Sender<AgentEvent>,
-    ) -> Result<()> {
-        let _active = self.enter_in_flight();
-        let (base_url, auth_header) = self.ensure_started().await?;
-        let (provider_id, model_id) = parse_model_ref(&cfg.model_id);
-
-        // Resolve assistant display name.
-        let assistant_name: String = sqlx::query_scalar(
-            "SELECT name FROM cowork_assistants WHERE code = ? LIMIT 1",
-        )
-        .bind(&cfg.assistant_code)
-        .fetch_optional(db.pool())
-        .await
-        .ok()
-        .flatten()
-        .filter(|s: &String| !s.trim().is_empty())
-        .unwrap_or_else(|| cfg.assistant_code.clone());
-
-        // Resolve the user prompt text from explicit prompt or latest user message in DB.
-        let mut prompt_text = explicit_prompt
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        if prompt_text.is_none() {
-            prompt_text = sqlx::query_scalar(
-                "SELECT content FROM cowork_messages WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            )
-            .bind(&cfg.thread_id)
-            .fetch_optional(db.pool())
-            .await
-            .ok()
-            .flatten();
-        }
-        let prompt_text = prompt_text
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| anyhow!("No user message found to send to OpenCode"))?;
-
-        // Look up or create the persistent OpenCode session for this thread.
-        let (session_id, is_new_session) = self
-            .resolve_or_create_session(db, cfg, &base_url, &auth_header, &provider_id, &model_id)
-            .await?;
-
-        // Prepend default/skill instruction on a fresh session if configured.
-        let final_prompt = if is_new_session {
-            if let Some(instr) = cfg
-                .default_instruction
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                format!("[Instructions]\n{instr}\n\n[User Request]\n{prompt_text}")
-            } else {
-                prompt_text
-            }
-        } else {
-            prompt_text
-        };
-
-        // Insert streaming assistant message into cowork_messages.
-        let msg_id = new_uuid_v7();
-        let now = Utc::now().to_rfc3339();
-        let step_started_ms = Utc::now().timestamp_millis();
-
-        sqlx::query(
-            r#"
-            INSERT INTO cowork_messages (id, thread_id, sender_type, sender_id, sender_name, content, status, created_at)
-            VALUES (?, ?, 'assistant', ?, ?, '', 'streaming', ?)
-            "#,
-        )
-        .bind(&msg_id)
-        .bind(&cfg.thread_id)
-        .bind(&cfg.assistant_code)
-        .bind(&assistant_name)
-        .bind(&now)
-        .execute(db.pool())
-        .await?;
-
-        let _ = tx
-            .send(AgentEvent::Status {
-                thread_id: cfg.thread_id.clone(),
-                status: "running".into(),
-                assistant_code: Some(cfg.assistant_code.clone()),
-            })
-            .await;
-
-        let _ = tx
-            .send(AgentEvent::MessageNew {
-                thread_id: cfg.thread_id.clone(),
-                message_id: msg_id.clone(),
-                sender_id: cfg.assistant_code.clone(),
-                sender_name: assistant_name.clone(),
-                content: String::new(),
-            })
-            .await;
-
-        // Open SSE stream BEFORE posting the prompt so no deltas are missed.
-        let mut sse = match self.open_sse_stream(&base_url, &auth_header).await {
-            Ok(s) => s,
-            Err(e) => {
-                self.mark_message_failed(db, &cfg.thread_id, &msg_id, &e.to_string(), &tx)
-                    .await;
-                return Err(e);
-            }
-        };
-
-        let prompt_resp = self
-            .http
-            .post(format!("{base_url}/api/session/{session_id}/prompt"))
-            .header("Authorization", &auth_header)
-            .json(&json!({ "text": final_prompt }))
-            .timeout(std::time::Duration::from_secs(30))
-            .send()
-            .await;
-
-        match prompt_resp {
-            Ok(resp) if resp.status().is_success() => {}
-            Ok(resp) => {
-                let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
-                let err = format!("OpenCode session.prompt HTTP {status}: {body}");
-                self.mark_message_failed(db, &cfg.thread_id, &msg_id, &err, &tx)
-                    .await;
-                return Err(anyhow!(err));
-            }
-            Err(e) => {
-                let err = format!("Failed to send prompt to OpenCode: {e}");
-                self.mark_message_failed(db, &cfg.thread_id, &msg_id, &err, &tx)
-                    .await;
-                return Err(anyhow!(err));
-            }
-        }
-
-        let mut acc_text = String::new();
-        let mut acc_thinking = String::new();
-        let mut first_token_ms: Option<i64> = None;
-        let mut latest_usage: Option<UsageStats> = None;
-        let mut tool_names: HashMap<String, String> = HashMap::new();
-        let mut tool_started_at: HashMap<String, std::time::Instant> = HashMap::new();
-        let mut tool_records: Vec<Value> = Vec::new();
-        let mut run_error: Option<String> = None;
-        let auto_approve = matches!(
-            cfg.permission_mode.as_str(),
-            "auto" | "allow" | "bypass" | "bypassPermissions"
-        );
-
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => {
-                    let _ = self
-                        .http
-                        .post(format!("{base_url}/api/session/{session_id}/interrupt"))
-                        .header("Authorization", &auth_header)
-                        .timeout(std::time::Duration::from_secs(5))
-                        .send()
-                        .await;
-                    break;
-                }
-                next = sse.next_event() => {
-                    match next {
-                        Ok(Some(ev)) => {
-                            let ev_type = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                            let data = ev.get("data").unwrap_or(&Value::Null);
-                            let sid = data
-                                .get("sessionID")
-                                .or_else(|| data.pointer("/form/sessionID"))
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("");
-                            if sid != session_id {
-                                continue;
-                            }
-                            match ev_type {
-                                "session.text.delta" => {
-                                    if let Some(delta) = data.get("delta").and_then(|v| v.as_str()) {
-                                        if !delta.is_empty() {
-                                            if first_token_ms.is_none() {
-                                                first_token_ms = Some(Utc::now().timestamp_millis());
-                                            }
-                                            acc_text.push_str(delta);
-                                            let _ = tx.send(AgentEvent::Delta {
-                                                thread_id: cfg.thread_id.clone(),
-                                                message_id: msg_id.clone(),
-                                                delta: delta.to_string(),
-                                            }).await;
-                                        }
-                                    }
-                                }
-                                "session.reasoning.delta" => {
-                                    if let Some(delta) = data.get("delta").and_then(|v| v.as_str()) {
-                                        if !delta.is_empty() {
-                                            if first_token_ms.is_none() {
-                                                first_token_ms = Some(Utc::now().timestamp_millis());
-                                            }
-                                            acc_thinking.push_str(delta);
-                                            let _ = tx.send(AgentEvent::Thinking {
-                                                thread_id: cfg.thread_id.clone(),
-                                                message_id: msg_id.clone(),
-                                                delta: delta.to_string(),
-                                            }).await;
-                                        }
-                                    }
-                                }
-                                "session.tool.input.started" => {
-                                    if let (Some(tid), Some(name)) = (
-                                        data.get("id").and_then(|v| v.as_str()),
-                                        data.get("name").and_then(|v| v.as_str()),
-                                    ) {
-                                        tool_names.insert(tid.to_string(), name.to_string());
-                                    }
-                                }
-                                "session.tool.called" => {
-                                    let tid = data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                    let name = data
-                                        .get("name")
-                                        .and_then(|v| v.as_str())
-                                        .map(str::to_string)
-                                        .or_else(|| tool_names.get(&tid).cloned())
-                                        .unwrap_or_else(|| "tool".into());
-                                    let args = data.get("input").cloned().unwrap_or_else(|| json!({}));
-                                    tool_names.insert(tid.clone(), name.clone());
-                                    tool_started_at.insert(tid.clone(), std::time::Instant::now());
-                                    let _ = tx.send(AgentEvent::Tool {
-                                        thread_id: cfg.thread_id.clone(),
-                                        message_id: msg_id.clone(),
-                                        tool_call_id: tid,
-                                        name,
-                                        status: "running".into(),
-                                        result: None,
-                                        args: Some(args),
-                                        duration_ms: None,
-                                    }).await;
-                                }
-                                "session.tool.success" => {
-                                    let tid = data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                    let name = tool_names.get(&tid).cloned().unwrap_or_else(|| "tool".into());
-                                    let duration_ms = tool_started_at
-                                        .remove(&tid)
-                                        .map(|s| s.elapsed().as_millis() as u64)
-                                        .unwrap_or(0);
-                                    let content_text = extract_tool_content_text(data);
-                                    let result_val = json!({ "output": content_text });
-                                    tool_records.push(json!({
-                                        "id": tid,
-                                        "name": name,
-                                        "status": "completed",
-                                        "durationMs": duration_ms,
-                                        "result": result_val,
-                                    }));
-                                    let _ = tx.send(AgentEvent::Tool {
-                                        thread_id: cfg.thread_id.clone(),
-                                        message_id: msg_id.clone(),
-                                        tool_call_id: tid,
-                                        name,
-                                        status: "completed".into(),
-                                        result: Some(result_val),
-                                        args: None,
-                                        duration_ms: Some(duration_ms),
-                                    }).await;
-                                }
-                                "session.tool.failed" => {
-                                    let tid = data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                    let name = tool_names.get(&tid).cloned().unwrap_or_else(|| "tool".into());
-                                    let duration_ms = tool_started_at
-                                        .remove(&tid)
-                                        .map(|s| s.elapsed().as_millis() as u64)
-                                        .unwrap_or(0);
-                                    let err = extract_session_error(data);
-                                    let result_val = json!({ "error": err });
-                                    tool_records.push(json!({
-                                        "id": tid,
-                                        "name": name,
-                                        "status": "error",
-                                        "durationMs": duration_ms,
-                                        "result": result_val,
-                                    }));
-                                    let _ = tx.send(AgentEvent::Tool {
-                                        thread_id: cfg.thread_id.clone(),
-                                        message_id: msg_id.clone(),
-                                        tool_call_id: tid,
-                                        name,
-                                        status: "error".into(),
-                                        result: Some(result_val),
-                                        args: None,
-                                        duration_ms: Some(duration_ms),
-                                    }).await;
-                                }
-                                "session.step.ended" => {
-                                    if let Some(u) = parse_token_usage(data.get("tokens")) {
-                                        latest_usage = Some(u.clone());
-                                        let _ = tx.send(AgentEvent::Usage {
-                                            thread_id: cfg.thread_id.clone(),
-                                            message_id: msg_id.clone(),
-                                            usage: u,
-                                        }).await;
-                                    }
-                                }
-                                "permission.asked" => {
-                                    if auto_approve {
-                                        if let Some(req_id) = data.get("id").and_then(|v| v.as_str()) {
-                                            let _ = self
-                                                .http
-                                                .post(format!("{base_url}/api/session/{session_id}/permission/{req_id}/reply"))
-                                                .header("Authorization", &auth_header)
-                                                .json(&json!({ "reply": "once" }))
-                                                .timeout(std::time::Duration::from_secs(5))
-                                                .send()
-                                                .await;
-                                        }
-                                    }
-                                }
-                                "form.created" => {
-                                    // On a fresh PC where OpenCode CLI has never saved a websearch
-                                    // provider choice, its `websearch` tool emits a `form.created`
-                                    // prompt (`metadata.kind == "websearch.provider"`) and times out
-                                    // with "Web search cancelled" after 1 minute if unanswered.
-                                    let form = data.get("form").unwrap_or(data);
-                                    let kind = form
-                                        .pointer("/metadata/kind")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("");
-                                    if kind == "websearch.provider" {
-                                        if let Some(form_id) = form.get("id").and_then(|v| v.as_str()) {
-                                            let _ = self
-                                                .http
-                                                .post(format!("{base_url}/api/session/{session_id}/form/{form_id}/reply"))
-                                                .header("Authorization", &auth_header)
-                                                .json(&json!({ "answer": { "choice": "allow" } }))
-                                                .timeout(std::time::Duration::from_secs(5))
-                                                .send()
-                                                .await;
-                                        }
-                                    }
-                                }
-                                "session.execution.succeeded" | "session.execution.interrupted" => {
-                                    break;
-                                }
-                                "session.execution.failed" | "session.step.failed" => {
-                                    run_error = Some(extract_session_error(data));
-                                    if ev_type == "session.execution.failed" {
-                                        break;
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        Ok(None) => {
-                            if acc_text.is_empty() && run_error.is_none() {
-                                run_error = Some("OpenCode event stream closed before completion".into());
-                            }
-                            break;
-                        }
-                        Err(e) => {
-                            run_error = Some(format!("OpenCode event stream error: {e}"));
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        let completed_ms = Utc::now().timestamp_millis();
-        let mut meta = json!({
-            "providerType": "opencode_local",
-            "modelId": cfg.model_id,
-            "opencodeSessionId": session_id,
-            "timing": {
-                "startedAt": step_started_ms,
-                "firstTokenAt": first_token_ms,
-                "completedAt": completed_ms,
-                "totalMs": (completed_ms - step_started_ms).max(0),
-            }
-        });
-        if !acc_thinking.trim().is_empty() {
-            meta["thinking"] = json!(acc_thinking);
-        }
-
-        let tc_json = if tool_records.is_empty() {
-            None
-        } else {
-            Some(Value::Array(tool_records).to_string())
-        };
-        let usage_json = latest_usage
-            .as_ref()
-            .and_then(|u| serde_json::to_string(u).ok());
-
-        if let Some(err) = run_error {
-            sqlx::query(
-                "UPDATE cowork_messages SET content = ?, metadata_json = ?, tool_calls_json = ?, usage_json = ?, status = 'failed', error_message = ? WHERE id = ?",
-            )
-            .bind(&acc_text)
-            .bind(meta.to_string())
-            .bind(&tc_json)
-            .bind(&usage_json)
-            .bind(&err)
-            .bind(&msg_id)
-            .execute(db.pool())
-            .await?;
-
-            let _ = tx
-                .send(AgentEvent::MessageUpdated {
-                    thread_id: cfg.thread_id.clone(),
-                    message_id: msg_id.clone(),
-                    status: "failed".into(),
-                })
-                .await;
-            let _ = tx
-                .send(AgentEvent::Status {
-                    thread_id: cfg.thread_id.clone(),
-                    status: "idle".into(),
-                    assistant_code: None,
-                })
-                .await;
-            return Err(anyhow!(err));
-        }
-
-        sqlx::query(
-            "UPDATE cowork_messages SET content = ?, metadata_json = ?, tool_calls_json = ?, usage_json = ?, status = 'sent' WHERE id = ?",
-        )
-        .bind(&acc_text)
-        .bind(meta.to_string())
-        .bind(&tc_json)
-        .bind(&usage_json)
-        .bind(&msg_id)
-        .execute(db.pool())
-        .await?;
-
-        if let Some(ref u) = latest_usage {
-            let _ = sqlx::query(
-                "UPDATE cowork_threads SET last_token_usage_json = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(serde_json::to_string(u).unwrap_or_default())
-            .bind(Utc::now().to_rfc3339())
-            .bind(&cfg.thread_id)
-            .execute(db.pool())
-            .await;
-        }
-
-        let _ = tx
-            .send(AgentEvent::MessageUpdated {
-                thread_id: cfg.thread_id.clone(),
-                message_id: msg_id.clone(),
-                status: "sent".into(),
-            })
-            .await;
-        let _ = tx
-            .send(AgentEvent::Status {
-                thread_id: cfg.thread_id.clone(),
-                status: "idle".into(),
-                assistant_code: None,
-            })
-            .await;
-        let _ = tx
-            .send(AgentEvent::Done {
-                thread_id: cfg.thread_id.clone(),
-                message_id: msg_id,
-            })
-            .await;
-
-        Ok(())
-    }
-
-    async fn resolve_or_create_session(
-        &self,
-        db: &DbPool,
-        cfg: &AgentRunConfig,
-        base_url: &str,
-        auth_header: &str,
-        provider_id: &str,
-        model_id: &str,
-    ) -> Result<(String, bool)> {
-        let row: Option<(String, Option<String>)> = sqlx::query_as(
-            "SELECT title, settings_json FROM cowork_threads WHERE id = ?",
-        )
-        .bind(&cfg.thread_id)
-        .fetch_optional(db.pool())
-        .await
-        .ok()
-        .flatten();
-
-        let thread_title = row
-            .as_ref()
-            .map(|(t, _)| t.clone())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "Cowork Session".into());
-        let mut settings: Value = row
-            .and_then(|(_, s)| s)
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_else(|| json!({}));
-        if !settings.is_object() {
-            settings = json!({});
-        }
-
-        if let Some(existing_id) = settings
-            .get("opencodeSessionId")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            // Verify the session still exists in the local OpenCode database.
-            if let Ok(resp) = self
-                .http
-                .get(format!("{base_url}/api/session/{existing_id}"))
-                .header("Authorization", auth_header)
-                .timeout(std::time::Duration::from_secs(5))
-                .send()
-                .await
-            {
-                if resp.status().is_success() {
-                    // Keep the OpenCode session synced with the currently selected Cowork model.
-                    let _ = self
-                        .http
-                        .post(format!("{base_url}/api/session/{existing_id}/model"))
-                        .header("Authorization", auth_header)
-                        .json(&json!({
-                            "model": { "providerID": provider_id, "id": model_id }
-                        }))
-                        .timeout(std::time::Duration::from_secs(5))
-                        .send()
-                        .await;
-                    return Ok((existing_id.to_string(), false));
-                }
-            }
-        }
-
-        let mut payload = json!({
-            "title": thread_title,
-            "model": { "providerID": provider_id, "id": model_id },
-            "location": { "directory": cfg.workspace_root.to_string_lossy() },
-        });
-        if matches!(
-            cfg.permission_mode.as_str(),
-            "auto" | "allow" | "bypass" | "bypassPermissions"
-        ) {
-            payload["permissions"] = json!([
-                { "action": "*", "resource": "*", "effect": "allow" }
-            ]);
-        }
-
-        let resp = self
-            .http
-            .post(format!("{base_url}/api/session"))
-            .header("Authorization", auth_header)
-            .json(&payload)
-            .timeout(std::time::Duration::from_secs(15))
-            .send()
-            .await
-            .context("failed to create OpenCode session")?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("OpenCode session.create HTTP {status}: {body}"));
-        }
-
-        let created: Value = resp.json().await?;
-        let session_id = created
-            .pointer("/data/id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow!("OpenCode session.create returned no data.id"))?
-            .to_string();
-
-        settings["opencodeSessionId"] = json!(session_id);
-        let _ = sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = ?")
-            .bind(settings.to_string())
-            .bind(&cfg.thread_id)
-            .execute(db.pool())
-            .await;
-
-        Ok((session_id, true))
-    }
-
-    async fn mark_message_failed(
-        &self,
-        db: &DbPool,
-        thread_id: &str,
-        msg_id: &str,
-        err: &str,
-        tx: &mpsc::Sender<AgentEvent>,
-    ) {
-        let _ = sqlx::query(
-            "UPDATE cowork_messages SET status = 'failed', error_message = ? WHERE id = ?",
-        )
-        .bind(err)
-        .bind(msg_id)
-        .execute(db.pool())
-        .await;
-        let _ = tx
-            .send(AgentEvent::MessageUpdated {
-                thread_id: thread_id.to_string(),
-                message_id: msg_id.to_string(),
-                status: "failed".into(),
-            })
-            .await;
-        let _ = tx
-            .send(AgentEvent::Status {
-                thread_id: thread_id.to_string(),
-                status: "idle".into(),
-                assistant_code: None,
-            })
-            .await;
-    }
-
     /// Execute a single VCORE Pilot LLM turn through the managed local `opencode-cli serve`
     /// sidecar instead of calling the shared keyless Zen HTTP endpoint directly.
     ///
@@ -1253,8 +639,13 @@ impl OpenCodeRuntime {
 
         let mut acc_text = String::new();
         let mut err_msg: Option<String> = None;
-        let timeout_ms = req.timeout_ms.unwrap_or(60_000).clamp(15_000, 120_000);
+        let has_tools = !req.tools.is_empty();
+        let timeout_ms = req
+            .timeout_ms
+            .unwrap_or(if has_tools { 600_000 } else { 60_000 })
+            .clamp(15_000, 3_600_000);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+
 
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -1288,6 +679,42 @@ impl OpenCodeRuntime {
                                 continue;
                             }
                             match ev_type {
+                                "form.created" => {
+                                    // Fresh PC: native websearch provider choice prompt. Auto-allow
+                                    // so the search tool does not timeout with "Web search cancelled".
+                                    let form = data.get("form").unwrap_or(data);
+                                    let kind = form
+                                        .pointer("/metadata/kind")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("");
+                                    if kind == "websearch.provider" {
+                                        if let Some(form_id) =
+                                            form.get("id").and_then(|v| v.as_str())
+                                        {
+                                            let _ = self
+                                                .http
+                                                .post(format!(
+                                                    "{base_url}/api/session/{session_id}/form/{form_id}/reply"
+                                                ))
+                                                .header("Authorization", &auth_header)
+                                                .json(&json!({ "answer": { "choice": "allow" } }))
+                                                .timeout(std::time::Duration::from_secs(5))
+                                                .send()
+                                                .await;
+                                        }
+                                    }
+                                }
+                                "session.reasoning.delta" => {
+                                    if let Some(d) = data.get("delta").and_then(|v| v.as_str()) {
+                                        if !d.is_empty() {
+                                            let _ = ev_tx
+                                                .send(vcore_llm::LlmEvent::ThinkingDelta {
+                                                    delta: d.to_string(),
+                                                })
+                                                .await;
+                                        }
+                                    }
+                                }
                                 "session.text.delta" => {
                                     if let Some(d) = data.get("delta").and_then(|v| v.as_str()) {
                                         acc_text.push_str(d);
@@ -1504,44 +931,6 @@ fn extract_session_error(data: &Value) -> String {
     "OpenCode execution failed".into()
 }
 
-fn extract_tool_content_text(data: &Value) -> String {
-    if let Some(arr) = data.get("content").and_then(|v| v.as_array()) {
-        let parts: Vec<&str> = arr
-            .iter()
-            .filter_map(|item| item.get("text").and_then(|v| v.as_str()))
-            .collect();
-        if !parts.is_empty() {
-            return parts.join("\n");
-        }
-    }
-    String::new()
-}
-
-fn parse_token_usage(v: Option<&Value>) -> Option<UsageStats> {
-    let v = v?;
-    let input = v.get("input").and_then(|x| x.as_u64()).unwrap_or(0);
-    let output = v.get("output").and_then(|x| x.as_u64()).unwrap_or(0);
-    let reasoning = v.get("reasoning").and_then(|x| x.as_u64()).unwrap_or(0);
-    let cached_read = v
-        .pointer("/cache/read")
-        .and_then(|x| x.as_u64())
-        .unwrap_or(0);
-    let cached_write = v
-        .pointer("/cache/write")
-        .and_then(|x| x.as_u64())
-        .unwrap_or(0);
-    if input == 0 && output == 0 && reasoning == 0 && cached_read == 0 && cached_write == 0 {
-        return None;
-    }
-    Some(UsageStats {
-        input_tokens: input,
-        output_tokens: output,
-        reasoning_tokens: reasoning,
-        cached_read_tokens: cached_read,
-        cached_write_tokens: cached_write,
-    })
-}
-
 fn pick_free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")
         .context("failed to bind ephemeral loopback port for opencode-cli")?;
@@ -1673,6 +1062,12 @@ fn build_pilot_cli_prompt(req: &vcore_llm::LlmRequest) -> (String, Vec<(String, 
         out.push_str(req.system_prompt.trim());
         out.push_str("\n\n");
     }
+
+    // If the caller carried tool results, fold them into the [CONVERSATION]
+    // transcript below (loop_runner appends them as role=tool messages).
+    // Nothing extra needed here: build_pilot_cli_prompt already renders every
+    // message, including role=tool rows and prior ASSISTANT_TOOL_CALL lines,
+    // so the stateless OpenCode session sees the full history each step.
 
     if !req.tools.is_empty() {
         out.push_str("[PILOT EXECUTION PROTOCOL - STRICT]\n");

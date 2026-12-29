@@ -1840,7 +1840,8 @@ export function ChatStage(props: Props) {
     props.providers.find((p) => p.id === props.selectedProviderId) ||
     props.providers.find((p) => p.isDefault) ||
     props.providers[0];
-  const contextLimit = currentProvider?.contextWindow ?? 0;
+  const contextLimit =
+    currentProvider?.effectiveContextWindow ?? currentProvider?.contextWindow ?? 0;
   const filteredAssistants = props.assistants.filter(
     (a) =>
       !assistantFilter.trim() ||

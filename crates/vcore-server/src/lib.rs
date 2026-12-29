@@ -2934,28 +2934,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
         if let Some(task_id) = assignment_task.as_deref() {
             set_team_task_status(&state, &tid_clone, task_id, "in_progress").await;
         }
-        let is_remote_ws = vcore_remote::workspace::binding(&state.db, &tid_clone)
-            .await
-            .ok()
-            .flatten()
-            .is_some()
-            || crate::live::linked(&state, &tid_clone).await.unwrap_or(false);
-        let run_result = if turn.provider_type == "opencode_local" && !is_remote_ws {
-            state
-                .opencode
-                .run_turn(
-                    &state.db,
-                    &turn,
-                    if index == 0 {
-                        req.prompt.as_deref()
-                    } else {
-                        None
-                    },
-                    cancel.clone(),
-                    ev_tx.clone(),
-                )
-                .await
-        } else {
+        let run_result = {
             if turn.provider_type == "opencode_local" {
                 let oc_runtime = state.opencode.clone();
                 current = current.with_custom_llm(Arc::new(move |req, tx, cancel_tok| {
