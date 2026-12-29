@@ -55,7 +55,7 @@ type Props = {
   close: () => void;
   /** Create mode callback */
   created?: (id: string, leader?: string) => Promise<void>;
-  /** Edit mode props — when `editThreadId` is set, opens in Edit Team mode */
+  /** Edit mode props - when `editThreadId` is set, opens in Edit Team mode */
   editThreadId?: string | null;
   editInfo?: TeamChannelInfo | null;
   onSaved?: () => void;

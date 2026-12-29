@@ -2,7 +2,7 @@ use chrono::Utc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptParts {
-    /// Byte-stable prefix (assistant persona + fixed harness rules) — safe for Anthropic/OpenAI prefix caching.
+    /// Byte-stable prefix (assistant persona + fixed harness rules) - safe for Anthropic/OpenAI prefix caching.
     pub stable_system: String,
     /// Per-turn volatile state (timestamp, workspace path, knowledge counts, mode) injected at the tail.
     pub volatile_context: String,

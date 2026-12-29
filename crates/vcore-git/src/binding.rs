@@ -3,10 +3,10 @@
 //! Concept ported from DPCORE `remote-workspace/git-binding.js` and
 //! `git-machine-login.js`:
 //!
-//! * `system`      — the machine's own git credential chain answers (default)
-//! * `https-token` — `.git/config` gets our credential helper; the token itself
+//! * `system`      - the machine's own git credential chain answers (default)
+//! * `https-token` - `.git/config` gets our credential helper; the token itself
 //!                    lives only in server memory and is served over loopback
-//! * `ssh-key`     — `.git/config` gets `core.sshCommand = ssh -i <key> ...`
+//! * `ssh-key`     - `.git/config` gets `core.sshCommand = ssh -i <key> ...`
 //!
 //! A machine-wide login (what `gh auth login` / `glab auth login` would do)
 //! goes through git's own `store` helper into `~/.git-credentials`.

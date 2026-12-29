@@ -501,7 +501,7 @@ export class EditorServer {
 
     private send(...msg: unknown[]) {
         // Peer gone (e.g. post-save status notify racing unmount, or a save
-        // triggered before connect) — best effort, never loud: shouting
+        // triggered before connect) - best effort, never loud: shouting
         // console.error here only confuses users for an already-handled case.
         if (!this.socket) return;
         this.socket.server.emit('message', ...msg);

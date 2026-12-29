@@ -156,8 +156,8 @@ export function RemoteAgentsPanel({
         phase: 'done',
         message: res.adopted
           ? res.version
-            ? `Existing Linux agent v${res.version} is already running on ${ws.name} — connected without reinstalling.`
-            : `Existing Linux agent is already running on ${ws.name} — connected without reinstalling.`
+            ? `Existing Linux agent v${res.version} is already running on ${ws.name} - connected without reinstalling.`
+            : `Existing Linux agent is already running on ${ws.name} - connected without reinstalling.`
           : res.version
             ? `Linux agent v${res.version} installed and healthy on ${ws.name}.`
             : `Linux agent installed and healthy on ${ws.name}.`,
@@ -187,7 +187,7 @@ export function RemoteAgentsPanel({
       kind: 'exe',
       phase: 'running',
       message: targetVer
-        ? `${reinstall ? 'Reinstalling' : 'Pushing'} v${targetVer} to ${ws.name} — the client will download, verify SHA-256 and restart automatically…`
+        ? `${reinstall ? 'Reinstalling' : 'Pushing'} v${targetVer} to ${ws.name} - the client will download, verify SHA-256 and restart automatically…`
         : `${reinstall ? 'Reinstalling' : 'Pushing update'} to ${ws.name}…`,
     });
     try {
@@ -477,7 +477,7 @@ export function RemoteAgentsPanel({
           className="p-3 rounded-xl border text-xs space-y-1"
           style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-elevated)' }}
         >
-          <div className="font-medium">Agent Bearer Token (copy now — stored encrypted via AES-256-GCM):</div>
+          <div className="font-medium">Agent Bearer Token (copy now - stored encrypted via AES-256-GCM):</div>
           <code className="block font-mono text-[11px] select-all">{lastToken}</code>
         </div>
       )}
@@ -599,7 +599,7 @@ export function RemoteAgentsPanel({
                     placeholder={
                       editingWorkspace && editingWorkspace.sshAuthMode !== 'password' && editingWorkspace.hasSshAuth
                         ? 'Saved SSH key path · enter new path to replace'
-                        : 'SSH key file (optional) — e.g. C:\\Users\\you\\.ssh\\id_ed25519'
+                        : 'SSH key file (optional) - e.g. C:\\Users\\you\\.ssh\\id_ed25519'
                     }
                     value={sshAuth}
                     onChange={(e) => setSshAuth(e.target.value)}

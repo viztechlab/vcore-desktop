@@ -79,7 +79,7 @@ export function FolderPickerModal({
           if (n !== generation.current) return;
           setData(home);
           setPathInput(home.path);
-          setError('That folder is unavailable — showing your home folder instead.');
+          setError('That folder is unavailable - showing your home folder instead.');
         } catch {
           setError('Could not browse folders');
         }
@@ -313,7 +313,7 @@ export function FolderPickerModal({
           >
             <Folder size={12} className="shrink-0" />
             <span className="truncate font-mono" title={choice}>
-              {remoteId ? choice || 'Choose a folder' : data ? folderName(data.path) || data.path : '—'}
+              {remoteId ? choice || 'Choose a folder' : data ? folderName(data.path) || data.path : '-'}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">

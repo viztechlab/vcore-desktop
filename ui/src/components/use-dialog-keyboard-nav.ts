@@ -33,7 +33,7 @@ export function useDialogKeyboardNav(
             const btns = list();
             btns[startIndex()]?.current?.focus();
         };
-        // Delay the initial focus until the dialog entry animation finishes —
+        // Delay the initial focus until the dialog entry animation finishes -
         // focusing mid-animation makes the focus ring paint/flash inconsistently.
         const timer = setTimeout(focusStart, optsRef.current.initialFocusDelay);
         const onKey = (e: KeyboardEvent) => {

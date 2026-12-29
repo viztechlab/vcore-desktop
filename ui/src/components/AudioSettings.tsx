@@ -645,7 +645,7 @@ export function AudioSettings() {
                 value={voicePrefs.voiceModeEngine}
                 options={[
                   { value: 'auto', label: 'Auto (Recommended)', sublabel: 'Native Live for Gemini/OpenAI, Cascaded for Claude/DeepSeek' },
-                  { value: 'live', label: 'Always Native Live (~300–500ms)', sublabel: 'Direct audio-to-audio via Gemini Live or OpenAI Realtime' },
+                  { value: 'live', label: 'Always Native Live (~300-500ms)', sublabel: 'Direct audio-to-audio via Gemini Live or OpenAI Realtime' },
                   { value: 'cascaded', label: 'Always Cascaded (Full Tools)', sublabel: 'Uses active chat model + full workspace/MCP tools' },
                 ]}
                 onChange={(v) => changeVoice({ voiceModeEngine: v as VoicePrefs['voiceModeEngine'] })}
@@ -891,7 +891,7 @@ export function AudioSettings() {
                     )}
                   </div>
                   <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    Studio-quality 82M local neural TTS (Sherpa-ONNX, zero Python) — English US/UK, Japanese, Mandarin, Spanish &amp; French. Great high-naturalness alternative to Piper.
+                    Studio-quality 82M local neural TTS (Sherpa-ONNX, zero Python) - English US/UK, Japanese, Mandarin, Spanish &amp; French. Great high-naturalness alternative to Piper.
                   </div>
                   {caps.kokoroTts.downloading && caps.kokoroTts.downloadStage && (
                     <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>

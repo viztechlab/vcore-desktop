@@ -8,6 +8,7 @@
     "prebuild": "node scripts/emulator.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "lint:encoding": "python ../scripts/check-encoding.py",
     "preview": "vite preview"
   },
   "dependencies": {

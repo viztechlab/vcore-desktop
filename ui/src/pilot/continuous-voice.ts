@@ -210,7 +210,7 @@ export class ContinuousVoice {
     }
     if (this.pendingEpoch === undefined || state.epoch < this.pendingEpoch) return;
     if (state.epoch !== this.pendingEpoch) {
-      // Another turn started (e.g. Carry on or typed follow-up) — adopt its epoch and stay in Conversation Mode.
+      // Another turn started (e.g. Carry on or typed follow-up) - adopt its epoch and stay in Conversation Mode.
       this.pendingEpoch = state.epoch;
     }
     this.events.state(state);
@@ -219,7 +219,7 @@ export class ContinuousVoice {
     this.pendingEpoch = undefined;
     this.started = undefined;
     this.signalStarted = undefined;
-    // Stay in Conversation Mode after pause/error/idle/done — return cleanly to listening until user clicks Stop or presses Esc.
+    // Stay in Conversation Mode after pause/error/idle/done - return cleanly to listening until user clicks Stop or presses Esc.
     if (state.status === 'paused' || state.status === 'error' || state.status === 'idle') {
       this.setPhase('listening');
       return;

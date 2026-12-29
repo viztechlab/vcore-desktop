@@ -127,7 +127,7 @@ function pruneLabels(scope: string, liveIds: Set<string>, keepIds: Set<string>) 
   if (changed) saveLabels(scope, map);
 }
 
-/** `12s`, `3m 05s`, `1h 04m` — compact elapsed label for a running terminal. */
+/** `12s`, `3m 05s`, `1h 04m` - compact elapsed label for a running terminal. */
 function formatElapsed(totalSeconds: number): string {
   const total = Math.max(0, Math.floor(totalSeconds));
   if (total < 60) return `${total}s`;

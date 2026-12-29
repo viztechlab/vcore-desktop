@@ -9,10 +9,11 @@ import {applyDesktopPrefEvent, hydrateDesktopPrefs} from './lib/desktop-prefs';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { io, Socket } from 'socket.io-client';
 import {
-  ArrowLeft, ArrowRight, BookMarked, BookOpen, Bot, ChartPie, Columns2, Copy, Folder, HardDrive,
+  ArrowLeft, ArrowRight, BookMarked, BookOpen, Bot, ChartPie, Columns2, Copy, Folder, FolderKanban, HardDrive,
   GitBranch, Globe, Minimize, Minus, Moon, PanelLeft, PanelRight, Scan, Search, Square, Sun, Terminal, X,
 } from 'lucide-react';
 import { SubagentsPanel, extractSubagents } from './components/SubagentsPanel';
+import { Combobox } from './components/ui/Combobox';
 import { uploadFile } from './components/explorer-support';
 import {
   AssistantDto, getApiBase, MaintenanceStatus, ManualPresenceStatus, MessageDto, ModeStatus, NoteDto, PlanDto, PresenceSnapshot, ProviderDto, ThinkingProfileDto,
@@ -1127,7 +1128,20 @@ export function App() {
   }, [activeThreadId, serverOnline, activeThreadWsKey, projects]);
 
   useEffect(() => {
-    if (!activeThreadId || !serverOnline) return;
+    if (!activeThreadId || !serverOnline) {
+      if (!activeThreadId) {
+        setTodos([]);
+        setNotes([]);
+        setPlans([]);
+        setThreadContext(null);
+      }
+      return;
+    }
+    // Reset per-thread tasks/notes/plans immediately when switching threads so
+    // the previous thread's Tasks card never flashes or leaks onto another chat.
+    setTodos([]);
+    setNotes([]);
+    setPlans([]);
     // Live tool state is keyed by message id and survives thread switches:
     // clearing it here restarted a running generate_image card from 0% when
     // the user came back (the server's persisted row only holds the original
@@ -2888,6 +2902,10 @@ export function App() {
     setPendingWorkspaceKey(null);
     setReplyTarget(null);
     setLiveTools({});
+    setTodos([]);
+    setNotes([]);
+    setPlans([]);
+    setThreadContext(null);
     setStatusError(null);
     setWorkspaceFiles([]);
     clearLastThread();
@@ -3529,6 +3547,37 @@ export function App() {
               }}
               onFileContextMenu={workspaceIsLocal ? handleFileContextMenu : undefined}
               workspaceLocal={workspaceIsLocal}
+              projectControl={
+                !activeThreadId && !activeIsDirect && !activeIsSpace && projects.length > 0 ? (
+                  <Combobox
+                    size="pill"
+                    searchable={projects.length > 5}
+                    value={pendingProjectId ?? ''}
+                    placeholder="No project"
+                    searchPlaceholder="Search projects…"
+                    title="Assign this new conversation to a project"
+                    options={[
+                      { value: '', label: 'No project', sublabel: 'Keep in AI Chat', icon: <FolderKanban size={12} /> },
+                      ...projects.map((p) => ({
+                        value: p.id,
+                        label: p.name,
+                        sublabel: p.defaultWorkspaceKey || undefined,
+                        icon: <FolderKanban size={12} />,
+                      })),
+                    ]}
+                    onChange={(nextId) => {
+                      const pid = nextId || null;
+                      const proj = pid ? projects.find((p) => p.id === pid) ?? null : null;
+                      setPendingProjectId(pid);
+                      setPendingWorkspaceKey(null);
+                      setPermMode(draftPermission(proj, appPrefs.defaultPermMode));
+                      if (proj?.defaultAssistantCode && assistants.some((a) => a.code === proj.defaultAssistantCode)) {
+                        setSelectedAssistant(proj.defaultAssistantCode);
+                      }
+                    }}
+                  />
+                ) : undefined
+              }
               workspaceControl={
                 !activeIsDirect && !activeIsSpace ? <WorkspaceFootnote {...workspacePickerProps} appearance="pill" /> : undefined
               }
@@ -4109,7 +4158,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setManageProfilesOpen(true)}
-                  title={`Active profile: ${currentProfile.name} (:${currentProfile.port}) — click to manage`}
+                  title={`Active profile: ${currentProfile.name} (:${currentProfile.port}) - click to manage`}
                   className="ml-1 shrink-0 inline-flex items-center gap-1.5 h-5 px-2 rounded-full border text-[10.5px] font-medium hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                   style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-subtle)', color: 'var(--text)' }}
                 >

@@ -5,8 +5,8 @@
 Editable fields on the local user: `displayName`, `nickname`, `email`, `phone`, `bio`, `presenceMessage`, `sceneAvatarId` (pixel scene avatar from Studio/Avatars), and `avatarUrl` (profile picture as `data:image/...;base64,...`, max ~500 KB, empty string clears).
 
 Use `vcore_settings`:
-- area `profile` — `get` (current/primary user; optional `id`), `update` / `set` with any of the fields above.
-- area `users` — `list`, `get` (with `id`), `create` (`username`, `displayName`, `password` >= 4 chars, `isAdmin`), `update` (same profile fields).
+- area `profile` - `get` (current/primary user; optional `id`), `update` / `set` with any of the fields above.
+- area `users` - `list`, `get` (with `id`), `create` (`username`, `displayName`, `password` >= 4 chars, `isAdmin`), `update` (same profile fields).
 
 ## Users & Access (Settings → Users & Access)
 

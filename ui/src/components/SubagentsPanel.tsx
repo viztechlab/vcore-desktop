@@ -95,10 +95,30 @@ export function extractSubagents(
   const byId = new Map<string, SubagentEntry>();
   const order: string[] = [];
 
+  // Only messages in the CURRENT trailing assistant turn (after the last user
+  // message) can still have actively running subagents. Any older historical
+  // message whose persisted `toolCallsJson` stayed `"running"` after an app
+  // restart/crash is permanently `"interrupted"` and must NEVER resurrect as
+  // `"running"` when a newer turn starts streaming.
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].senderType === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  const activeTurnMessageIds = new Set<string>();
+  for (let i = lastUserIdx + 1; i < messages.length; i++) {
+    if (messages[i].senderType === 'assistant') {
+      activeTurnMessageIds.add(messages[i].id);
+    }
+  }
+
   const ingest = (
     msgId: string,
     createdAt: string | undefined,
     rawTool: Record<string, unknown>,
+    isLiveOverlay: boolean,
   ) => {
     if (rawTool.name !== 'task') return;
     const id = String(rawTool.id ?? '');
@@ -109,9 +129,10 @@ export function extractSubagents(
     const result = asObj(rawTool.result);
 
     const rawStatus = String(rawTool.status ?? 'ok');
+    const canBeRunning = isThreadRunning && (isLiveOverlay || activeTurnMessageIds.has(msgId));
     const status: 'running' | 'ok' | 'error' | 'interrupted' =
       rawStatus === 'running' || rawStatus === 'streaming'
-        ? isThreadRunning
+        ? canBeRunning
           ? 'running'
           : 'interrupted'
         : rawStatus === 'error'
@@ -202,13 +223,13 @@ export function extractSubagents(
     const persisted = Array.isArray(m.toolCallsJson) ? m.toolCallsJson : [];
     for (const tc of persisted) {
       if (tc && typeof tc === 'object') {
-        ingest(m.id, m.createdAt, tc as Record<string, unknown>);
+        ingest(m.id, m.createdAt, tc as Record<string, unknown>, false);
       }
     }
     const live = liveTools[m.id];
     if (Array.isArray(live)) {
       for (const tc of live) {
-        ingest(m.id, m.createdAt, tc as unknown as Record<string, unknown>);
+        ingest(m.id, m.createdAt, tc as unknown as Record<string, unknown>, true);
       }
     }
   }
@@ -233,6 +254,28 @@ interface SubagentsPanelProps {
   panelExpanded?: boolean;
 }
 
+function readDismissed(threadId?: string | null): Set<string> {
+  if (!threadId) return new Set();
+  try {
+    const raw = localStorage.getItem(`vcore.dismissedSubagents:${threadId}`);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDismissed(threadId: string | null | undefined, ids: Set<string>): void {
+  if (!threadId) return;
+  try {
+    if (ids.size === 0) localStorage.removeItem(`vcore.dismissedSubagents:${threadId}`);
+    else localStorage.setItem(`vcore.dismissedSubagents:${threadId}`, JSON.stringify([...ids]));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function SubagentsPanel({
   threadId,
   messages,
@@ -242,13 +285,10 @@ export function SubagentsPanel({
   onSelectId,
   onStop,
   onOpenFile,
-  onClose,
-  onToggleExpand,
-  panelExpanded,
 }: SubagentsPanelProps) {
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => readDismissed(threadId));
   useEffect(() => {
-    setDismissedIds(new Set());
+    setDismissedIds(readDismissed(threadId));
   }, [threadId]);
 
   const allEntries = useMemo(
@@ -280,6 +320,7 @@ export function SubagentsPanel({
     setDismissedIds((prev) => {
       const next = new Set(prev);
       next.add(id);
+      writeDismissed(threadId, next);
       return next;
     });
     if (selectedId === id) onSelectId(null);
@@ -291,6 +332,7 @@ export function SubagentsPanel({
       for (const e of entries) {
         if (e.status !== 'running') next.add(e.id);
       }
+      writeDismissed(threadId, next);
       return next;
     });
     if (selected && selected.status !== 'running') onSelectId(null);
@@ -316,29 +358,29 @@ export function SubagentsPanel({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      {/* Header */}
+      {/* Compact sub-toolbar (outer right-panel shell already renders title + expand + close) */}
+      {(selected || runningCount > 0 || clearableCount > 0) && (
       <div
-        className="h-10 px-3 flex items-center justify-between border-b shrink-0 gap-2"
+        className="h-9 px-3 flex items-center justify-between border-b shrink-0 gap-2"
         style={{ borderColor: 'var(--border)' }}
       >
         <div className="flex items-center gap-2 min-w-0">
           {selected ? (
-            <button
-              type="button"
-              onClick={() => onSelectId(null)}
-              className="p-1 -ml-1 rounded hover:bg-[var(--bg-hover)] shrink-0"
-              style={{ color: 'var(--text-muted)' }}
-              title="Back to all subagents"
-            >
-              <ArrowLeft size={14} />
-            </button>
-          ) : (
-            <Bot size={14} className="shrink-0" style={{ color: 'var(--accent)' }} />
-          )}
-          <span className="text-[11px] font-semibold tracking-wider uppercase truncate">
-            {selected ? selected.description : 'Subagents'}
-          </span>
-          {!selected && runningCount > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectId(null)}
+                className="p-1 -ml-1 rounded hover:bg-[var(--bg-hover)] shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+                title="Back to all subagents"
+              >
+                <ArrowLeft size={14} />
+              </button>
+              <span className="text-[11.5px] font-medium truncate" style={{ color: 'var(--text)' }}>
+                {selected.description}
+              </span>
+            </>
+          ) : runningCount > 0 ? (
             <span
               className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium shrink-0"
               style={{
@@ -348,6 +390,10 @@ export function SubagentsPanel({
             >
               <Loader2 size={10} className="animate-spin" />
               {runningCount} running
+            </span>
+          ) : (
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {entries.length} subagent{entries.length === 1 ? '' : 's'}
             </span>
           )}
         </div>
@@ -371,35 +417,17 @@ export function SubagentsPanel({
             <button
               type="button"
               onClick={clearFinished}
-              className="p-1 rounded hover:bg-[var(--bg-hover)]"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-muted)' }}
               title="Clear finished and interrupted subagents from list"
             >
-              <Trash2 size={13} />
+              <Trash2 size={12} />
+              Clear
             </button>
           )}
-          {onToggleExpand && (
-            <button
-              type="button"
-              onClick={onToggleExpand}
-              className="p-1 rounded hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-muted)' }}
-              title={panelExpanded ? 'Restore panel width' : 'Expand panel'}
-            >
-              {panelExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-muted)' }}
-            title="Close panel"
-          >
-            <X size={14} />
-          </button>
         </div>
       </div>
+      )}
 
       {/* Body */}
       {entries.length === 0 ? (

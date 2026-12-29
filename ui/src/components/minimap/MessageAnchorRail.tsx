@@ -34,7 +34,7 @@ function fmtRangeHeader(items: MessageAnchorItem[], timeById: Map<string, string
       : '';
   const t1 = first && !Number.isNaN(first.getTime()) ? fmtTime(tFirst) : '';
   const t2 = last && !Number.isNaN(last.getTime()) ? fmtTime(tLast) : '';
-  if (day && t1 && t2) return `${day}, ${t1} – ${t2}`;
+  if (day && t1 && t2) return `${day}, ${t1} - ${t2}`;
   if (day) return day;
   return `${items.length} turns`;
 }

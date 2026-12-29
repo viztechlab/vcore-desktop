@@ -225,7 +225,7 @@ fn password(a: &Value) -> Result<Option<String>> {
     let p = field(a, "password");
     ensure!(
         (4..=128).contains(&p.len()),
-        "Use a password of 4–128 characters"
+        "Use a password of 4-128 characters"
     );
     Ok(Some(
         crate::hash_password(p).map_err(|_| anyhow::anyhow!("Password setup failed"))?,

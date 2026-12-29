@@ -439,7 +439,7 @@ pub fn build_http_routes(state: AppState) -> Router {
         automation_engine::spawn(&state);
         tokio::spawn(artifacts::boot(state.clone()));
         // Note: OpenCode Free (`opencode-cli serve`) is intentionally NOT started
-        // eagerly on boot — it starts lazily on first actual use (chat, Pilot, or
+        // eagerly on boot - it starts lazily on first actual use (chat, Pilot, or
         // manual model refresh in Settings) and auto-sleeps after 10 min idle.
         let acp_pool = state.acp_pool.clone();
         tokio::spawn(async move {
@@ -2268,7 +2268,7 @@ fn sanitize_generated_title(raw: &str) -> Option<String> {
         }
     }
     cleaned = cleaned
-        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '#' | '-' | '—' | '–' | ' '))
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '#' | '-' | ' '))
         .trim_end_matches(|c: char| matches!(c, '.' | '!' | ':'))
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -2578,7 +2578,7 @@ async fn start_run_inner(
             if slug == "goal" && !rest.is_empty() && !rest.eq_ignore_ascii_case("stop") {
                 let obj = rest.to_string();
                 let directive = format!(
-                    "[AUTONOMOUS GOAL MODE — Round 1/{MAX_GOAL_ROUNDS}]\n\
+                    "[AUTONOMOUS GOAL MODE - Round 1/{MAX_GOAL_ROUNDS}]\n\
 Goal: {obj}\n\
 Work thoroughly and autonomously step-by-step until the goal is genuinely achieved and verified (run builds/tests/checks where applicable). \
 Do not stop early with partial work or ask unnecessary confirmation questions when you can proceed safely.\n\
@@ -3086,7 +3086,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                     )
                     .await;
                     let next_prompt = format!(
-                        "[AUTONOMOUS GOAL MODE — Continuation Round {goal_round}/{MAX_GOAL_ROUNDS}]\n\
+                        "[AUTONOMOUS GOAL MODE - Continuation Round {goal_round}/{MAX_GOAL_ROUNDS}]\n\
 Goal: {obj}\n\
 Continue working autonomously on any remaining steps and verify your results. \
 When 100% achieved and verified, end your response with `[GOAL_COMPLETE]`. \

@@ -383,7 +383,7 @@ pub(crate) async fn resolve_thread_workspace_root(
     .await?;
     if let Some((owner_id, thread_type, workspace_key, settings_json)) = row {
         // Dedicated room `@mention` threads share one managed workspace folder
-        // per (user, room) across all assistants that user mentions there — so
+        // per (user, room) across all assistants that user mentions there - so
         // General/normal rooms stay strictly isolated per user (team channels
         // are the shared cross-user workspace).
         if let Some(parsed) = serde_json::from_str::<Value>(&settings_json).ok() {

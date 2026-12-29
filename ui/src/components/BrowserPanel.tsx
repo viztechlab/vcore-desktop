@@ -372,7 +372,7 @@ function InternalBrowserPanel({
       // clipboard read may be unavailable
     }
     const lines = [
-      `[Browser Annotation — INTERNAL BROWSER (via: "local") · ${annotateMode.toUpperCase()}]`,
+      `[Browser Annotation - INTERNAL BROWSER (via: "local") · ${annotateMode.toUpperCase()}]`,
       `URL: ${activeTab.url}`,
       picked ? picked : null,
       annotateNote.trim() ? `Note: ${annotateNote.trim()}` : null,
@@ -1337,7 +1337,7 @@ function InternalBrowserPanel({
                 <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                   {isTauri
                     ? 'Enter a URL above or pick a shortcut to open inside the integrated WebView2 window.'
-                    : 'Pages open on your host PC via headless Chromium CDP and stream interactively to this device — even localhost apps and sites that block iframes.'}
+                    : 'Pages open on your host PC via headless Chromium CDP and stream interactively to this device - even localhost apps and sites that block iframes.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-1.5">

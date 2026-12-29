@@ -89,7 +89,7 @@ function stripProviderPrefix(name: string, cardName: string): string {
   const prefix = (cardName || '').trim();
   if (!n || !prefix) return n;
   if (n.toLowerCase().startsWith(prefix.toLowerCase())) {
-    const rest = n.slice(prefix.length).replace(/^[\s—–\-·:|]+/, '').trim();
+    const rest = n.slice(prefix.length).replace(/^[\s\-·:|]+/, '').trim();
     if (rest) return rest;
   }
   return n;
@@ -1297,7 +1297,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                       <div className="p-2.5 rounded-lg border space-y-1.5" style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}>
                         <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           Discovered models ({filteredDiscoveredModels.length}
-                          {filteredDiscoveredModels.length !== discoveredModels.length ? ` of ${discoveredModels.length}` : ''}) — click to select:
+                          {filteredDiscoveredModels.length !== discoveredModels.length ? ` of ${discoveredModels.length}` : ''}) - click to select:
                         </div>
                         <input
                           className="w-full h-7 px-2 rounded-md border font-mono text-[11px] outline-none"
@@ -1354,7 +1354,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <label className="space-y-1 block">
-                    <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>Primary Retry Count (0–10)</span>
+                    <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>Primary Retry Count (0-10)</span>
                     <input
                       type="number"
                       min={0}
@@ -1728,7 +1728,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                       )
                     ) : (
                       <span className="text-[10.5px]" style={{ color: 'var(--text-dim)' }}>
-                        No catalog defaults — set manually
+                        No catalog defaults - set manually
                       </span>
                     )}
                   </div>
@@ -1830,8 +1830,8 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                             : ''
                         }`
                       : hasModelDefaults
-                        ? 'Manual values (edited or saved) — Reset restores the catalog defaults.'
-                        : 'No catalog defaults for this model — fields are manual.'}
+                        ? 'Manual values (edited or saved) - Reset restores the catalog defaults.'
+                        : 'No catalog defaults for this model - fields are manual.'}
                   </div>
                   {hasModelDefaults && !draft.defaultsAuto && (
                     <button

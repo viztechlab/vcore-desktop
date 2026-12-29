@@ -113,7 +113,7 @@ export function AuthModeFields({
           color: 'var(--text-muted)',
         }}
       >
-        Powered by the bundled local <code className="font-mono">opencode-cli</code> server — no API key required for OpenCode Free models.
+        Powered by the bundled local <code className="font-mono">opencode-cli</code> server - no API key required for OpenCode Free models.
       </div>
     );
   }
@@ -124,9 +124,9 @@ export function AuthModeFields({
         <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
           API Key{' '}
           {providerType === 'opencode_zen'
-            ? '(Optional — shared free tier)'
+            ? '(Optional - shared free tier)'
             : providerType === 'opencode_go'
-              ? '(Required — OpenCode Go subscription key)'
+              ? '(Required - OpenCode Go subscription key)'
               : keyOptional
                 ? '(Optional)'
                 : '(AES-256-GCM)'}
@@ -150,7 +150,7 @@ export function AuthModeFields({
           hasExistingKey && !clearApiKey
             ? 'Encrypted key saved (leave blank to keep)'
             : providerType === 'opencode_zen'
-              ? 'Optional — blank uses the shared free tier (may hit 429)'
+              ? 'Optional - blank uses the shared free tier (may hit 429)'
               : providerType === 'opencode_go'
                 ? 'Paste your OpenCode Go API key'
                 : 'sk-...'

@@ -106,7 +106,7 @@ function createManager(file, data, modules, remote = false) {
     check(
       /^[a-z0-9][a-z0-9-]{2,39}$/.test(alias) &&
         !['api', 'internal', 'health', 'login', 'assets', 'admin'].includes(alias),
-      'Choose 3–40 lowercase letters, digits or hyphens',
+      'Choose 3-40 lowercase letters, digits or hyphens',
     );
     check(
       !get('SELECT id FROM cowork_artifacts WHERE (slug=? OR alias=?) AND id<>?', alias, alias, except) &&

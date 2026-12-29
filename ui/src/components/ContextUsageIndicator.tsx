@@ -28,7 +28,7 @@ interface Props {
 const POPOVER_WIDTH = 272;
 
 /**
- * Context usage ring next to the composer send button — VCORE Cowork
+ * Context usage ring next to the composer send button - VCORE Cowork
  * (`context-usage-indicator.tsx`, AionUI port) parity.
  *
  * Shows how much of the model's context window the conversation has used:

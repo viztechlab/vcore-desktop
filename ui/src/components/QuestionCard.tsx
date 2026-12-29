@@ -164,7 +164,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
           )}
           {collapsed && (
             <span className="truncate text-[11px] opacity-75" style={{ color: 'var(--fg-muted)' }}>
-              — {current.question}
+              - {current.question}
             </span>
           )}
         </button>
@@ -310,7 +310,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
                   className="w-full text-left text-[12px] font-medium"
                   style={{ color: 'var(--fg-muted)' }}
                 >
-                  Other — Type your own answer…
+                  Other - Type your own answer…
                 </button>
               ) : (
                 <div className="space-y-1">

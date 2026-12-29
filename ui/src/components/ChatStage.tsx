@@ -354,6 +354,8 @@ interface Props {
   workspaceLocal?: boolean;
   /** Optional directory picker rendered on the new-conversation landing next to the model pill. */
   workspaceControl?: ReactNode;
+  /** Optional project picker rendered on the new-conversation landing so users can pick or switch project. */
+  projectControl?: ReactNode;
   onOpenChange: OpenChange;
   onOpenSettings: () => void;
   capabilityOverrides?: ThreadCapabilityOverrides;
@@ -2021,7 +2023,7 @@ export function ChatStage(props: Props) {
       {
         key: 'goal',
         label: '/goal',
-        description: 'Autonomous Goal Mode — keeps working across rounds until verified complete',
+        description: 'Autonomous Goal Mode - keeps working across rounds until verified complete',
         badge: 'mode',
         behavior: 'insert',
         insertText: '/goal ',
@@ -2531,7 +2533,7 @@ export function ChatStage(props: Props) {
     const el = scrollRef.current;
     if (!el || !pinnedRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [props.messages, props.liveTools, props.pendingQuestion, props.statusError]);
+  }, [props.messages, props.liveTools, props.pendingQuestion, props.statusError, props.todos]);
 
   // Follow paced streaming text: the drip hook lives inside MessageRow and
   // updates outside App's message state, so it notifies us when visible text
@@ -2832,7 +2834,7 @@ export function ChatStage(props: Props) {
                     </div>
                   )}
                   <p className="text-xs max-w-sm mx-auto pt-1" style={{ color: 'var(--text-muted)' }}>
-                    This is the beginning of your direct conversation. Messages here are between you and this user only — AI assistants do not auto-reply.
+                    This is the beginning of your direct conversation. Messages here are between you and this user only - AI assistants do not auto-reply.
                   </p>
                 </div>
               </div>
@@ -2890,6 +2892,7 @@ export function ChatStage(props: Props) {
                       placement="bottom"
                     />
                   )}
+                  {props.projectControl}
                   {props.workspaceControl}
                 </div>
               </div>
@@ -3197,27 +3200,6 @@ export function ChatStage(props: Props) {
                 estimate={Math.min(720,72+Math.ceil((m.content?.length||1)/85)*21)}
                 render={renderMessage}/>;
             })
-          )}
-
-          {props.todos && props.todos.length > 0 && props.onTodoItemAction && (
-            <ChatTodoCard
-              todos={props.todos}
-              onItemAction={props.onTodoItemAction}
-              onClear={props.onClearTodos}
-              onDismiss={props.onDismissTodos}
-            />
-          )}
-
-          {props.pendingQuestion &&
-            (!props.isTeam ||
-              !props.teamRunningSlotId ||
-              props.teamActiveSlot === props.teamRunningSlotId) && (
-            <QuestionCard
-              key={props.pendingQuestion.questionId}
-              pending={props.pendingQuestion}
-              onSubmit={(answers) => props.onAnswerQuestion(props.pendingQuestion!.questionId, answers)}
-              onDismiss={() => props.onDismissQuestion(props.pendingQuestion!.questionId)}
-            />
           )}
 
           {!props.plain && waitingForJob && (
@@ -3602,6 +3584,20 @@ export function ChatStage(props: Props) {
           </div>
         )}
 
+        {props.pendingQuestion &&
+          (!props.isTeam ||
+            !props.teamRunningSlotId ||
+            props.teamActiveSlot === props.teamRunningSlotId) && (
+          <div className="mb-2">
+            <QuestionCard
+              key={props.pendingQuestion.questionId}
+              pending={props.pendingQuestion}
+              onSubmit={(answers) => props.onAnswerQuestion(props.pendingQuestion!.questionId, answers)}
+              onDismiss={() => props.onDismissQuestion(props.pendingQuestion!.questionId)}
+            />
+          </div>
+        )}
+
         {!props.isSpace && props.commandQueue.length > 0 && (
           <QueuedMessagesCard
             items={props.commandQueue}
@@ -3611,6 +3607,17 @@ export function ChatStage(props: Props) {
             onOpenImage={(img) => openImageInLightbox(img)}
             onOpenFile={props.onOpenFilePreview}
           />
+        )}
+
+        {props.todos && props.todos.length > 0 && props.onTodoItemAction && (
+          <div className="mb-2">
+            <ChatTodoCard
+              todos={props.todos}
+              onItemAction={props.onTodoItemAction}
+              onClear={props.onClearTodos}
+              onDismiss={props.onDismissTodos}
+            />
+          </div>
         )}
 
         {!props.isSpace && <BackgroundTasks threadId={props.threadId ?? null} />}
@@ -3707,7 +3714,7 @@ export function ChatStage(props: Props) {
               style={{ background: 'var(--bg-subtle)', borderColor: 'var(--border-muted)' }}
             >
               <span style={{ color: 'var(--text-muted)' }}>
-                Plan mode active — read-only + plan tools
+                Plan mode active - read-only + plan tools
               </span>
               <button
                 className="px-2.5 py-0.5 rounded-full font-medium"
@@ -3725,7 +3732,7 @@ export function ChatStage(props: Props) {
               style={{ background: 'var(--bg-subtle)', borderColor: 'var(--border-muted)' }}
             >
               <span style={{ color: 'var(--text-muted)' }}>
-                Ask mode is read-only Q&amp;A — no write/shell tools
+                Ask mode is read-only Q&amp;A - no write/shell tools
               </span>
               <button
                 type="button"

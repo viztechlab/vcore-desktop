@@ -147,7 +147,7 @@ async fn build_live_system_prompt(
          - Speak naturally, warmly, and concisely like a real human collaborator (typically 1-4 spoken sentences unless the user asks for depth).\n\
          - Never read out raw markdown symbols, code fences, bullet syntax, or long URLs.\n\
          - Match the user's spoken language seamlessly (Indonesian, English, or mixed).\n\
-         - Ignore ambient noise, background sounds, and sound annotations like (suara air) or [noise]; do not reply to them — wait for clear spoken words.\n"
+         - Ignore ambient noise, background sounds, and sound annotations like (suara air) or [noise]; do not reply to them - wait for clear spoken words.\n"
     );
 
     if let Some(lang) = language

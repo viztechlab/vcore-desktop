@@ -686,7 +686,7 @@ impl LocalCommandMatcher {
 pub fn validate_ai_batch(steps: &[DesktopStep]) -> Result<()> {
     if steps.is_empty() || steps.len() > MAX_BATCH_STEPS {
         return Err(anyhow!(
-            "Expected 1–{MAX_BATCH_STEPS} steps per desktop call, got {}.",
+            "Expected 1-{MAX_BATCH_STEPS} steps per desktop call, got {}.",
             steps.len()
         ));
     }
@@ -785,7 +785,7 @@ pub fn validate_ai_batch(steps: &[DesktopStep]) -> Result<()> {
                     .as_deref()
                     .ok_or_else(|| anyhow!("Step {n}: `type` requires `text`."))?;
                 if t.is_empty() || t.chars().count() > 5000 {
-                    return Err(anyhow!("Step {n}: `type` text must be 1–5000 characters."));
+                    return Err(anyhow!("Step {n}: `type` text must be 1-5000 characters."));
                 }
             }
             "label" => {

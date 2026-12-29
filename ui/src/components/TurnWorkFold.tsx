@@ -285,7 +285,7 @@ export function buildDesktopTurnFeed(
       group.some((g) => toolsOfMessage(g, liveTools).some((t) => t.name !== 'update_focus'));
     if (isLive) {
       // While the turn is still running, ONLY the latest message can be a live
-      // answer bubble — never fall back to an earlier step, never pull out a
+      // answer bubble - never fall back to an earlier step, never pull out a
       // bubble while any tool is running, and during a multi-step tool run hold
       // short 1-line tool prefaces ("Let me check...") inside the fold until
       // they become a real multi-paragraph/long answer or the turn settles.

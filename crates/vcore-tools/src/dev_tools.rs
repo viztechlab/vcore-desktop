@@ -67,7 +67,7 @@ pub fn definitions() -> Vec<ToolMetadata> {
             category: "interaction".into(),
             tier: ToolTier::Core,
             read_only: true,
-            description: "Ask the user one or more structured questions mid-run and PAUSE until they answer. Always pass ALL related questions together inside a single `questions` array — do NOT call `question` multiple times in parallel. `custom` (default true) automatically adds a \"Type your own answer\" input (do NOT add an \"Other\" option manually). Set `multiple: true` or `type: \"checkbox\"` for multi-select. Put your recommended option first and append \"(Recommended)\" to its label.".into(),
+            description: "Ask the user one or more structured questions mid-run and PAUSE until they answer. Always pass ALL related questions together inside a single `questions` array - do NOT call `question` multiple times in parallel. `custom` (default true) automatically adds a \"Type your own answer\" input (do NOT add an \"Other\" option manually). Set `multiple: true` or `type: \"checkbox\"` for multi-select. Put your recommended option first and append \"(Recommended)\" to its label.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {

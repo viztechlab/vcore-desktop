@@ -1,5 +1,6 @@
-param([string]$Source = "C:\Projects\DPCORE\tools\remote-workspace")
+param([string]$Source = "")
 $ErrorActionPreference = 'Stop'
+if (-not $Source) { throw 'Source must be provided: path to a folder containing vcore-workspace.exe and agent bundles (see -Source).' }
 $dataDir = if ($env:VCORE_DATA_DIR) {
     $env:VCORE_DATA_DIR
 } elseif ($env:LOCALAPPDATA) {

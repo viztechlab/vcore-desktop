@@ -493,7 +493,7 @@ function composeFrame(spec: FrameSpec, palette: AvatarPalette): Map<string, stri
     const vBeltRow  = vTorsoTop + (isSitting ? 4 : 5);
     const vLegsTop  = vBeltRow + (isSitting ? 1 : 2);
 
-    // v2: wider chibi face (7px) — same rows, so skeleton/feet math unchanged.
+    // v2: wider chibi face (7px) - same rows, so skeleton/feet math unchanged.
     const fW = 7;
     const fX = vcx - Math.floor(fW / 2);
 
@@ -805,7 +805,7 @@ function composeFrame(spec: FrameSpec, palette: AvatarPalette): Map<string, stri
         blit(vFaceTop+2, fX+fW, S); blit(vFaceTop+3, fX+fW, S);
         blit(vFaceTop+2, fX-2, oS); blit(vFaceTop+3, fX-2, oS);
         blit(vFaceTop+2, fX+fW+1, oS); blit(vFaceTop+3, fX+fW+1, oS);
-        // shade: light from the right — left column highlight, right edge deep
+        // shade: light from the right - left column highlight, right edge deep
         for (let r = 0; r < 5; r++) blit(vFaceTop + r, fX, W);
         for (let r = 1; r < 4; r++) blit(vFaceTop + r, fX + fW - 1, SD);
         // outline
@@ -1462,7 +1462,7 @@ function composeFrame(spec: FrameSpec, palette: AvatarPalette): Map<string, stri
         // v2: fixed 4-row zone (lift shortens from the bottom on stride)
         const bPH = LEG_ROWS - (wS === 1 ? 1 : 0); const fPH = LEG_ROWS - (wS === -1 ? 1 : 0);
         if (isSitting) {
-            // Sitting side — always draw legs extending to the right in canvas space.
+            // Sitting side - always draw legs extending to the right in canvas space.
             // For sit_left, the full-canvas horizontal flip at the end handles mirroring.
             const sitW = 6;
             blitRect(vLegsTop, tX2, 2, sitW, P);
@@ -1505,7 +1505,7 @@ function composeFrame(spec: FrameSpec, palette: AvatarPalette): Map<string, stri
         }
     }
 
-    // v2 boots: fixed zone (3 shoe rows + 1 sole) for every footwear type —
+    // v2 boots: fixed zone (3 shoe rows + 1 sole) for every footwear type -
     // silhouettes differ by detail, never by height.
     if (!isSide) {
         // v2: boots mirror the legs exactly (outer overhang both sides)
@@ -1553,7 +1553,7 @@ function composeFrame(spec: FrameSpec, palette: AvatarPalette): Map<string, stri
             blitRect(lY+2, lLX, 1, legW+1, BTW); blitRect(rY+2, rLX, 1, legW+1, BTW);
             blitRect(lY-1, lLX, 1, legW+1, oB); blitRect(rY-1, rLX, 1, legW+1, oB);
             blitRect(lY+3, lLX, 1, legW+1, oB); blitRect(rY+3, rLX, 1, legW+1, oB);
-            // Toe caps use the BOOT highlight, not the outfit highlight —
+            // Toe caps use the BOOT highlight, not the outfit highlight -
             // touching the Top color must never repaint the footwear.
             blit(lY, lLX, BTL); blit(rY, rLX+legW, BTL);
         } else if (bootsType === 'heavy_boots') {

@@ -38,7 +38,7 @@ export async function openPreviewPopout(threadId: string, target: PreviewTargetD
   if (isTauriDesktop()) {
     const key = targetKey(threadId, target);
     const name = target.path.split('/').pop() || 'Preview';
-    const title = `${name} — VCORE Cowork`;
+    const title = `${name} - VCORE Cowork`;
     await window.__TAURI_INTERNALS__!.invoke('preview_window_open', { key, title, payload });
     return;
   }

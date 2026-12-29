@@ -135,7 +135,7 @@ function normalizeLayer(value: unknown, cols: number, rows: number, index: numbe
     return layer;
 }
 
-// The editor keeps at most one zone per tile — mirror that on import so a
+// The editor keeps at most one zone per tile - mirror that on import so a
 // hand-edited file cannot create overlapping walk/work markers.
 function normalizeZoneTiles(value: unknown, cols: number, rows: number): LayoutZoneTile[] {
     if (!Array.isArray(value)) return [];
@@ -372,7 +372,7 @@ function newLayerId(): string {
 // ── Layout → scene bridge (used by the working-area page on save + import) ───
 // The custom layout carries raw tile/zone data. Work zone tiles become
 // agentSlots, rest zone tiles become restZones, walk/work/rest become the
-// walkable mask — only zone tiles are walkable in a custom layout.
+// walkable mask - only zone tiles are walkable in a custom layout.
 export function customLayoutToScene(layout: CustomLayout): WorkingAreaScene {
     const { cols, rows } = layout;
 

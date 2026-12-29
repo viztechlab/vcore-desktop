@@ -38,7 +38,7 @@ pub const LOCAL_VOICE_CATALOG: &[VoicePackSpec] = &[
     },
     VoicePackSpec {
         id: "en_US-amy-medium",
-        label: "English US — Amy (Female)",
+        label: "English US - Amy (Female)",
         language: "en-US",
         lang_label: "English (US)",
         sample_text: "Hello! VCORE offline neural voice is ready.",
@@ -47,7 +47,7 @@ pub const LOCAL_VOICE_CATALOG: &[VoicePackSpec] = &[
     },
     VoicePackSpec {
         id: "en_US-ryan-medium",
-        label: "English US — Ryan (Male)",
+        label: "English US - Ryan (Male)",
         language: "en-US",
         lang_label: "English (US)",
         sample_text: "Hello! VCORE offline neural voice is ready.",
@@ -56,7 +56,7 @@ pub const LOCAL_VOICE_CATALOG: &[VoicePackSpec] = &[
     },
     VoicePackSpec {
         id: "zh_CN-huayan-medium",
-        label: "Chinese — Huayan (Mandarin)",
+        label: "Chinese - Huayan (Mandarin)",
         language: "zh-CN",
         lang_label: "Chinese",
         sample_text: "你好，VCORE 离线语音已经准备好了。",
@@ -65,7 +65,7 @@ pub const LOCAL_VOICE_CATALOG: &[VoicePackSpec] = &[
     },
     VoicePackSpec {
         id: "es_ES-davefx-medium",
-        label: "Spanish — Davefx",
+        label: "Spanish - Davefx",
         language: "es-ES",
         lang_label: "Spanish",
         sample_text: "Hola, la voz neuronal sin conexión de VCORE está lista.",
@@ -74,7 +74,7 @@ pub const LOCAL_VOICE_CATALOG: &[VoicePackSpec] = &[
     },
     VoicePackSpec {
         id: "fr_FR-siwis-medium",
-        label: "French — Siwis",
+        label: "French - Siwis",
         language: "fr-FR",
         lang_label: "French",
         sample_text: "Bonjour, la voix neuronale hors ligne VCORE est prête.",
@@ -83,7 +83,7 @@ pub const LOCAL_VOICE_CATALOG: &[VoicePackSpec] = &[
     },
     VoicePackSpec {
         id: "de_DE-thorsten-medium",
-        label: "German — Thorsten",
+        label: "German - Thorsten",
         language: "de-DE",
         lang_label: "German",
         sample_text: "Hallo, die Offline-Stimme von VCORE ist einsatzbereit.",

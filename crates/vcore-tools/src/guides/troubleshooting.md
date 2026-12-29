@@ -1,7 +1,7 @@
 # Troubleshooting VCORE Desktop
 
 - **App says server offline / keeps retrying**: the embedded Rust server binds `127.0.0.1:8788` after migrations; wait a few seconds or restart the app. A stale process or firewall blocking loopback can prevent bind.
-- **Mode switch fails**: JOIN URL must be `IP:port` (e.g. `192.168.1.8:8790`); Team port must be 1024–65535 and not 8788; HOST needs a free port and TLS binds to LAN. Check firewall rules for the Team port.
+- **Mode switch fails**: JOIN URL must be `IP:port` (e.g. `192.168.1.8:8790`); Team port must be 1024-65535 and not 8788; HOST needs a free port and TLS binds to LAN. Check firewall rules for the Team port.
 - **Provider errors**: run `vcore_settings` `providers` `test` with the provider id; verify `providerType`, `apiType` (`chat-completions`/`messages`/`responses`), `baseUrl`, model id, and whether `hasApiKey`/`hasOAuth` is true. For OAuth providers re-run sign-in in the UI. Check fallbacks and retry settings.
 - **Remote workspace offline**: confirm `vcore-workspace.exe` is running and sharing, Base URL uses `https://` for the default self-signed TLS listener, port and token match, and the Windows firewall allows inbound TCP on that port. Use `vcore_settings` `remote-workspaces` `test`.
 - **Remote client slow to start**: the cached portable EXE unpacks core once per build into `%LOCALAPPDATA%\VCORE\Workspace\<version>-<digest>` and launches from there; lazy payloads unpack on first browser/motion/conversion/OfficeCLI use. If cache is damaged, restart or download a fresh EXE; stale build caches are removed after updates.

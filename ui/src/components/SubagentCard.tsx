@@ -132,7 +132,7 @@ export function SubagentCard({ tool }: { tool: UiToolCall }) {
           style={{ color: 'var(--text)' }}
           title={description}
         >
-          {continued ? `Continue — ${description}` : description}
+          {continued ? `Continue - ${description}` : description}
         </span>
         <span
           className="shrink-0 font-mono text-[10.5px] tabular-nums"

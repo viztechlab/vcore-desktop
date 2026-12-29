@@ -82,7 +82,7 @@ export function PreviewPopout({ initialPayload }: { initialPayload: PreviewPopou
 
   useEffect(() => {
     const name = path.split('/').pop() || 'Preview';
-    document.title = `${name} — VCORE Cowork`;
+    document.title = `${name} - VCORE Cowork`;
     setMode(defaultMode(t));
   }, [payload]);
 

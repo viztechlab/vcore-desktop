@@ -189,7 +189,7 @@ pub fn window_title_for_profile(entry: &ProfileEntry) -> String {
     if entry.is_default || entry.id == DEFAULT_PROFILE_ID {
         "VCORE Cowork Desktop".to_string()
     } else {
-        format!("VCORE Cowork Desktop — {}", entry.name)
+        format!("VCORE Cowork Desktop - {}", entry.name)
     }
 }
 

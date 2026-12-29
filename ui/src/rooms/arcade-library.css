@@ -1,4 +1,4 @@
-/* Hardware-minimalist console frontend — flush hairline dividers, neutral monochrome
+/* Hardware-minimalist console frontend - flush hairline dividers, neutral monochrome
    surfaces, authentic per-console hardware tints, zero neon/purple AI-slop gradients. */
 .vc-media[aria-label="Game library"] {
   width: min(1060px, 100%);

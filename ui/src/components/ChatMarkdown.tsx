@@ -985,7 +985,7 @@ const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
  * Splits a Markdown document into independent top-level blocks (separated by
  * blank lines outside fenced code blocks / GFM tables). During streaming, all
  * completed blocks keep identical strings so `memo(MarkdownBlock)` skips
- * re-parsing them — turning O(N) per-frame streaming renders into O(1).
+ * re-parsing them - turning O(N) per-frame streaming renders into O(1).
  */
 function splitMarkdownBlocks(src: string): string[] {
   if (!src || src.length < 600) return [src];

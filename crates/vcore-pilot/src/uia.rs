@@ -207,7 +207,7 @@ fn read_control_info(
             role = "switch";
         }
 
-        // Never read text/value patterns — only the control's accessible Name (SEE-7).
+        // Never read text/value patterns - only the control's accessible Name (SEE-7).
         let name = el.CurrentName().ok()?.to_string();
         let trimmed = name.trim();
         if trimmed.is_empty() || trimmed.chars().count() > 96 {

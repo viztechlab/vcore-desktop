@@ -491,10 +491,10 @@ export function WorkspaceFootnote({
         onClick={() => (open ? setOpen(false) : openDropdown())}
         title={
           resolvedPath
-            ? `${label} — ${resolvedPath}`
+            ? `${label} - ${resolvedPath}`
             : isUserScope
-              ? 'Choose Directory — shared user workspace folder'
-              : 'Choose Directory — This Chat Folder'
+              ? 'Choose Directory - shared user workspace folder'
+              : 'Choose Directory - This Chat Folder'
         }
         className={
           pill

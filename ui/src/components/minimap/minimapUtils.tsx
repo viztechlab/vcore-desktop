@@ -129,7 +129,7 @@ export const getPanelWidth = (anchorWidth?: number) => {
 /**
  * Collect the user turns of a thread into searchable Q&A previews. A user
  * message starts a turn; the first finished assistant text reply fills the
- * answer. Newest turn first is NOT applied here — callers reverse for display.
+ * answer. Newest turn first is NOT applied here - callers reverse for display.
  */
 export const buildTurnPreview = (messages: MessageDto[]): TurnPreviewItem[] => {
   const turns: TurnPreviewItem[] = [];

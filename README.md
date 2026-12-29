@@ -1,29 +1,29 @@
 # VCORE Cowork Desktop
 
-Native desktop client for **VCORE Cowork** — a Rust workspace serving an [Axum](https://github.com/tokio-rs/axum) API and a React/Vite UI inside a [Tauri 2](https://tauri.app/) shell. It brings the AI Cowork experience (multi-agent threads, team channels, rooms with a pixel working-area engine, workspace tools, skills/MCP, remote workspaces, a desktop Pilot companion) to a local, self-hosted desktop app.
+Native desktop client for **VCORE Cowork** - a Rust workspace serving an [Axum](https://github.com/tokio-rs/axum) API and a React/Vite UI inside a [Tauri 2](https://tauri.app/) shell. It brings the AI Cowork experience (multi-agent threads, team channels, rooms with a pixel working-area engine, workspace tools, skills/MCP, remote workspaces, a desktop Pilot companion) to a local, self-hosted desktop app.
 
-> Private project. See [LICENSE](LICENSE).
+MIT Licensed. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party components.
 
 ## Features
 
-- **AI Cowork threads** — adaptive-drip streaming, tool calls with diffs, thinking blocks, turn folding, checkpoints/undo, forks, attachments (images, PDF, audio, video — natively or via a configured media proxy), context usage and compaction, unread indicators, mark read/unread, my-space notes and multi-profile support.
-- **Rooms & Working Areas** — persistent pixel-art rooms (General office, team rooms, cinema, gaming/arcade, personal spaces), seated assistants that walk to their desks, live chat bubbles, follow camera, seats dock, per-room shared files, music player with shared room clock, screen sharing and owner-only `/clear`.
-- **Team channels** — shared multi-user channels with a team roster, leader coordination, owner mode, tasks, voice, shared files, team media rail and remote (host/join) operation between desktops.
-- **VCORE Pilot** — desktop companion orb (`crates/vcore-pilot`, `ui/src/pilot`): screen capture and pixel-diff verification, UI automation, native input, continuous and live voice, local Whisper transcription, window-aware tasks, review overlay and workflows.
-- **Automations & Artifacts** — cron/event/manual automations (`AutomationsPanel`, workflow/shell/prompt/code actions), hosted artifact runtime over a bundled Node + SQLite (`resources/artifacts`, `ArtifactsPanel`) and GitHub-style publishing.
-- **Voice & Audio** — live voice mode, continuous voice, Whisper models, Kokoro/Edge/local TTS, shared Voice & Audio settings for Chat and Pilot.
-- **Pairing gateway** — HTTPS pairing between this desktop host and paired web/mobile clients with real-time Socket.IO sync.
-- **Avatar Studio** — pixel avatar editor (body families, adaptive colour groups, auto shading, random) plus AI palette generation.
-- **Studio hub** — assistants, skills (with the built-in antislop and Taste Skill 2.6 packs, plus GitHub/folder import), MCP servers, Vault credentials, workflows, automations, artifacts and channels.
-- **Workspace tools** — file explorer and preview, terminal/PTY, Git, browser automation and CDP browser, remote workspaces, background processes, OCR/media conversion and Office document tooling.
-- **Presence** — status, manual presence and status messages shared across the app.
+- **AI Cowork threads** - adaptive-drip streaming, tool calls with diffs, thinking blocks, turn folding, checkpoints/undo, forks, attachments (images, PDF, audio, video - natively or via a configured media proxy), context usage and compaction, unread indicators, mark read/unread, my-space notes and multi-profile support.
+- **Rooms & Working Areas** - persistent pixel-art rooms (General office, team rooms, cinema, gaming/arcade, personal spaces), seated assistants that walk to their desks, live chat bubbles, follow camera, seats dock, per-room shared files, music player with shared room clock, screen sharing and owner-only `/clear`.
+- **Team channels** - shared multi-user channels with a team roster, leader coordination, owner mode, tasks, voice, shared files, team media rail and remote (host/join) operation between desktops.
+- **VCORE Pilot** - desktop companion orb (`crates/vcore-pilot`, `ui/src/pilot`): screen capture and pixel-diff verification, UI automation, native input, continuous and live voice, local Whisper transcription, window-aware tasks, review overlay and workflows.
+- **Automations & Artifacts** - cron/event/manual automations (`AutomationsPanel`, workflow/shell/prompt/code actions), hosted artifact runtime over a bundled Node + SQLite (`resources/artifacts`, `ArtifactsPanel`) and GitHub-style publishing.
+- **Voice & Audio** - live voice mode, continuous voice, Whisper models, Kokoro/Edge/local TTS, shared Voice & Audio settings for Chat and Pilot.
+- **Pairing gateway** - HTTPS pairing between this desktop host and paired web/mobile clients with real-time Socket.IO sync.
+- **Avatar Studio** - pixel avatar editor (body families, adaptive colour groups, auto shading, random) plus AI palette generation.
+- **Studio hub** - assistants, skills (with the built-in antislop and Taste Skill 2.6 packs, plus GitHub/folder import), MCP servers, Vault credentials, workflows, automations, artifacts and channels.
+- **Workspace tools** - file explorer and preview, terminal/PTY, Git, browser automation and CDP browser, remote workspaces, background processes, OCR/media conversion and Office document tooling.
+- **Presence** - status, manual presence and status messages shared across the app.
 
 ## Tech stack
 
 | Layer | Technology |
 | --- | --- |
 | Desktop shell | Tauri 2 (`src-tauri/`), Rust 2021 |
-| Backend | Rust workspace — Axum 0.7, SQLx (SQLite), Tokio, Socket.IO, `rustls` |
+| Backend | Rust workspace - Axum 0.7, SQLx (SQLite), Tokio, Socket.IO, `rustls` |
 | AI runtime | `vcore-llm`, `vcore-agent` (tool loop, MCP, media proxy, compaction), `vcore-tools`, `vcore-pilot` |
 | Frontend | React 19, Vite 8, Tailwind CSS 4, CodeMirror 6, TypeScript 5.8 |
 | Storage | SQLite (WAL) under the app data directory; migrations in `crates/vcore-db/migrations/` |
@@ -59,7 +59,7 @@ VCORE DESKTOP/
 ## Prerequisites
 
 - **Windows 10/11** (the desktop bundle and `scripts/*.ps1` target Windows; Linux/macOS builds are not scripted here).
-- **Rust + MinGW-w64 GNU toolchain** — easiest via `powershell -ExecutionPolicy Bypass -File scripts\setup-rust.ps1`, which finds a system toolchain or installs one into a space-free folder and persists `VCORE_TOOLS_DIR`.
+- **Rust + MinGW-w64 GNU toolchain** - easiest via `powershell -ExecutionPolicy Bypass -File scripts\setup-rust.ps1`, which finds a system toolchain or installs one into a space-free folder and persists `VCORE_TOOLS_DIR`.
 - **Node.js 24.10+** with npm (for `ui/`; the Tauri build bundles `node.exe` for the artifact runtime, which needs `node:sqlite` backup support).
 
 > GNU `gcc`/`ld` cannot link when its own install path contains spaces, and Cargo's `windres` breaks when the workspace path contains spaces. `scripts\cargo-env.ps1` handles both: it wraps `cargo`, picks a usable toolchain and switches `CARGO_TARGET_DIR` to a space-free directory (e.g. `%LOCALAPPDATA%\vcore-desktop-target`). Always run Cargo through it instead of a bare `cargo`.
@@ -85,6 +85,10 @@ Both modes are also exposed as VS Code / VCORE tasks (`dev: quick desktop`, `dev
 ## Build, test and verify
 
 ```powershell
+# Encoding/mojibake lint (all tracked text must be BOM-less UTF-8, LF; *.ps1/*.bat/*.cmd stay CRLF)
+python scripts/check-encoding.py          # exit 1 on mojibake/invalid UTF-8/C1/BOM/CRLF/trailing whitespace/curly dash (em/en dash banned, use '-')
+python scripts/check-encoding.py --fix    # auto-fix BOM/CRLF/trailing whitespace/curly dashes only (never mojibake)
+
 # Rust check / tests (server has the API + unit tests)
 powershell -ExecutionPolicy Bypass -File scripts\cargo-env.ps1 check -p vcore-server
 powershell -ExecutionPolicy Bypass -File scripts\cargo-env.ps1 test  -p vcore-server
@@ -131,15 +135,23 @@ Local live-testing recipe (copied data dir, debug server on a spare port + Vite)
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — engineering guardrails: architecture conventions, modal/dialog rules, theming rules, room/panel conventions and live-verification recipe.
-- [docs/ARCHITECTURE_PLAN.md](docs/ARCHITECTURE_PLAN.md) — target architecture and crate responsibilities.
-- [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) — implementation status.
-- [docs/COWORK_TOOL_PARITY.md](docs/COWORK_TOOL_PARITY.md) — feature-by-feature parity notes against the Cowork web app (what matches, what intentionally differs, and where the traps are).
-- [docs/WORKING-AREAS.md](docs/WORKING-AREAS.md) — working-area/room scene engine and layout format.
-- [docs/TEAM-REMOTE.md](docs/TEAM-REMOTE.md) — team channels and host/join operation across desktops.
-- [docs/ARTIFACTS_DESKTOP_PLAN.md](docs/ARTIFACTS_DESKTOP_PLAN.md) — Cowork Artifacts on desktop: runtime, agent tools, limits and tests.
-- [docs/PILOT_THREAD_DELEGATION.md](docs/PILOT_THREAD_DELEGATION.md) — Pilot delegation into desktop threads.
-- [docs/PILOT_OPENSKY_AUDIT.md](docs/PILOT_OPENSKY_AUDIT.md) — VCORE Pilot vs OpenSky comparison and Windows test steps.
+- [AGENTS.md](AGENTS.md) - engineering guardrails: architecture conventions, modal/dialog rules, theming rules, room/panel conventions and live-verification recipe.
+- [docs/COWORK_TOOL_PARITY.md](docs/COWORK_TOOL_PARITY.md) - feature-by-feature parity notes against the Cowork web app (what matches, what intentionally differs, and where the traps are).
+- [docs/WORKING-AREAS.md](docs/WORKING-AREAS.md) - working-area/room scene engine and layout format.
+- [docs/TEAM-REMOTE.md](docs/TEAM-REMOTE.md) - team channels and host/join operation across desktops.
+- [docs/DESKTOP_PERFORMANCE.md](docs/DESKTOP_PERFORMANCE.md) - desktop memory benchmark and how to reproduce it.
+
+## Acknowledgments
+
+VCORE Cowork Desktop is an independent Rust + Tauri implementation. Its behaviour was developed alongside several open-source projects, and we thank their authors:
+
+- **[OpenCode](https://github.com/anomalyco/opencode)** - agent-loop concepts used as behavioural references (provider-native model retries and backoff, context compaction, tool-output pruning, subagent depth handling, and overflow recovery).
+- **[OpenChamber](https://github.com/btriapitsyn/openchamber)** - reference for the desktop tool catalog and background-process behaviour.
+- **[AionUI](https://github.com/iOfficeAI/AionUi)** - referenced for team-tool behaviour.
+- **[OpenSky](https://github.com/RebornQ/opensky)** - reference implementation studied for the Windows Pilot companion (desktop control, local commands, consent and capture).
+- **[models.dev](https://models.dev)** - the bundled `crates/vcore-core/catalog/provider-models.json` is a trimmed snapshot of the models.dev catalog (MIT), with per-provider logo files credited in place.
+
+Bundled third-party components with their own licenses - the Taste Skill 2.6 and web-quality-skills packs, OFL fonts, EmulatorJS/libretro cores, and the audio-capturer DLL in the remote-workspace builder - are inventoried in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Routine npm/Cargo dependencies are listed there by family; run `cargo about` / your lockfile audit for the full per-package inventory.
 
 ## Contributing
 

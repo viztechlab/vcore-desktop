@@ -36,27 +36,27 @@ pub const AUTH_MODE_OAUTH: &str = "oauth";
 
 const USER_AGENT: &str = "vcore-cowork-desktop/0.1";
 
-// Anthropic (Claude Pro/Max) — public OAuth client used by Claude Code.
+// Anthropic (Claude Pro/Max) - public OAuth client used by Claude Code.
 const ANTHROPIC_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const ANTHROPIC_AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
 const ANTHROPIC_TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
 const ANTHROPIC_REDIRECT_URI: &str = "https://console.anthropic.com/oauth/code/callback";
 const ANTHROPIC_SCOPE: &str = "org:create_api_key user:profile user:inference";
 
-// OpenAI Codex (ChatGPT Plus/Pro) — public OAuth client used by Codex CLI.
+// OpenAI Codex (ChatGPT Plus/Pro) - public OAuth client used by Codex CLI.
 const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CODEX_AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
 const CODEX_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const CODEX_REDIRECT_PORT: u16 = 1455;
 const CODEX_SCOPE: &str = "openid profile email offline_access";
 
-// GitHub Copilot — public OAuth client (device flow) used by Copilot clients.
+// GitHub Copilot - public OAuth client (device flow) used by Copilot clients.
 const GITHUB_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
 const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 const GITHUB_DEVICE_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const COPILOT_TOKEN_URL: &str = "https://api.github.com/copilot_internal/v2/token";
 
-// OpenCode Console — public OAuth client (device flow) used by OpenCode CLI.
+// OpenCode Console - public OAuth client (device flow) used by OpenCode CLI.
 const OPENCODE_CLIENT_ID: &str = "opencode-cli";
 const OPENCODE_CONSOLE_URL: &str = "https://opencode.ai/console";
 const OPENCODE_DEVICE_CODE_URL: &str = "https://opencode.ai/console/auth/device/code";

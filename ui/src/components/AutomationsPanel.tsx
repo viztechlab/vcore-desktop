@@ -290,7 +290,7 @@ function describeAction(a: AutomationDto, workflows: WorkflowDto[]): string {
 }
 
 function fmtTime(raw?: string | null): string {
-  if (!raw) return '—';
+  if (!raw) return '-';
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
   return d.toLocaleString();
@@ -946,7 +946,7 @@ export function AutomationModal({
                   <div className="flex flex-wrap items-end gap-3">
                     <div className="w-36">
                       <label className={labelCls} style={{ color: 'var(--text-muted)' }}>
-                        At minute (0–59)
+                        At minute (0-59)
                       </label>
                       <input
                         type="number"
@@ -1334,7 +1334,7 @@ export function AutomationModal({
             {mode === 'advanced' && actType === 'code' && (
               <div>
                 <label className={labelCls} style={{ color: 'var(--text-muted)' }}>
-                  JavaScript body (async) — use state, input, console.log, fetch; return a value to set output
+                  JavaScript body (async) - use state, input, console.log, fetch; return a value to set output
                 </label>
                 <textarea
                   className={`${textareaCls} font-mono`}
@@ -1619,7 +1619,7 @@ export function AutomationsPanel({
                       </div>
                     )}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                      <span>next: {a.status === 'active' ? fmtTime(a.nextDueAt) : '—'}</span>
+                      <span>next: {a.status === 'active' ? fmtTime(a.nextDueAt) : '-'}</span>
                       <span>last run: {fmtTime(a.lastRunAt)}</span>
                       <span>runs: {a.runCount}</span>
                       {a.expiresAt && <span>expires: {fmtTime(a.expiresAt)}</span>}

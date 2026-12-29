@@ -242,7 +242,7 @@ export function PilotReview() {
               }}
             >
               <AlertTriangle size={12} className="shrink-0" style={{ color: badge.color }} />
-              <span>Manual click or Enter required — voice approval disabled for safety.</span>
+              <span>Manual click or Enter required - voice approval disabled for safety.</span>
             </div>
           )}
         </div>

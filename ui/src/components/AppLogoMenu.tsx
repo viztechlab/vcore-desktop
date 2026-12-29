@@ -100,7 +100,7 @@ export function AppLogoMenu({
     try {
       const res = await profilesBridge.launch(p.id);
       if (res?.action === 'focused') {
-        toast.info(`"${p.name}" is already running — focused existing window.`);
+        toast.info(`"${p.name}" is already running - focused existing window.`);
       } else {
         toast.info(`Launched "${p.name}".`);
       }

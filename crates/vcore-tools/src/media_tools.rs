@@ -152,7 +152,7 @@ pub fn definitions() -> Vec<ToolMetadata> {
                         "items": { "type": "string" },
                         "description": "Workspace paths of PNG/JPEG/WebP images to use as visual references (max 5). Omit when no reference helps."
                     },
-                    "size": { "type": "string", "description": "Desired image size or aspect ratio — any WxH (e.g. '1920x1080', '1024x1024', '1536x1024', '1080x1920') or W:H ratio (e.g. '16:9', '9:16', '4:3', '21:9', '1:1'). Defaults to '1024x1024'." },
+                    "size": { "type": "string", "description": "Desired image size or aspect ratio - any WxH (e.g. '1920x1080', '1024x1024', '1536x1024', '1080x1920') or W:H ratio (e.g. '16:9', '9:16', '4:3', '21:9', '1:1'). Defaults to '1024x1024'." },
                     "aspect_ratio": { "type": "string", "description": "Optional aspect ratio shorthand (e.g. '16:9', '9:16', '4:3', '3:2', '21:9', '1:1')." },
                     "quality": { "type": "string", "enum": ["low", "medium", "high"], "description": "low = fast/cheap, medium (default), high = most detailed." },
                     "name": { "type": "string", "description": "Optional file name without folders, e.g. hero-banner." },

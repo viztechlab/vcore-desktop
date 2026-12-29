@@ -368,7 +368,7 @@ fn parse_gamelist_xml(xml: &str) -> HashMap<String, Meta> {
                 }
             }
             Ok(Event::Empty(_)) => {
-                // Self-closing tag (e.g. `<playcount />`) — do not alter `key`.
+                // Self-closing tag (e.g. `<playcount />`) - do not alter `key`.
             }
             Ok(Event::End(tag)) => {
                 let end = tag.name().as_ref().to_ascii_lowercase();

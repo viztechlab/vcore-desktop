@@ -1,6 +1,6 @@
 //! User input / takeover guard (STOP-6, ACT-3, ACT-5):
 //! Detects user keyboard activity or mouse button holds without false-triggering
-//! on stuck non-typing keys (Caps Lock, IME Hangul/Kanji, F13–F24, media/volume keys).
+//! on stuck non-typing keys (Caps Lock, IME Hangul/Kanji, F13-F24, media/volume keys).
 
 /// Baseline snapshot of system input state taken right before an AI round or action.
 #[derive(Debug, Clone, Copy, Default)]
@@ -50,7 +50,7 @@ pub fn is_mouse_button_held() -> bool {
 }
 
 /// Returns true if a modifier key that would distort typed text (Ctrl, Alt, Win) is held down (STOP-6).
-/// Intentionally ignores Caps Lock, IME keys, F13–F24, and media/volume keys.
+/// Intentionally ignores Caps Lock, IME keys, F13-F24, and media/volume keys.
 #[cfg(windows)]
 pub fn is_disruptive_modifier_held() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{

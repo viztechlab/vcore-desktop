@@ -47,7 +47,7 @@ const ASK_BEFORE_OPTIONS: Array<{ value: AskBeforePolicy; label: string; hint: s
 ];
 
 const OFFLINE_COMMANDS: Array<{ cmd: string; desc: string }> = [
-  { cmd: 'show numbers', desc: 'Overlay clickable 1–48 badges on visible controls' },
+  { cmd: 'show numbers', desc: 'Overlay clickable 1-48 badges on visible controls' },
   { cmd: 'click 4', desc: 'Click numbered badge #4' },
   { cmd: 'point to Save', desc: 'Highlight and point to a control by name' },
   { cmd: 'open downloads', desc: 'Open allowlisted folder or app locally' },
@@ -157,7 +157,7 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
       { value: '', label: 'Auto (Default Vision Backend)', sublabel: 'Uses your workspace default AI backend' },
       {
         value: 'local:qwen3-vl-2b',
-        label: 'On-Device — Qwen3-VL 2B (Offline)',
+        label: 'On-Device - Qwen3-VL 2B (Offline)',
         sublabel: localModel?.installed
           ? 'Runs privately on this PC via llama-server (0 API cost)'
           : 'Optional ~1.9 GB download below for 100% offline vision',
@@ -206,7 +206,7 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
         label: effortLabel(lvl),
         sublabel:
           lvl === 'off' || lvl === 'none'
-            ? 'Fastest — disables reasoning'
+            ? 'Fastest - disables reasoning'
             : lvl === 'minimal' || lvl === 'low'
               ? 'Light, snappy planning'
               : lvl === 'medium'

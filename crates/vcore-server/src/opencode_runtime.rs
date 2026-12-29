@@ -1675,7 +1675,7 @@ fn build_pilot_cli_prompt(req: &vcore_llm::LlmRequest) -> (String, Vec<(String, 
     }
 
     if !req.tools.is_empty() {
-        out.push_str("[PILOT EXECUTION PROTOCOL — STRICT]\n");
+        out.push_str("[PILOT EXECUTION PROTOCOL - STRICT]\n");
         out.push_str(
             "You are driving VCORE Desktop Pilot through an adapter.\n\
              DO NOT invoke any built-in OpenCode shell, bash, file, or coding tools.\n\

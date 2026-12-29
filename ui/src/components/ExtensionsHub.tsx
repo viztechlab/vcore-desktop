@@ -102,7 +102,7 @@ const SECTION_META: Record<Exclude<StudioTab, 'mcp'>, { title: string; subtitle:
   },
   scheduler: {
     title: 'Automations',
-    subtitle: 'Trigger prompts, shell commands, Workflows, or sandboxed JavaScript on a cron schedule, interval, one-shot time, or emitted event — with pause/resume, run now, timeout, expiry, and persisted state.',
+    subtitle: 'Trigger prompts, shell commands, Workflows, or sandboxed JavaScript on a cron schedule, interval, one-shot time, or emitted event - with pause/resume, run now, timeout, expiry, and persisted state.',
   },
   artifacts: {
     title: 'Artifacts',
@@ -468,7 +468,7 @@ export function ExtensionsHub({
       setSkContent(created.content);
       setSkAutoInject(created.isAutoInject);
       setSkAutoScope(created.autoInjectScope || 'both');
-      setNotice(`Created /${created.name} — you can now add commands, upload files, and configure sharing.`);
+      setNotice(`Created /${created.name} - you can now add commands, upload files, and configure sharing.`);
       await refreshAll();
     }
   }
@@ -898,7 +898,7 @@ export function ExtensionsHub({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-                        Tools Policy ({toolScope === 'local' ? 'Local PC — This Computer' : 'Remote Workspace — Future Stage'})
+                        Tools Policy ({toolScope === 'local' ? 'Local PC - This Computer' : 'Remote Workspace - Future Stage'})
                       </div>
                       <div className="text-[10px]" style={{ color: 'var(--text-dim)' }}>
                         {toolScope === 'local'
@@ -1170,7 +1170,7 @@ export function ExtensionsHub({
                       onClick={async () => {
                         const copy = await vcoreApi.duplicateSkill(editSkillId);
                         await refreshAll();
-                        setNotice(`Duplicated to /${copy.name} — you can now customize it.`);
+                        setNotice(`Duplicated to /${copy.name} - you can now customize it.`);
                         openEditSkill(copy);
                       }}
                     >

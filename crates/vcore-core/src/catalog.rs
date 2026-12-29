@@ -6,7 +6,7 @@
 //! context windows, output limits and capabilities would be guesswork.
 //!
 //! `model_defaults` combines that snapshot with the generic family profiles in
-//! `model-profiles.json`. Every default is only a starting point — the user can
+//! `model-profiles.json`. Every default is only a starting point - the user can
 //! override any field in the backend editor.
 
 use serde::{Deserialize, Serialize};

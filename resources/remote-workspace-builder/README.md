@@ -28,7 +28,7 @@ fresh install does **not** need the VCORE web repository, a sibling `DPCORE` che
 
 ## Updating from Cowork web
 
-When the web repo changes the agent/builder, refresh this snapshot from `X:\Projects\VCORE`
+When the web repo changes the agent/builder, refresh this snapshot from `<cowork-web-checkout>`
 (copy the same paths, excluding generated `node_modules`/`vendor`/`convert`/`dist`/caches). Keep
 `package.json` versions aligned with the root/API `package.json` versions in `VCORE` when a new
 dependency is added. `scripts/download-default-music` logic is separate in

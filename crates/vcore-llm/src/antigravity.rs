@@ -1035,7 +1035,7 @@ fn extract_workspace_cwd(system_prompt: &str) -> Option<PathBuf> {
 fn format_messages_for_cli(req: &LlmRequest, resuming: bool) -> String {
     // Slim prompt policy for Antigravity Built-in (`agy` CLI):
     // `agy` already brings its own system prompt, workspace awareness (via `cwd`),
-    // and native tools — do NOT forward VCORE's large internal tool system prompt,
+    // and native tools - do NOT forward VCORE's large internal tool system prompt,
     // which would waste tokens on Turn 1.
     //
     // When resuming an existing `agy` conversation (`--conversation <id>`), only send

@@ -196,7 +196,7 @@ export const OnlyOfficeEditor = React.forwardRef<OnlyOfficeEditorHandle, OnlyOff
                             e.preventDefault();
                             e.stopImmediatePropagation();
                             if (typeof e.stopPropagation === 'function') e.stopPropagation();
-                            // PDF is read-only — suppress Ctrl+S entirely
+                            // PDF is read-only - suppress Ctrl+S entirely
                             if (String(file.name).toLowerCase().endsWith('.pdf')) return;
                             window.dispatchEvent(new CustomEvent('office-ctrl-s', { detail: { fileName: file.name } }));
                         }
@@ -285,7 +285,7 @@ export const OnlyOfficeEditor = React.forwardRef<OnlyOfficeEditorHandle, OnlyOff
                                 }
                             })();
                             const blob = msg + ' ' + serialized;
-                            // Alt-key focus bug surfaces as changesError reading 'length' across doc/slide/sheet — suppress spam
+                            // Alt-key focus bug surfaces as changesError reading 'length' across doc/slide/sheet - suppress spam
                             if (
                                 blob.includes("reading 'length'") ||
                                 blob.includes('reading "length"') ||
@@ -297,7 +297,7 @@ export const OnlyOfficeEditor = React.forwardRef<OnlyOfficeEditorHandle, OnlyOff
                             }
                             console.error('[OfficeEditor] error:', e);
                             if (String(msg).includes('-82') || serialized.includes('-82')) {
-                                setError('Failed to open file (error -82). The converter may still be initializing — try reopening the file.');
+                                setError('Failed to open file (error -82). The converter may still be initializing - try reopening the file.');
                             }
                         },
                         // Internal Save button (asc_Save in the editor's own toolbar):
@@ -312,7 +312,7 @@ export const OnlyOfficeEditor = React.forwardRef<OnlyOfficeEditorHandle, OnlyOff
                         // plain text with the pivot missing). Keep the handler registered
                         // so canSaveDocumentToBinary stays true (enables the Save button +
                         // the /downloadas flow) but do NOT trigger a second download.
-                        // NOTE: never clear dirty here — this also fires on the
+                        // NOTE: never clear dirty here - this also fires on the
                         // editor's periodic autosave, which persists NOTHING to our
                         // database. Dirty is owned by the host panel (cleared on real
                         // save / file reload only).
@@ -412,7 +412,7 @@ export const OnlyOfficeEditor = React.forwardRef<OnlyOfficeEditorHandle, OnlyOff
                 server.rejectPendingSaves(e instanceof Error ? e : new Error(String(e)));
                 throw e;
             }
-            // readyRef is informational — waitForSave timeout (30s) will surface if SDK never POSTs /downloadas
+            // readyRef is informational - waitForSave timeout (30s) will surface if SDK never POSTs /downloadas
             void readyRefInner.current;
             const result = await p;
             await onSaveBytes(result);
@@ -448,7 +448,7 @@ export const OnlyOfficeEditor = React.forwardRef<OnlyOfficeEditorHandle, OnlyOff
         downloadAsRef.current = downloadAs;
 
         // Workspace Save for Ctrl+S inside iframe is handled by the outer
-        // OnlyOfficeViewer (has the toast). No local listener here — the viewer
+        // OnlyOfficeViewer (has the toast). No local listener here - the viewer
         // listens on window and calls handleSave() so toast.success shows.
 
         React.useImperativeHandle(ref, () => ({ save, downloadAs }), [save, downloadAs]);

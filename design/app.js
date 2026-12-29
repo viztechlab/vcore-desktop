@@ -697,7 +697,7 @@
             <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">Bind Address & Port</div><div class="setting-row-desc mono">LAN: https://192.168.1.42:8788 · Hostname: workstation.local:8788</div></div><input class="input sm mono" style="width:90px;" value="8788" /></div>
             <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">mDNS LAN Discovery</div><div class="setting-row-desc">Broadcast _vcore-cowork._tcp.local automatically on LAN.</div></div><button class="switch ${state.switches.mdns ? 'on' : ''}" onclick="VCORE.toggleSwitch('mdns')"></button></div>
             <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">TLS Mode</div><div class="setting-row-desc">Auto self-signed, custom PEM, or Reverse Proxy headers.</div></div><select class="select sm"><option>Auto Self-Signed (LAN)</option><option>Custom PEM Certificate</option><option>Reverse Proxy (Caddy / Cloudflare)</option></select></div>
-            <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">WebRTC SFU Media Range</div><div class="setting-row-desc mono">UDP 41000–41200 · Voice Chat, Screen Share & Remote Browser RTC</div></div><span class="badge ok">Ports Open</span></div>
+            <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">WebRTC SFU Media Range</div><div class="setting-row-desc mono">UDP 41000-41200 · Voice Chat, Screen Share & Remote Browser RTC</div></div><span class="badge ok">Ports Open</span></div>
           </div>
         </div>
       `;
@@ -707,7 +707,7 @@
           <div><div class="settings-h1">Managed Tools & Runtimes</div><div class="settings-sub">Core binary runs zero-setup; optional binaries auto-detect or download in one click.</div></div>
         </div>
         <div class="row-list">
-          ${toolStatusRow('Embedded SQLite (WAL) & Ripgrep', 'Built into Rust binary — zero external database or search install.', 'Built-in', true)}
+          ${toolStatusRow('Embedded SQLite (WAL) & Ripgrep', 'Built into Rust binary - zero external database or search install.', 'Built-in', true)}
           ${toolStatusRow('Git CLI', 'Detected at C:\\Program Files\\Git\\cmd\\git.exe (2.56.1)', 'Ready', true)}
           ${toolStatusRow('FFmpeg & FFprobe', 'Required for Voice/Browser WebRTC VP8 relay and Motion rendering.', 'Install (28 MB)', false)}
           ${toolStatusRow('OfficeCLI', 'Granular .docx / .pptx / .xlsx automation (falls back to built-in JS engine).', 'Install (14 MB)', false)}
@@ -942,7 +942,7 @@
           <button class="btn btn-primary" onclick="VCORE.showToast('Dry-run completed (3 nodes OK)')">Dry-Run Graph</button>
         </div>
         <div class="dag-stage">
-          <div class="dag-node"><span class="badge">Cron · 08:00</span><strong style="font-size:13px;">Daily Trigger</strong><span class="field-hint">Mon–Fri</span></div>
+          <div class="dag-node"><span class="badge">Cron · 08:00</span><strong style="font-size:13px;">Daily Trigger</strong><span class="field-hint">Mon-Fri</span></div>
           <div class="dag-edge">→</div>
           <div class="dag-node"><span class="badge info">Playwright</span><strong style="font-size:13px;">Check Staging</strong><span class="field-hint">Linux Agent Browser</span></div>
           <div class="dag-edge">→</div>
@@ -1305,7 +1305,7 @@
   const TRIGGERS = {
     '/': [['/compact', 'Summarize context checkpoint'], ['/approve', 'Approve pending plan'], ['/clear', 'Clear DM view'], ['/skill hyperframes', 'Load skill command']],
     '@': ASSISTANTS.slice(0, 8).map(a => [`@${a.code}`, a.name]),
-    '!': [['!crates/vcore-server/src/auth.rs', 'Rust file'], ['!crates/vcore-db/migrations/001.sql', 'SQLite schema'], ['!docs/ARCHITECTURE_PLAN.md', 'Architecture doc']]
+    '!': [['!crates/vcore-server/src/auth.rs', 'Rust file'], ['!crates/vcore-db/migrations/001.sql', 'SQLite schema'], ['!docs/COWORK_TOOL_PARITY.md', 'Parity doc']]
   };
 
   function openModal(id) { document.getElementById(id).classList.add('open'); }

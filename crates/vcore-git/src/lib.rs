@@ -656,7 +656,7 @@ pub async fn checkpoint_snapshot(root: &Path, _label: &str) -> Result<Option<Str
     if !oid.is_empty() {
         return Ok(Some(oid.to_string()));
     }
-    // Working tree is clean — fall back to HEAD so we still have a revert target.
+    // Working tree is clean - fall back to HEAD so we still have a revert target.
     let head = run_git(root, &["rev-parse", "HEAD"]).await.unwrap_or_default();
     let head = head.trim();
     if head.is_empty() {

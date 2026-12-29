@@ -145,7 +145,7 @@ const PLAYER_CHIPS: { value: string; label: string; title: string }[] = [
 ];
 
 const SORT_OPTIONS = [
-  { value: 'title', label: 'Title A–Z' },
+  { value: 'title', label: 'Title A-Z' },
   { value: 'year_desc', label: 'Newest first' },
   { value: 'rating_desc', label: 'Highest rated' },
   { value: 'size_desc', label: 'Largest size' },
@@ -1078,7 +1078,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
 
   return (
     <div className="al">
-      {/* Single unified top bar — clean segmented switcher + search + filters + rescan */}
+      {/* Single unified top bar - clean segmented switcher + search + filters + rescan */}
       <div className="al-bar">
         <div className="al-bar-left">
           {editor ? (
@@ -1422,7 +1422,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
               })}
             </div>
 
-            {/* Optional collapsible filter drawer — keeps main workspace uncluttered */}
+            {/* Optional collapsible filter drawer - keeps main workspace uncluttered */}
             {filtersOpen && (
               <div className="al-filter-bar">
                 <div className="al-filter-pick">
@@ -1579,7 +1579,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
                         disabled={typeof count === 'number' && count === 0}
                         title={
                           typeof count === 'number'
-                            ? `${chip.title} — ${count} game${count === 1 ? '' : 's'}`
+                            ? `${chip.title} - ${count} game${count === 1 ? '' : 's'}`
                             : chip.title
                         }
                         onClick={() => setPlayers(chip.value)}

@@ -1,10 +1,10 @@
 //! Background process life-cycle: completion report + wake (DPCORE / OpenChamber parity).
 //!
-//! A background job the AGENT started — `terminal_run` / `run_command` with
+//! A background job the AGENT started - `terminal_run` / `run_command` with
 //! `background:true`, a foreground command that timed out and kept running, a
 //! background workspace task, a command moved to the background by the agent,
 //! or a running agent command the USER moved to the background from its tool
-//! row — is tracked here. When the PTY ends the watcher:
+//! row - is tracked here. When the PTY ends the watcher:
 //!
 //! 1. persists one `system` message ("Background process finished: ...") with a
 //!    metadata stamp (`kind: background_process`), so the chat shows the result
@@ -16,7 +16,7 @@
 //!    for silence); the note is still written for the transcript.
 //!
 //! A job the AGENT killed itself (`process_kill`, `terminal` stop/close) is
-//! removed from tracking and produces neither a note nor a wake — the model
+//! removed from tracking and produces neither a note nor a wake - the model
 //! already has the synchronous tool answer. Plain interactive shells the user
 //! opened (or `terminal create` shells) are never tracked and never wake the
 //! model; only command jobs do.

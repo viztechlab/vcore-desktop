@@ -881,7 +881,7 @@ function splitLongSpeechChunk(cleaned: string, maxLen = 220): string[] {
       let cut = Math.max(
         slice.lastIndexOf('; '),
         slice.lastIndexOf(': '),
-        slice.lastIndexOf(' — '),
+        slice.lastIndexOf(' - '),
         slice.lastIndexOf(', '),
       );
       if (cut < Math.floor(maxLen * 0.45)) {
@@ -1014,7 +1014,7 @@ export function detectQuickLang(text: string): string {
   ) {
     return 'id-ID';
   }
-  // Common Indonesian words (formal + casual) — 2 hits confirm Indonesian
+  // Common Indonesian words (formal + casual) - 2 hits confirm Indonesian
   const idHits = (
     sample.match(
       /\b(yang|dan|gak|ga|bisa|akan|dari|atau|ini|itu|saya|aku|gue|gw|kamu|lu|lo|ada|pada|juga|klo|jadi|halo|siap|bantu|coba|aja|apa|kasih|lagi|mau|nih|sih|banget|buat|buka|baca|lihat|simpan|kirim|dulu|langsung|tinggal|misal|bro|dong|deh|yuk|ya|yg|utk|dgn|tdk)\b/g,
@@ -1916,7 +1916,7 @@ export class NativeLiveVoiceClient {
     this.recAnalyser.smoothingTimeConstant = 0.72;
     this.recTimeData = new Uint8Array(this.recAnalyser.fftSize);
 
-    // 4096 samples at 48 kHz ≈ 85 ms chunks — great balance of low latency & WS efficiency
+    // 4096 samples at 48 kHz ≈ 85 ms chunks - great balance of low latency & WS efficiency
     this.recProcessor = this.recCtx.createScriptProcessor(4096, 1, 1);
     this.recSilentGain = this.recCtx.createGain();
     this.recSilentGain.gain.value = 0;

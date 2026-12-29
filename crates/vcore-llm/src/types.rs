@@ -393,7 +393,7 @@ pub fn classify_llm_error(message: &str) -> LlmErrorKind {
         return LlmErrorKind::Overload { retry_after_ms };
     }
 
-    // Auth / client config errors — never retry.
+    // Auth / client config errors - never retry.
     if lower.contains("http 401")
         || lower.contains("http 403")
         || lower.contains("http 404")

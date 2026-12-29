@@ -51,7 +51,7 @@ export function QuickVoiceSettings({ settings, update, active, native, belowBack
       { value: '', label: 'Auto (Default AI Backend)', sublabel: 'Uses your workspace default vision backend' },
       {
         value: 'local:qwen3-vl-2b',
-        label: 'On-Device — Qwen3-VL 2B',
+        label: 'On-Device - Qwen3-VL 2B',
         sublabel: 'Runs privately on this PC via llama-server',
         badge: localModel?.installed ? 'Offline Ready' : 'Download',
       },

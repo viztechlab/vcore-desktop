@@ -88,8 +88,8 @@ export interface RestZone {
     x: number;
     y: number;
     capacity: number;
-    animType?: string;  // 'sit' | 'idle' | 'sleeping' – from custom layout zone tile
-    facing?: string;    // 'up' | 'down' | 'left' | 'right' – from custom layout zone tile
+    animType?: string;  // 'sit' | 'idle' | 'sleeping' - from custom layout zone tile
+    facing?: string;    // 'up' | 'down' | 'left' | 'right' - from custom layout zone tile
 }
 
 /**
@@ -346,7 +346,7 @@ const SCENE_COLORS = {
     windowFrame: '#64748b',  // Professional slate
     desk: '#94a3b8',         // Slate desk sides
     deskTop: '#f8fafc',      // White desk top
-    deskShadow: '#475569',   
+    deskShadow: '#475569',
     monitor: '#1e293b',      // Dark slate
     monitorScreen: '#22c55e',// Bright terminal green
     monitorFrame: '#334155',
@@ -394,7 +394,7 @@ export function renderScene(
         for (let c = 1; c < scene.cols - 1; c++) {
             const px = offsetX + c * T;
             const py = offsetY + r * T;
-            
+
             // Base floor with checkered pattern (belang-belang)
             const isAlt = (r + c) % 2 === 0;
             ctx.fillStyle = isAlt ? SCENE_COLORS.floor : darken(SCENE_COLORS.floor, 4);
@@ -423,11 +423,11 @@ export function renderScene(
         // Horizontal accent line (molding)
         ctx.fillStyle = lighten(SCENE_COLORS.wall, 8);
         ctx.fillRect(px, offsetY + T - scale, T, scale);
-        
+
         // Top edge highlight
         ctx.fillStyle = SCENE_COLORS.wallTop;
         ctx.fillRect(px, offsetY, T, 2 * scale);
-        
+
         // Wall trim/baseboard logic
         ctx.fillStyle = darken(SCENE_COLORS.wall, 10);
         ctx.fillRect(px, offsetY + T * 2 - 2 * scale, T, 2 * scale);
@@ -462,20 +462,20 @@ export function renderScene(
     }
 
     // ── Windows (Double height with light beams)
-    const windowLightBeam = 'rgba(186, 230, 253, 0.1)'; 
+    const windowLightBeam = 'rgba(186, 230, 253, 0.1)';
     for (let c = 0; c < scene.cols; c++) {
         if (scene.tiles[0][c].type === 'window') {
             const px = offsetX + c * T;
             const py = offsetY;
-            
+
             // Large Window Frame
             ctx.fillStyle = SCENE_COLORS.windowFrame;
             ctx.fillRect(px + scale, py + scale * 4, T - 2 * scale, T * 2 - scale * 8);
-            
+
             // Glass area
             ctx.fillStyle = SCENE_COLORS.window;
             ctx.fillRect(px + scale * 3, py + scale * 6, T - scale * 6, T * 2 - scale * 12);
-            
+
             // Light beam on floor (perspective shadow)
             ctx.fillStyle = windowLightBeam;
             ctx.fillRect(px - T, offsetY + T * 2, T * 3, T * 4);
@@ -487,7 +487,7 @@ export function renderScene(
         // Drop shadow for depth
         ctx.fillStyle = shadowColor;
         ctx.fillRect(offsetX + prop.x * T + scale * 2, offsetY + prop.y * T + scale * 2, T, T);
-        
+
         renderProp(ctx, prop, offsetX, offsetY, T, scale, monitorFrame);
     });
 
@@ -518,7 +518,7 @@ function renderProp(
             // Shadow
             ctx.fillStyle = 'rgba(0,0,0,0.15)';
             ctx.fillRect(px + scale, py + scale, T * 1.5, T);
-            
+
             // Legs (Metal)
             ctx.fillStyle = '#94a3b8';
             ctx.fillRect(px + scale * 2, py + scale * 2, scale, T - scale * 2);
@@ -527,7 +527,7 @@ function renderProp(
             // Table Top (Glass/Light Blue)
             ctx.fillStyle = 'rgba(186, 230, 253, 0.6)'; // Transparent light blue glass
             ctx.fillRect(px, py + scale * 2, T * 1.5, T - scale * 4);
-            
+
             // Reflections
             ctx.fillStyle = 'rgba(255,255,255,0.4)';
             ctx.fillRect(px + scale, py + scale * 3, T, scale);
@@ -543,7 +543,7 @@ function renderProp(
 
             // Command Center / L-Desk Override
             const isCommandDesk = prop.variant === 1; // Reuse variant for theme
-            const deskW = isMeetingTable ? T : T * 3; 
+            const deskW = isMeetingTable ? T : T * 3;
             const deskH = isMeetingTable ? T : T;
             const drawY = py;
 
@@ -554,13 +554,13 @@ function renderProp(
             if (isCommandDesk) {
                 // L-part for Command Desk - now moved to the right of the 3nd tile
                 ctx.fillRect(px + T * 2, drawY + T, T, T);
-                
+
                 // --- Curved Monitor (Super Detail) ---
                 const mX = px + T + (T - 20 * scale) / 2; // Perfectly centered on the middle tile
-                const mY = drawY - 6 * scale; 
-                const mW = 20 * scale; 
+                const mY = drawY - 6 * scale;
+                const mW = 20 * scale;
                 const mH = 10 * scale;
-                
+
                 // 1. Stand
                 ctx.fillStyle = '#1e293b';
                 ctx.fillRect(px + T + T/2 - scale, drawY - 2*scale, 2*scale, 2*scale);
@@ -575,11 +575,11 @@ function renderProp(
                 // 3. Bezel
                 ctx.fillStyle = '#0f172a';
                 ctx.fillRect(mX, mY, mW, mH);
-                
+
                 // 4. Screen
                 ctx.fillStyle = '#1e293b';
                 ctx.fillRect(mX + scale, mY + scale, mW - 2 * scale, mH - 3 * scale);
-                
+
                 // 5. Data visualization (moving bars)
                 const barH = (monitorFrame % 5) * scale;
                 ctx.fillStyle = '#22c55e';
@@ -595,7 +595,7 @@ function renderProp(
                 // Side PC Tower
                 ctx.fillStyle = '#1e293b';
                 ctx.fillRect(px + deskW - 4 * scale, drawY + scale * 4, 3 * scale, 6 * scale);
-                
+
                 // Varied clutter (books or papers on the left side)
                 const deskSeed = (px + py); // Simple seed for variety per desk
                 const clutterType = deskSeed % 3; // 0: None/Clean, 1: Papers, 2: Books
@@ -616,11 +616,11 @@ function renderProp(
                     ctx.fillRect(px + 2.5 * scale, drawY + 3.5 * scale, 4 * scale, 2 * scale);
                 }
             }
-            
+
             // Front panel
             ctx.fillStyle = SCENE_COLORS.desk;
             ctx.fillRect(px, drawY + deskH, deskW, Math.floor(T / 4));
-            
+
             // Highlights
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(px, drawY, deskW, scale);
@@ -637,7 +637,7 @@ function renderProp(
             const screenColor = (monitorFrame % 4 < 2) ? SCENE_COLORS.monitorScreen : darken(SCENE_COLORS.monitorScreen, 40);
             ctx.fillStyle = screenColor;
             ctx.fillRect(px + 4 * scale, py - T + 9 * scale, T - 8 * scale, T - 10 * scale);
-            
+
             // --- Detailed Monitor Content ---
             if (monitorFrame % 4 < 2) {
                 // Code-like lines
@@ -664,7 +664,7 @@ function renderProp(
             const centerX = px + T / 2;
             const stemW = 2 * scale;
             const baseW = T - 4 * scale;
-            
+
             // Shift entire chair UP to be closer to desk
             const chairY = py - 6 * scale; // Moved up even more for better overlap
 
@@ -672,11 +672,11 @@ function renderProp(
             // Backrest main
             ctx.fillStyle = SCENE_COLORS.chairShadow;
             ctx.fillRect(px + 2 * scale, chairY - 4 * scale, T - 4 * scale, T / 2 + 2 * scale);
-            
+
             // Backrest highlight/front face
             ctx.fillStyle = SCENE_COLORS.chair;
             ctx.fillRect(px + 3 * scale, chairY - 3 * scale, T - 6 * scale, T / 2);
-            
+
             // 2. Base/Wheels (Middle layer)
             ctx.fillStyle = '#334155'; // Slate dark
             ctx.fillRect(centerX - stemW / 2, chairY + T - 4 * scale, stemW, 4 * scale); // Stem
@@ -686,11 +686,11 @@ function renderProp(
             // Side/Depth of seat
             ctx.fillStyle = SCENE_COLORS.chairShadow;
             ctx.fillRect(px + scale, chairY + T / 2, T - 2 * scale, scale * 3);
-            
+
             // Top of seat
             ctx.fillStyle = SCENE_COLORS.chair;
             ctx.fillRect(px + scale, chairY + T / 2 - scale, T - 2 * scale, scale * 3);
-            
+
             // Seat highlight
             ctx.fillStyle = lighten(SCENE_COLORS.chair, 10);
             ctx.fillRect(px + 2 * scale, chairY + T / 2 - scale, T - 4 * scale, scale);
@@ -709,7 +709,7 @@ function renderProp(
             } else {
                 ctx.fillRect(px - scale, py + T - 2 * scale, T * 3 + 2 * scale, 4 * scale);
             }
-            
+
             // Body (Base) - Increased height for bigger sofa look
             ctx.fillStyle = SCENE_COLORS.sofa;
             if (isU) {
@@ -726,7 +726,7 @@ function renderProp(
             } else {
                 ctx.fillRect(px, py + T / 2, T * 3, T * 0.75);
             }
-            
+
             // Backrest - Thicker backrest
             const backY = isBack ? py + T + T / 2 : py;
             ctx.fillStyle = darken(SCENE_COLORS.sofa, 15);
@@ -737,14 +737,14 @@ function renderProp(
             // Cushions
             const cushionW = T - 4 * scale;
             const offsets = isU ? [0, T, T * 2, T * 3] : [0, T, T * 2];
-            
+
             offsets.forEach(off => {
                 const cY = isBack ? py + T - scale : py + T / 2 - 2 * scale;
                 ctx.fillStyle = SCENE_COLORS.sofaLight;
                 ctx.fillRect(px + off + 2 * scale, cY, cushionW, T * 0.6); // Slightly deeper cushions
                 ctx.fillStyle = lighten(SCENE_COLORS.sofaLight, 10);
                 ctx.fillRect(px + off + 2 * scale, cY, cushionW, scale);
-                
+
                 if (isU && (off === 0 || off === T * 3)) {
                     // Side cushions for wings
                     const wingCY = isBack ? py + scale : py + T - scale;
@@ -780,15 +780,15 @@ function renderProp(
             // Modern Round Wall Clock
             const cx = px + T / 2;
             const cy = py + T / 2;
-            
+
             // Outer Ring
-            ctx.fillStyle = '#1e293b'; 
+            ctx.fillStyle = '#1e293b';
             ctx.fillRect(px + 4 * scale, py + 4 * scale, T - 8 * scale, T - 8 * scale);
-            
+
             // Face
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(px + 5 * scale, py + 5 * scale, T - 10 * scale, T - 10 * scale);
-            
+
             // Hands (simulated)
             ctx.fillStyle = '#ef4444'; // Second hand
             ctx.fillRect(cx, cy - 2 * scale, scale, 3 * scale);
@@ -800,7 +800,7 @@ function renderProp(
             // Filing Cabinet / Bookshelf Style
             ctx.fillStyle = '#475569'; // Frame color
             ctx.fillRect(px, py, T, T * 2);
-            
+
             // Draw 4 drawer-like compartments
             for (let i = 0; i < 4; i++) {
                 const drawY = py + i * (T / 2) + scale;
@@ -833,11 +833,11 @@ function renderProp(
             // Office Refrigerator (Tall, Metallic)
             ctx.fillStyle = '#94a3b8'; // Stainless Steel
             ctx.fillRect(px, py, T, T * 2);
-            
+
             // Door reflection shadow
             ctx.fillStyle = 'rgba(255,255,255,0.1)';
             ctx.fillRect(px + scale, py + scale, scale * 2, T * 2 - scale * 4);
-            
+
             // Door Handle (Positioned based on facing)
             ctx.fillStyle = '#1e293b';
             if (isLeft) {
@@ -852,7 +852,7 @@ function renderProp(
                 ctx.fillStyle = '#3b82f6'; // Blue magnet
                 ctx.fillRect(px + 3*scale, py + 5*scale, 2*scale, 2*scale);
             }
-            
+
             // Bottom vent
             ctx.fillStyle = '#1e293b';
             ctx.fillRect(px + 2 * scale, py + T * 2 - 2 * scale, T - 4 * scale, scale);
@@ -865,15 +865,15 @@ function renderProp(
             const wH = T * 2;
 
             // Frame
-            ctx.fillStyle = '#1e293b'; 
+            ctx.fillStyle = '#1e293b';
             ctx.fillRect(wX - scale, wY - scale, wW + 2 * scale, wH + 2 * scale);
-            
+
             // Map Background (Darker Slate)
             ctx.fillStyle = '#334155';
             ctx.fillRect(wX, wY, wW, wH);
 
             // World Map - Procedural abstraction of continents (Greenish)
-            ctx.fillStyle = '#4d7c0f'; 
+            ctx.fillStyle = '#4d7c0f';
             // Americas
             ctx.fillRect(wX + 2*scale, wY + 4*scale, 4*scale, 4*scale);
             ctx.fillRect(wX + 3*scale, wY + 8*scale, 2*scale, 6*scale);
@@ -882,7 +882,7 @@ function renderProp(
             ctx.fillRect(wX + 12*scale, wY + 8*scale, 6*scale, 5*scale);
             // Oceania
             ctx.fillRect(wX + 25*scale, wY + 10*scale, 3*scale, 2*scale);
-            
+
             // Radar-like scanning line
             ctx.fillStyle = 'rgba(74, 222, 128, 0.2)';
             const scanX = (monitorFrame * 4) % (wW - 4 * scale);

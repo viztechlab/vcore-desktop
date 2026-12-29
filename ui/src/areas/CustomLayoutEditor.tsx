@@ -5,12 +5,12 @@
  * Dynamic layer-based room layout editor.
  *
  * Each layer has:
- *  - id, name, order (1–10 — determines render order, lower = drawn first)
+ *  - id, name, order (1-10 - determines render order, lower = drawn first)
  *  - spriteSrc (which PNG to paint from)
  *  - type: "tile"
  *  - tiles: (LayoutTile|null)[][]
  *
- * The "avatar" marker is NOT a layer — it has an `avatarLayerOrder` number
+ * The "avatar" marker is NOT a layer - it has an `avatarLayerOrder` number
  * that tells the simulation engine where to slot agent sprites in the stack.
  *
  * Zone tiles (walk/rest/work) overlay above everything.
@@ -77,7 +77,7 @@ export interface CustomLayout {
   rows: number;
   layers: CustomLayer[];
   zoneTiles: LayoutZoneTile[];
-  avatarLayerOrder: number; // render order slot for agent sprites (1–10)
+  avatarLayerOrder: number; // render order slot for agent sprites (1-10)
 }
 
 type EditorStep = "size" | "layers" | "paint" | "walk" | "rest" | "work" | "team_work" | "done";
@@ -240,7 +240,7 @@ function SpriteSheetPicker({ src, sheetRows, sheetCols, selected, onSelect, mult
   function handlePickerMouseUp() { pickerDragRef.current = null; currentRectRef.current = null; }
   function handlePickerMouseLeave() {
     if (multiSelect && pickerDragRef.current && currentRectRef.current) {
-      // Use currentRectRef (not stale selectedRect prop) — accurate rect even through DOM gaps
+      // Use currentRectRef (not stale selectedRect prop) - accurate rect even through DOM gaps
       onDragOut?.(currentRectRef.current);
     }
     pickerDragRef.current = null;
@@ -391,7 +391,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
   const resizeStartXRef = useRef(0);
   const resizeStartWRef = useRef(0);
 
-  // stable reference — all internals use refs/stable setters
+  // stable reference - all internals use refs/stable setters
   const pushHistory = useCallback(() => {
     undoStack.current = [...undoStack.current.slice(-49), { ...historyState.current, layers: layersRef.current, zoneTiles: zoneTilesRef.current }];
     redoStack.current = [];
@@ -895,7 +895,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       }
     }
 
-    // Zone overlays — only show tiles for the active step; on "done" show all
+    // Zone overlays - only show tiles for the active step; on "done" show all
     const stepZones = step === "done"
       ? zoneTiles
       : (step === "walk" || step === "rest" || step === "work" || step === "team_work") ? zoneTiles.filter(z => z.zone === step)
@@ -1122,7 +1122,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     };
   }
 
-  // Stable ref-based paint handler — no stale closure issues
+  // Stable ref-based paint handler - no stale closure issues
   const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const { c, r } = getTileFromEvent(e);
@@ -1208,7 +1208,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       }
       const isOnSelected = msRef.current.selCells.some(sc => sc.r === r && sc.c === c);
       if (isOnSelected) {
-        // Start MOVE drag — snapshot current tiles for this selection using layersRef
+        // Start MOVE drag - snapshot current tiles for this selection using layersRef
         msRef.current.phase = "moving";
         msRef.current.dragStartCell = { r, c };
         const layer = layersRef.current.find(l => l.id === _activeLayerId);
@@ -1218,7 +1218,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         msRef.current.moveDelta = { dr: 0, dc: 0 };
         setMsVisual(v => ({ ...v, moveDelta: { dr: 0, dc: 0 } }));
       } else {
-        // Start rubber-band SELECTION — clear previous selection
+        // Start rubber-band SELECTION - clear previous selection
         msRef.current.phase = "selecting";
         msRef.current.dragStartCell = { r, c };
         msRef.current.rubber = { r1: r, c1: c, r2: r, c2: c };
@@ -1278,7 +1278,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
   }, [handleCanvasClick]);
 
   const handleMouseUp = useCallback((_e: React.MouseEvent<HTMLCanvasElement>) => {
-    // Stamp drop is handled by doc-level mouseup — skip canvas handler for it
+    // Stamp drop is handled by doc-level mouseup - skip canvas handler for it
     if (pickerDragRectRef.current) return;
     if (stepRef.current === "paint" && multiSelectModeRef.current) {
       const ms = msRef.current;
@@ -1460,7 +1460,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
           <div className="font-semibold text-[13px] mb-[10px]">
             Layer Stack &nbsp;
             <span className="font-normal text-[var(--text-muted)] text-[11px]">
-              ({layers.length}/{MAX_LAYERS}) — lower order = drawn first (background)
+              ({layers.length}/{MAX_LAYERS}) - lower order = drawn first (background)
             </span>
           </div>
 
@@ -1634,7 +1634,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       {/* ── Canvas + right panel (paint / props / zones / done) ── */}
       {(step === "paint" || step === "walk" || step === "rest" || step === "work" || step === "team_work" || step === "done") && (
         <div className="flex items-start">
-          {/* Canvas — flex:1 so it fills all remaining space */}
+          {/* Canvas - flex:1 so it fills all remaining space */}
           <div className="flex-1 overflow-auto min-w-0">
             <canvas
               ref={canvasRef}
@@ -1683,7 +1683,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
             />
           </div>
 
-          {/* Right panel — fixed width, controlled by divider */}
+          {/* Right panel - fixed width, controlled by divider */}
           <div className="shrink-0 flex flex-col gap-3 min-w-[240px] overflow-auto" style={{ width: splitWidthPx }}>
             {/* ── Undo / Redo / Quick Save ── */}
             <div className="flex gap-[6px]">
@@ -1755,7 +1755,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
                   <div>
                     <div className="text-[12px] font-semibold mb-[6px]">
                       Painting: <span className="font-semibold text-[var(--text)]">{activeLayer.name}</span>
-                      <span className="text-[var(--text-muted)] font-normal"> — {getInfo(activeLayer.spriteSrc).name}</span>
+                      <span className="text-[var(--text-muted)] font-normal"> - {getInfo(activeLayer.spriteSrc).name}</span>
                     </div>
                     <div className="flex gap-[6px] mb-2 flex-wrap">
                       <button
@@ -1805,7 +1805,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
                       >Copy</button>
                       <button
                         disabled={!multiSelectMode || msVisual.selCells.length === 0}
-                        title={multiSelectMode && msVisual.selCells.length > 0 ? "Cut selected tiles (Ctrl+X) — then click canvas to paste" : "Select tiles in multi-select mode first"}
+                        title={multiSelectMode && msVisual.selCells.length > 0 ? "Cut selected tiles (Ctrl+X) - then click canvas to paste" : "Select tiles in multi-select mode first"}
                         onClick={() => {
                           const layer = layersRef.current.find(l => l.id === activeLayerIdRef.current);
                           if (!layer) return;

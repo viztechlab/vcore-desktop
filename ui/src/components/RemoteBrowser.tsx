@@ -305,7 +305,7 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
     const vp=state?.viewport;
     const vpTag=vp?` (${vp.width}×${vp.height})`:'';
     const lines=[
-      `[Browser Annotation — REMOTE BROWSER (via: "remote", workspace: "${name||workspace}") · ${el?'ELEMENT':annotateMode.toUpperCase()}]`,
+      `[Browser Annotation - REMOTE BROWSER (via: "remote", workspace: "${name||workspace}") · ${el?'ELEMENT':annotateMode.toUpperCase()}]`,
       `URL: ${currentUrl}${vpTag}`,
     ];
     if(el){

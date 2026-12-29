@@ -367,7 +367,7 @@ export function GuardedDiffView({ path, patch }: { path: string; patch: string }
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
         <FileDiff size={24} className="opacity-50" />
-        <div className="font-semibold" style={{ color: 'var(--text)' }}>Binary file — diff preview skipped</div>
+        <div className="font-semibold" style={{ color: 'var(--text)' }}>Binary file - diff preview skipped</div>
         <div className="max-w-sm opacity-80">
           {path} is a binary or media file (image, video, archive, presentation, or executable). Open or download it directly instead.
         </div>

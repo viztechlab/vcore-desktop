@@ -698,7 +698,7 @@ export function VoiceModeOverlay({
           const minDim = Math.min(cw, ch);
           const baseR = minDim * (isDocked ? 0.34 : 0.24);
 
-          // Theme-native palette (no loud neon slop — refined Antigravity monochrome + subtle state tint)
+          // Theme-native palette (no loud neon slop - refined Antigravity monochrome + subtle state tint)
           const coreRgb =
             curPhase === 'error'
               ? isLight ? '220, 38, 38' : '242, 139, 130'
@@ -1033,7 +1033,7 @@ export function VoiceModeOverlay({
             value={prefs.voiceModeEngine}
             options={[
               { value: 'auto', label: 'Auto (Native Live when supported)', sublabel: 'Gemini/OpenAI Live, else Cascaded' },
-              { value: 'live', label: 'Native Live (~300–500ms)', sublabel: 'Gemini Live / OpenAI Realtime' },
+              { value: 'live', label: 'Native Live (~300-500ms)', sublabel: 'Gemini Live / OpenAI Realtime' },
               { value: 'cascaded', label: 'Cascaded (Full Tools)', sublabel: 'All models + workspace tools' },
             ]}
             onChange={(v) => {

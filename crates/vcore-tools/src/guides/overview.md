@@ -16,12 +16,12 @@ VCORE Cowork Desktop is a local-first workspace app (Rust/Tauri shell + embedded
 
 ## Section map
 
-- `ai-backends` — providers, OAuth, models, fallbacks, multimodal/image generation.
-- `remote-workspaces` — Windows portable client, SSH agents, local agent generation, cache/start-up behavior.
-- `notifications-email` — desktop notification categories and SMTP email.
-- `downloads` — per-device Save As folder.
-- `profile-users` — profile fields and local user accounts.
-- `mode-network` — LOCAL / HOST / JOIN modes and Team port.
-- `studio-extensions` — assistants, skills, MCP, vault, workflows, scheduler, artifacts, channels.
-- `storage-updates` — WAL maintenance, updater, data/cache paths.
-- `troubleshooting` — common failures and fixes.
+- `ai-backends` - providers, OAuth, models, fallbacks, multimodal/image generation.
+- `remote-workspaces` - Windows portable client, SSH agents, local agent generation, cache/start-up behavior.
+- `notifications-email` - desktop notification categories and SMTP email.
+- `downloads` - per-device Save As folder.
+- `profile-users` - profile fields and local user accounts.
+- `mode-network` - LOCAL / HOST / JOIN modes and Team port.
+- `studio-extensions` - assistants, skills, MCP, vault, workflows, scheduler, artifacts, channels.
+- `storage-updates` - WAL maintenance, updater, data/cache paths.
+- `troubleshooting` - common failures and fixes.

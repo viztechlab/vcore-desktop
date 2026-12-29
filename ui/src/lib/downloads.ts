@@ -18,14 +18,14 @@ import {
  * File download plumbing shared by every "Download" button in the app.
  *
  * Desktop flow (all downloads carry progress in DownloadCenter):
- *   1. prepare_download_path — native Save As dialog opens IMMEDIATELY (when
+ *   1. prepare_download_path - native Save As dialog opens IMMEDIATELY (when
  *      "Ask where to save" is on), or a unique direct path is reserved.
- *   2. download_begin_write — create a hidden `.vcore-part-*` next to target.
+ *   2. download_begin_write - create a hidden `.vcore-part-*` next to target.
  *   3. Fetch/stream or read the Blob in 2 MB chunks -> download_write_chunk.
  *      Progress (bytes, percent, speed) is reported to the shared download
  *      store as the body arrives / is written; Cancel aborts and deletes the
  *      part file without touching an existing target.
- *   4. download_finish_write — verify length and rename the part file into
+ *   4. download_finish_write - verify length and rename the part file into
  *      place atomically.
  *
  * Plain browser (dev): falls back to an anchor download and a "started" toast.

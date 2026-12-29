@@ -75,7 +75,7 @@ async function main() {
       content:
         'Message ' +
         i +
-        ' — ' +
+        ' - ' +
         'A simulated conversation with **formatted text** and inline code. '.repeat(4),
     }));
     await page.route('**/threads/' + id + '/messages*', (r) => r.fulfill({ json: messages }));

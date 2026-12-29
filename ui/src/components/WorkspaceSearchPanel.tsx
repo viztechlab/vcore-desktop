@@ -332,7 +332,7 @@ export function WorkspaceSearchPanel({
       setReplacing(true);
       try {
         const res = await vcoreApi.fmReplace(threadId, { ...replaceBody(), path, line: lineNumber });
-        flashNotice(res.replacements ? 'Replaced 1 occurrence.' : 'That match is already gone — refreshing.');
+        flashNotice(res.replacements ? 'Replaced 1 occurrence.' : 'That match is already gone - refreshing.');
         onFilesModified?.();
         void runSearch();
       } catch (err: unknown) {

@@ -387,7 +387,7 @@ export function ManageProfilesModal({
     try {
       const res = await profilesBridge.launch(p.id);
       if (res?.action === 'focused') {
-        onNotice(`"${p.name}" is already running — focused existing window.`);
+        onNotice(`"${p.name}" is already running - focused existing window.`);
       } else {
         onNotice(`Launched "${p.name}" on port ${p.port}.`);
       }

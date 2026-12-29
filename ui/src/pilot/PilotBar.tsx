@@ -836,7 +836,7 @@ export function PilotBar({
         }}
         className="w-screen h-screen bg-transparent flex flex-col items-center justify-center gap-1.5 select-none pilot-spring-in"
       >
-        {/* Smaller SkyDive-style Floating Orb — drag to move anywhere, click to spring-expand, hover × to minimize to taskbar */}
+        {/* Smaller SkyDive-style Floating Orb - drag to move anywhere, click to spring-expand, hover × to minimize to taskbar */}
         <div className="group relative">
           <button
             type="button"

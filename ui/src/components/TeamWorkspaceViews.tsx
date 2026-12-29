@@ -49,7 +49,7 @@ export interface TeamChannelInfo {
 
 /** Represents a single AI member slot in a team channel.
  *  Duplicate assistants get automatic disambiguated names:
- *  `VCORE AI`, `VCORE AI (1)`, `VCORE AI (2)` — each with its own `slotId` and mailbox,
+ *  `VCORE AI`, `VCORE AI (1)`, `VCORE AI (2)` - each with its own `slotId` and mailbox,
  *  while exactly 1 slot holds `isLeader = true`. */
 export interface TeamMemberSlot {
   slotIndex: number;
@@ -397,7 +397,7 @@ export function TeamChannelHeader({
             onSelectSlot(TEAM_AGG_SLOT);
             if (viewMode !== 'single') onChangeViewMode('single');
           }}
-          title="Aggregate chat of the whole team — @mention an assistant or message the leader"
+          title="Aggregate chat of the whole team - @mention an assistant or message the leader"
           className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border text-[11.5px] font-medium transition-colors shrink-0"
           style={
             activeSlot === TEAM_AGG_SLOT && viewMode === 'single'

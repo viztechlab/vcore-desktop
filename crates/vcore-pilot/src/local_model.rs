@@ -545,7 +545,7 @@ impl LocalVisionManager {
 
         let mut child = cmd.spawn().context("spawn llama-server")?;
 
-        // Poll /health until ready (loading a 1.9 GB vision model on CPU can take 10–60s).
+        // Poll /health until ready (loading a 1.9 GB vision model on CPU can take 10-60s).
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
             .build()?;

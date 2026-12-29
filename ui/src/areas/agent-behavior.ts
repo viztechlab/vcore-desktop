@@ -14,7 +14,7 @@ export interface AgentBehaviorConfig {
 export const DEFAULT_BEHAVIOR_CONFIG: AgentBehaviorConfig = {
     walkSpeed:   0.0025,
     paceChance:  0.38,
-    restChance:  0.03,   // reduced — was 0.10, too frequent
+    restChance:  0.03,   // reduced - was 0.10, too frequent
     thinkChance: 0.25,
     standChance: 0.26,
     emoteChance: 0.08,   // occasional wave/talk/celebrate while idling

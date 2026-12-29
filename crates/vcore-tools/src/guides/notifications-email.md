@@ -6,14 +6,14 @@ UI path: **Settings → Notifications**.
 
 Per-device preferences stored in app prefs (`desktop_prefs` key `notifications`, mirrored to localStorage `vcore.notifications.v1`):
 
-- `enabled` — master switch for desktop notifications.
-- `teams` — new Team messages.
-- `mentions` — mentions and task assignments.
-- `agents` — assistant finished.
-- `questions` — questions and permission requests.
-- `errors` — assistant errors.
-- `focused` — also notify while the app window is focused (default off).
-- `preview` — include message text previews (default off; body is hidden otherwise).
+- `enabled` - master switch for desktop notifications.
+- `teams` - new Team messages.
+- `mentions` - mentions and task assignments.
+- `agents` - assistant finished.
+- `questions` - questions and permission requests.
+- `errors` - assistant errors.
+- `focused` - also notify while the app window is focused (default off).
+- `preview` - include message text previews (default off; body is hidden otherwise).
 
 Use `vcore_settings` area `notifications`: `get` returns these values; `update` accepts any subset of the booleans. Changes are saved and pushed to the open app window live.
 

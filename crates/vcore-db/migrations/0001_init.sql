@@ -1,4 +1,4 @@
--- VCORE Cowork Desktop — Embedded SQLite Schema (WAL)
+-- VCORE Cowork Desktop - Embedded SQLite Schema (WAL)
 -- Ports all 44 Cowork tables + 3 Shared Visual tables + 6 Core Identity/AI tables from DPCORE.
 -- Preserves SQL Server NULL uniqueness invariants via SQLite partial unique indexes.
 

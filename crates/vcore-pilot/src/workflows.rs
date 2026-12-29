@@ -63,7 +63,7 @@ fn parse_condition(word: &str) -> Option<StateCondition> {
 /// Compile 1..=8 workflow lines and extract `{{field}}` parameters (FLOW-2, FLOW-7).
 pub fn compile_workflow_steps(lines: &[String]) -> Result<CompiledWorkflow> {
     if lines.is_empty() || lines.len() > MAX_BATCH_STEPS {
-        return Err(anyhow!("Expected 1–{MAX_BATCH_STEPS} workflow steps."));
+        return Err(anyhow!("Expected 1-{MAX_BATCH_STEPS} workflow steps."));
     }
     let mut fields_seen = HashSet::new();
     let mut fields = Vec::new();
@@ -330,7 +330,7 @@ pub async fn list_workflows(db: &DbPool) -> Result<Vec<PilotWorkflow>> {
 pub async fn save_workflow(db: &DbPool, name: &str, steps: Vec<String>) -> Result<PilotWorkflow> {
     let clean_name = name.trim().to_ascii_lowercase();
     if clean_name.is_empty() || clean_name.len() > 64 || clean_name.contains(char::is_whitespace) {
-        return Err(anyhow!("Workflow name must be 1–64 chars with no spaces (use hyphens)."));
+        return Err(anyhow!("Workflow name must be 1-64 chars with no spaces (use hyphens)."));
     }
     let compiled = compile_workflow_steps(&steps)?;
     let now = Utc::now().to_rfc3339();

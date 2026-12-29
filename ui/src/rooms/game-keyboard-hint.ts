@@ -1,6 +1,6 @@
 import { PAD_SYSTEM_KEYS, padLayoutFor, systemKeyFromCore, type PadControl } from '../lib/virtual-pad';
 
-/** K1 (matches Cowork web `use-game-input.K1`) — Arrows + Z/X/C/V + Q/E + RShift/Enter. */
+/** K1 (matches Cowork web `use-game-input.K1`) - Arrows + Z/X/C/V + Q/E + RShift/Enter. */
 export const K1_CODES = [
   'KeyX', 'KeyV', 'ShiftRight', 'Enter',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
@@ -8,7 +8,7 @@ export const K1_CODES = [
   'Digit1', 'Digit2', 'Digit3', 'Digit4',
 ] as const;
 
-/** K2 (desktop bonus for 2-player same-keyboard play) — WASD + G/H/T/Y + R/U + Tab/F. */
+/** K2 (desktop bonus for 2-player same-keyboard play) - WASD + G/H/T/Y + R/U + Tab/F. */
 export const K2_CODES = [
   'KeyG', 'KeyT', 'Tab', 'KeyF',
   'KeyW', 'KeyS', 'KeyA', 'KeyD',

@@ -392,7 +392,7 @@ static PROCESS_JOB_HANDLE: OnceLock<usize> = OnceLock::new();
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Every child process spawned by VCORE
 /// (`opencode-cli.exe`, `whisper-server.exe`, PTYs, helpers) inherits the job
 /// automatically, so the Windows kernel terminates the entire process tree and
-/// releases all file locks the instant `vcore-cowork-desktop.exe` exits — even
+/// releases all file locks the instant `vcore-cowork-desktop.exe` exits - even
 /// on Task Manager End Task or crash.
 #[cfg(windows)]
 fn attach_kill_on_close_job() {
