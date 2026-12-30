@@ -19,11 +19,12 @@ import {
   AssistantDto, getApiBase, MaintenanceStatus, ManualPresenceStatus, MessageDto, ModeStatus, NoteDto, PlanDto, PresenceSnapshot, ProviderDto, ThinkingProfileDto,
   ProjectDto, RemoteWorkspaceDto, req, ShareGrantDto, SkillDto, ThreadContextInfo, ThreadDto, ThreadWorkspaceInfo, TodoDto, UserDto, vcoreApi,
 } from './lib/api';
-import { isTauriDesktop, profilesBridge, windowControls, type ProfilesSnapshot } from './lib/tauri';
+import { isTauriDesktop, profilesBridge, tauriBridge, windowControls, type ProfilesSnapshot } from './lib/tauri';
 import { ManageProfilesModal, NewProfileModal, StartupProfilePicker } from './components/ProfilesManager';
 import { ChatStage, LiveToolChip, type ActiveGoalState, type ChannelMentionTarget, type SideQuestionState } from './components/ChatStage';
 import { type PendingQuestionPayload } from './components/QuestionCard';
 import { AppLogoMenu } from './components/AppLogoMenu';
+import { UpdateModal, type DesktopUpdateInfo, type DesktopUpdateProgress } from './components/UpdateModal';
 import { SplashScreen } from './components/SplashScreen';
 import { CommandPalette } from './components/CommandPalette';
 import { ExplorerPanel } from './components/ExplorerPanel';
@@ -275,6 +276,78 @@ export function App() {
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const [manageProfilesOpen, setManageProfilesOpen] = useState(false);
   const [startupPickerOpen, setStartupPickerOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<DesktopUpdateInfo | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const handleCheckForUpdates = useCallback(async (opts?: { silent?: boolean; openModal?: boolean }) => {
+    if (!isTauriDesktop()) {
+      if (opts?.openModal) {
+        setUpdateError('Desktop auto-updater is only available in the native app.');
+        setUpdateModalOpen(true);
+      }
+      return;
+    }
+    if (opts?.openModal) {
+      setUpdateModalOpen(true);
+    }
+    setUpdateChecking(true);
+    setUpdateError(null);
+    try {
+      const info = await tauriBridge.checkForUpdates();
+      if (info) {
+        setUpdateInfo(info);
+      }
+    } catch (err) {
+      if (!opts?.silent) {
+        setUpdateError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!isTauriDesktop() || updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    setUpdateProgress({
+      stage: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: updateInfo?.asset?.size ?? null,
+      percent: 0,
+      message: 'Starting update download...',
+    });
+    const poll = window.setInterval(() => {
+      tauriBridge.getUpdateProgress().then((p) => { if (p) setUpdateProgress(p); }).catch(() => {});
+    }, 300);
+    try {
+      await tauriBridge.installUpdate();
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setUpdateInstalling(false);
+    } finally {
+      window.clearInterval(poll);
+    }
+  }, [updateInstalling, updateInfo?.asset?.size]);
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    // Silent auto-check on startup (8s delay so boot stays snappy) + every 6 hours.
+    const initialTimer = window.setTimeout(() => {
+      void handleCheckForUpdates({ silent: true });
+    }, 8_000);
+    const periodicTimer = window.setInterval(() => {
+      void handleCheckForUpdates({ silent: true });
+    }, 6 * 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(periodicTimer);
+    };
+  }, [handleCheckForUpdates]);
   useEffect(() => {
     if (!isTauriDesktop()) return;
     void profilesBridge
@@ -4034,6 +4107,11 @@ export function App() {
             if (isMobile) setSidebarOpen(false);
           }}
           onOpenPalette={() => {setPaletteOpen(true); if (isMobile) setSidebarOpen(false);}}
+          updateAvailable={Boolean(updateInfo?.updateAvailable)}
+          updateVersion={updateInfo?.latestVersion ?? null}
+          updateInstalling={updateInstalling}
+          onCheckUpdates={() => void handleCheckForUpdates({ openModal: true })}
+          onOpenUpdate={() => setUpdateModalOpen(true)}
           profilesSnapshot={profilesSnapshot}
           onProfilesChange={setProfilesSnapshot}
           onOpenNewProfile={() => setNewProfileOpen(true)}
@@ -4046,6 +4124,17 @@ export function App() {
     <MusicProvider user={profile?.id} notify={setMyPresence}>
     <div className="flex h-[100dvh] w-screen overflow-hidden" style={{ background: 'var(--bg-sidebar)', color: 'var(--text)' }}>
       <SplashScreen ready={serverOnline} />
+      <UpdateModal
+        open={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        info={updateInfo}
+        checking={updateChecking}
+        installing={updateInstalling}
+        progress={updateProgress}
+        error={updateError}
+        onCheckAgain={() => void handleCheckForUpdates({ openModal: true })}
+        onInstall={() => void handleInstallUpdate()}
+      />
       {headerProject && <ProjectSettingsModal open project={headerProject} assistants={assistants}
         onClose={()=>setHeaderProject(null)} onDetected={onProjectDetected}
         onSave={payload=>onUpdateProject(headerProject.id,payload)}/>}
@@ -4095,6 +4184,9 @@ export function App() {
                     onProfilesChange={setProfilesSnapshot}
                     onOpenNewProfile={() => setNewProfileOpen(true)}
                     onOpenManageProfiles={() => setManageProfilesOpen(true)}
+                    updateAvailable={Boolean(updateInfo?.updateAvailable)}
+                    latestVersion={updateInfo?.latestVersion ?? null}
+                    onCheckUpdates={() => void handleCheckForUpdates({ openModal: true })}
                   />
                 )}
                 <button

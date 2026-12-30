@@ -115,7 +115,32 @@ export const profilesBridge = {
 export const tauriBridge = {
   openArtifactFolder: (path: string) => tauriInvoke<void>('open_artifact_folder', { path }),
   getAppVersion: () => tauriInvoke<string>('get_app_version'),
-  checkForUpdates: () => tauriInvoke<unknown>('check_for_updates'),
+  getInstallMode: () => tauriInvoke<'installer' | 'portable'>('get_install_mode'),
+  checkForUpdates: (feedUrl?: string) =>
+    tauriInvoke<{
+      currentVersion: string;
+      latestVersion: string;
+      updateAvailable: boolean;
+      installMode: 'installer' | 'portable';
+      feedUrl: string;
+      pubDate?: string | null;
+      notes?: string | null;
+      releaseUrl?: string | null;
+      asset?: { url: string; sha256?: string | null; size?: number | null } | null;
+    }>('check_for_updates', feedUrl ? { feedUrl } : undefined),
+  installUpdate: (feedUrl?: string) =>
+    tauriInvoke<{ ok: boolean; version: string; installMode: string; restarting: boolean }>(
+      'install_update',
+      feedUrl ? { feedUrl } : undefined,
+    ),
+  getUpdateProgress: () =>
+    tauriInvoke<{
+      stage: 'idle' | 'downloading' | 'verifying' | 'applying' | 'error';
+      downloadedBytes: number;
+      totalBytes?: number | null;
+      percent?: number | null;
+      message: string;
+    }>('get_update_progress'),
   getLaunchAtLogin: () => tauriInvoke<boolean>('get_launch_at_login'),
   setLaunchAtLogin: (enabled: boolean) => tauriInvoke<boolean>('set_launch_at_login', { enabled }),
   getCloseToTray: () => tauriInvoke<boolean>('get_close_to_tray'),

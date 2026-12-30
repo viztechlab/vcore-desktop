@@ -83,6 +83,19 @@ export function SettingsView(props: Props) {
   const [userBusyId, setUserBusyId] = useState<string | null>(null);
   const [deleteUserTarget, setDeleteUserTarget] = useState<UserDto | null>(null);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [installMode, setInstallMode] = useState<'installer' | 'portable' | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<Awaited<ReturnType<typeof tauriBridge.checkForUpdates>> | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<Awaited<ReturnType<typeof tauriBridge.getUpdateProgress>> | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    tauriBridge.getAppVersion().then((v) => { if (active) setAppVersion(v); }).catch(() => {});
+    tauriBridge.getInstallMode().then((m) => { if (active) setInstallMode(m); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
   const [pendingHighlight, setPendingHighlight] = useState<{ section: SettingsSection; text: string; nonce: number } | null>(null);
@@ -1099,27 +1112,121 @@ export function SettingsView(props: Props) {
                 </button>
               </div>
 
-              <div className="p-4 rounded-xl border flex items-center justify-between" style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}>
-                <div>
-                  <div className="font-semibold">Desktop Auto-Updater</div>
-                  <div style={{ color: 'var(--text-muted)' }}>{updateMsg || 'Checks Tauri update manifest & current version'}</div>
+              <div className="p-4 rounded-xl border space-y-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold">Desktop Auto-Updater</span>
+                      {appVersion && (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[11px] font-mono"
+                          style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}
+                        >
+                          v{appVersion}
+                        </span>
+                      )}
+                      {installMode && (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[11px] capitalize"
+                          style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}
+                        >
+                          {installMode}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                      {updateProgress && updateProgress.stage !== 'idle'
+                        ? updateProgress.message
+                        : updateMsg || 'Checks GitHub Releases for newer Installer or Portable builds'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {updateInfo?.updateAvailable && !updateInstalling && (
+                      <button
+                        className="px-3 py-1.5 rounded-lg font-medium text-white flex items-center gap-1.5"
+                        style={{ background: 'var(--accent)' }}
+                        onClick={async () => {
+                          setUpdateInstalling(true);
+                          setUpdateMsg(null);
+                          const poll = window.setInterval(() => {
+                            tauriBridge.getUpdateProgress().then(setUpdateProgress).catch(() => {});
+                          }, 300);
+                          try {
+                            await tauriBridge.installUpdate();
+                          } catch (err) {
+                            const msg = err instanceof Error ? err.message : String(err);
+                            setUpdateMsg(`Update failed: ${msg}`);
+                            setUpdateInstalling(false);
+                          } finally {
+                            window.clearInterval(poll);
+                          }
+                        }}
+                      >
+                        <Download size={14} />
+                        Download &amp; Install v{updateInfo.latestVersion}
+                      </button>
+                    )}
+                    <button
+                      className="px-3 py-1.5 rounded-lg border font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                      style={{ borderColor: 'var(--border)' }}
+                      disabled={updateChecking || updateInstalling}
+                      onClick={async () => {
+                        setUpdateChecking(true);
+                        setUpdateProgress(null);
+                        try {
+                          const info = await tauriBridge.checkForUpdates();
+                          if (!info) {
+                            setUpdateInfo(null);
+                            setUpdateMsg('Desktop updater is only available in the native app.');
+                            return;
+                          }
+                          setUpdateInfo(info);
+                          setAppVersion(info.currentVersion);
+                          setInstallMode(info.installMode);
+                          if (info.updateAvailable) {
+                            const mb = info.asset?.size
+                              ? ` (${(info.asset.size / (1024 * 1024)).toFixed(1)} MB)`
+                              : '';
+                            setUpdateMsg(`New version v${info.latestVersion} available for ${info.installMode}${mb}.`);
+                          } else {
+                            setUpdateMsg(`Up to date - running v${info.currentVersion} (${info.installMode}).`);
+                          }
+                        } catch (err) {
+                          setUpdateInfo(null);
+                          const msg = err instanceof Error ? err.message : String(err);
+                          setUpdateMsg(`Update check failed: ${msg}`);
+                        } finally {
+                          setUpdateChecking(false);
+                        }
+                      }}
+                    >
+                      {updateChecking ? 'Checking...' : 'Check Updates'}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  className="px-3 py-1.5 rounded-lg border font-medium hover:bg-[var(--bg-hover)]"
-                  style={{ borderColor: 'var(--border)' }}
-                  onClick={async () => {
-                    try {
-                      const ver = await tauriBridge.getAppVersion();
-                      const upd = await tauriBridge.checkForUpdates().catch(() => null);
-                      setUpdateMsg(upd ? `v${ver} · ${JSON.stringify(upd)}` : `Running v${ver} (up to date)`);
-                    } catch {
-                      const manifest = await vcoreApi.checkUpdateManifest().catch(() => null);
-                      setUpdateMsg(manifest ? `Latest manifest: v${manifest.version}` : 'Update check unavailable offline');
-                    }
-                  }}
-                >
-                  Check Updates
-                </button>
+
+                {updateProgress && (updateProgress.stage === 'downloading' || updateProgress.stage === 'verifying' || updateProgress.stage === 'applying') && (
+                  <div className="space-y-1">
+                    <div className="h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
+                      <div
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{
+                          width: `${Math.max(4, updateProgress.percent ?? 100)}%`,
+                          background: 'var(--accent)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateInfo?.updateAvailable && updateInfo.notes && (
+                  <div
+                    className="text-xs rounded-lg p-2.5 whitespace-pre-wrap max-h-32 overflow-y-auto"
+                    style={{ background: 'var(--bg)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
+                  >
+                    {updateInfo.notes}
+                  </div>
+                )}
               </div>
             </div>
           )}

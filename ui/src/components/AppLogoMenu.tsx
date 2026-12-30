@@ -13,6 +13,9 @@ interface AppLogoMenuProps {
   onProfilesChange?: (next: ProfilesSnapshot) => void;
   onOpenNewProfile?: () => void;
   onOpenManageProfiles?: () => void;
+  updateAvailable?: boolean;
+  latestVersion?: string | null;
+  onCheckUpdates?: () => void;
 }
 
 export function AppLogoMenu({
@@ -24,6 +27,9 @@ export function AppLogoMenu({
   onProfilesChange,
   onOpenNewProfile,
   onOpenManageProfiles,
+  updateAvailable,
+  latestVersion,
+  onCheckUpdates,
 }: AppLogoMenuProps) {
   const [open, setOpen] = useState(false);
   const [submenu, setSubmenu] = useState<'file' | 'profiles' | 'zoom' | null>(null);
@@ -123,9 +129,15 @@ export function AppLogoMenu({
   };
 
   const handleCheckUpdates = async () => {
-    setUpdateMsg('Checking…');
+    if (onCheckUpdates) {
+      setOpen(false);
+      setSubmenu(null);
+      onCheckUpdates();
+      return;
+    }
+    setUpdateMsg('Checking...');
     try {
-      const res = (await tauriBridge.checkForUpdates()) as { updateAvailable?: boolean; latestVersion?: string } | null;
+      const res = await tauriBridge.checkForUpdates();
       if (res?.updateAvailable) {
         setUpdateMsg(`Update available: v${res.latestVersion}`);
       } else {
@@ -398,10 +410,18 @@ export function AppLogoMenu({
           </div>
           <button
             type="button"
-            className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+            className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2"
             onClick={() => void handleCheckUpdates()}
           >
-            {updateMsg || 'Check for Updates'}
+            <span>
+              {updateMsg || (updateAvailable && latestVersion ? `Update Available (v${latestVersion})` : 'Check for Updates')}
+            </span>
+            {updateAvailable && !updateMsg && (
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ background: 'var(--accent)' }}
+              />
+            )}
           </button>
         </div>,
         document.body,

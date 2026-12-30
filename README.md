@@ -1,8 +1,21 @@
 # VCORE Cowork Desktop
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](https://github.com/viztechlab/vcore-desktop/releases)
+[![Latest Release](https://img.shields.io/github/v/release/viztechlab/vcore-desktop?label=Release)](https://github.com/viztechlab/vcore-desktop/releases/latest)
+
 Native desktop client for **VCORE Cowork** - a Rust workspace serving an [Axum](https://github.com/tokio-rs/axum) API and a React/Vite UI inside a [Tauri 2](https://tauri.app/) shell. It brings the AI Cowork experience (multi-agent threads, team channels, rooms with a pixel working-area engine, workspace tools, skills/MCP, remote workspaces, a desktop Pilot companion) to a local, self-hosted desktop app.
 
 MIT Licensed. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party components.
+
+## Download & auto-updates
+
+Prebuilt Windows packages are published on [GitHub Releases](https://github.com/viztechlab/vcore-desktop/releases):
+
+- **Installer** (`VCORE-Cowork-Desktop-Setup-<version>.exe`) - per-user NSIS setup (no admin required), installs into `%LOCALAPPDATA%\Programs\VCORE Cowork Desktop`.
+- **Portable** (`VCORE-Cowork-Desktop-Portable-<version>.zip`) - extract anywhere and run `vcore-cowork-desktop.exe`; all data stays inside `<exe folder>\data`.
+
+The desktop app automatically checks GitHub Releases for newer versions matching its install mode (`Installer` or `Portable`), verifies SHA-256 checksums before applying, and updates in place without touching your data. You can also trigger checks manually from the **VC menu -> Check for Updates** or **Settings -> Storage & Updates**.
 
 ## Features
 
@@ -51,7 +64,7 @@ VCORE DESKTOP/
   resources/          # Bundled artifact templates/runtime and remote-workspace builder snapshot
   skills/             # Built-in skill packs (antislop*, design-taste-frontend, taste-copywriting) embedded into the server
   .skills/            # Project-level skills used by coding agents
-  docs/               # Architecture, parity and feature notes (Indonesian)
+  docs/               # Architecture, parity and feature notes
   scripts/            # Toolchain bootstrap, cargo wrapper, dev/build helpers
   design/             # Static UI mockups
 ```
@@ -109,6 +122,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 # Portable package (folder + zip, no installer / registry / admin)
 #   -> dist\VCORE-Cowork-Desktop-Portable-<version>\.zip
 powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1
+
+# Full GitHub Release bundle (Installer .exe + Portable .zip + latest.json with SHA-256)
+#   Add -Publish to create and upload the GitHub Release via gh CLI
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipTests
 ```
 
 `build-installer.ps1` / `build-portable.ps1` accept `-SkipUiBuild`, `-SkipTests` (installer only) and `-SkipRustBuild` to reuse an existing `ui/dist` or release binary.
@@ -117,7 +134,7 @@ Release output: `%LOCALAPPDATA%\vcore-desktop-target\release\vcore-cowork-deskto
 
 ### Installer vs portable
 
-- **Installer** (`dir\VCORE-Cowork-Desktop-Setup-<ver>.exe`): NSIS Modern UI 2, installs per-user to `%LOCALAPPDATA%\Programs\VCORE Cowork Desktop` (no UAC), Start Menu + Desktop shortcuts, uninstall entry under `HKCU\...\Uninstall\com.vcore.cowork.desktop`. User data stays in `%LOCALAPPDATA%\VCORE\CoworkDesktop` (chats, DB, profiles) and `%LOCALAPPDATA%\com.vcore.cowork.desktop` (WebView2 cache).
+- **Installer** (`dist\VCORE-Cowork-Desktop-Setup-<ver>.exe`): NSIS Modern UI 2, installs per-user to `%LOCALAPPDATA%\Programs\VCORE Cowork Desktop` (no UAC), Start Menu + Desktop shortcuts, uninstall entry under `HKCU\...\Uninstall\com.vcore.cowork.desktop`. User data stays in `%LOCALAPPDATA%\VCORE\CoworkDesktop` (chats, DB, profiles) and `%LOCALAPPDATA%\com.vcore.cowork.desktop` (WebView2 cache).
 - **Portable** (`dist\VCORE-Cowork-Desktop-Portable-<ver>.zip`): extract anywhere and run `vcore-cowork-desktop.exe`. It ships a `portable.flag` file next to the exe; when present (or `VCORE_PORTABLE=1`), `profiles::portable_data_root()` puts everything in `<exe folder>\data` (SQLite DB, logs, tray prefs, named profiles, WebView2 cache) and the app uses ports `8798/8799/8800` plus `_portable` single-instance mutexes, so it runs side by side with an installed copy. No registry writes except the notification AppUserModelID / launch-at-login keys you opt into.
 
 The debug server binary used for local API testing lives at `%LOCALAPPDATA%\vcore-desktop-target\debug\vcore-server.exe`.
@@ -130,6 +147,7 @@ The debug server binary used for local API testing lives at `%LOCALAPPDATA%\vcor
 | `VCORE_PORT` | API port for a standalone `vcore-server` (default `8788`). |
 | `VCORE_MASTER_KEY` | Master key used to encrypt stored credentials/config (per data directory). |
 | `VCORE_TOOLS_DIR` | Override location of the Rust + MinGW toolchain found by `scripts\cargo-env.ps1`. |
+| `VCORE_UPDATE_FEED_URL` | Override the auto-updater manifest URL (defaults to public GitHub Releases `latest.json`). |
 
 Local live-testing recipe (copied data dir, debug server on a spare port + Vite) is documented in [AGENTS.md](AGENTS.md).
 
@@ -151,7 +169,7 @@ VCORE Cowork Desktop is an independent Rust + Tauri implementation. Its behaviou
 - **[OpenSky](https://github.com/RebornQ/opensky)** - reference implementation studied for the Windows Pilot companion (desktop control, local commands, consent and capture).
 - **[models.dev](https://models.dev)** - the bundled `crates/vcore-core/catalog/provider-models.json` is a trimmed snapshot of the models.dev catalog (MIT), with per-provider logo files credited in place.
 
-Bundled third-party components with their own licenses - the Taste Skill 2.6 and web-quality-skills packs, OFL fonts, EmulatorJS/libretro cores, and the audio-capturer DLL in the remote-workspace builder - are inventoried in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Routine npm/Cargo dependencies are listed there by family; run `cargo about` / your lockfile audit for the full per-package inventory.
+Bundled and on-demand third-party components with their own licenses - including **OpenCode CLI** (MIT, staged at build time), **ONLYOFFICE Document Server / `onlyoffice-x2t-wasm`** (GNU AGPLv3, downloaded on demand when enabling the Office editor), **OfficeCLI** (Apache-2.0, optional CLI), the Taste Skill 2.6 and web-quality-skills packs, OFL fonts, EmulatorJS/libretro cores (MIT/GPL-family), and the audio-capturer DLL in the remote-workspace builder - are inventoried in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Routine npm/Cargo dependencies are listed there by family; run `cargo about` / your lockfile audit for the full per-package inventory.
 
 ## Contributing
 

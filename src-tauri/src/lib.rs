@@ -21,6 +21,7 @@ use vcore_server::{build_router, AppState};
 
 mod office_editor;
 mod splash;
+mod updater;
 static PILOT_SERVER: OnceLock<AppState> = OnceLock::new();
 
 #[tauri::command]
@@ -261,37 +262,30 @@ fn window_start_dragging(window: tauri::Window) {
     let _ = window.start_dragging();
 }
 
-/// Checks either public CDN feed or LAN Host `/api/updates/latest.json` mirror (Phase 5 Auto-Updater).
+#[tauri::command]
+fn get_install_mode() -> &'static str {
+    updater::install_mode_str()
+}
+
+/// Checks GitHub Releases (or `VCORE_UPDATE_FEED_URL` / explicit `feed_url`)
+/// for a newer VCORE Cowork Desktop release matching the running install mode.
 #[tauri::command]
 async fn check_for_updates(feed_url: Option<String>) -> Result<Value, String> {
-    let base = SERVER_URL
-        .get()
-        .cloned()
-        .unwrap_or_else(|| "http://127.0.0.1:8788".to_string());
-    let target = feed_url
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| format!("{base}/api/updates/latest.json"));
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(6))
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let res = client
-        .get(&target)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json::<Value>()
-        .await
-        .map_err(|e| e.to_string())?;
-    let current = env!("CARGO_PKG_VERSION");
-    let latest = res.get("version").and_then(|v| v.as_str()).unwrap_or(current);
-    Ok(json!({
-        "currentVersion": current,
-        "latestVersion": latest,
-        "updateAvailable": latest != current,
-        "manifest": res
-    }))
+    let info = updater::check(feed_url).await?;
+    serde_json::to_value(info).map_err(|e| e.to_string())
+}
+
+/// Downloads, SHA-256 verifies, and applies the latest update for the running
+/// install mode (NSIS silent upgrade for Installer, safe folder swap preserving
+/// `data\` for Portable), then restarts the app.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, feed_url: Option<String>) -> Result<Value, String> {
+    updater::download_and_install(app, feed_url).await
+}
+
+#[tauri::command]
+fn get_update_progress() -> Value {
+    serde_json::to_value(updater::current_progress()).unwrap_or_else(|_| json!({}))
 }
 
 #[cfg(windows)]
@@ -807,9 +801,13 @@ pub fn run() {
             downloads::pick_directory_dialog,
             get_server_url,
             get_app_version,
+            get_install_mode,
             office_editor::office_editor_url,
             office_editor::setup_office,
+            office_editor::office_setup_progress,
             check_for_updates,
+            install_update,
+            get_update_progress,
             window_minimize,
             window_toggle_maximize,
             window_is_maximized,

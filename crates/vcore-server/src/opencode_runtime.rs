@@ -1137,6 +1137,94 @@ fn extract_json_candidate(raw: &str) -> Option<&str> {
     }
 }
 
+/// Lenient JSON parser for LLM-emitted tool-call envelopes (`{"tool_calls":[...]}`):
+/// tries strict `serde_json::from_str` first, and if a model drops a closing brace
+/// (e.g. `"}]}` instead of `"}}]}` at the end of a long `write_file` payload),
+/// leaves a trailing comma, or emits raw newlines inside a string literal, repairs
+/// the bracket/string structure cleanly without mutating characters inside strings.
+fn parse_json_lenient(candidate: &str) -> Option<Value> {
+    if let Ok(v) = serde_json::from_str::<Value>(candidate) {
+        return Some(v);
+    }
+
+    let mut out = String::with_capacity(candidate.len() + 16);
+    let mut stack: Vec<char> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for ch in candidate.chars() {
+        if in_string {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => {
+                    out.push(ch);
+                    escaped = true;
+                }
+                '"' => {
+                    out.push(ch);
+                    in_string = false;
+                }
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c => out.push(c),
+            }
+            continue;
+        }
+
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push(ch);
+            }
+            '{' => {
+                stack.push('}');
+                out.push(ch);
+            }
+            '[' => {
+                stack.push(']');
+                out.push(ch);
+            }
+            '}' | ']' => {
+                // Strip trailing comma immediately before a closer.
+                let trimmed_len = out.trim_end().len();
+                if trimmed_len > 0 && out.as_bytes()[trimmed_len - 1] == b',' {
+                    out.truncate(trimmed_len - 1);
+                }
+                if stack.contains(&ch) {
+                    while let Some(expected) = stack.pop() {
+                        out.push(expected);
+                        if expected == ch {
+                            break;
+                        }
+                    }
+                }
+            }
+            c => out.push(c),
+        }
+    }
+
+    if in_string {
+        if escaped {
+            out.pop();
+        }
+        out.push('"');
+    }
+    while let Some(expected) = stack.pop() {
+        let trimmed_len = out.trim_end().len();
+        if trimmed_len > 0 && out.as_bytes()[trimmed_len - 1] == b',' {
+            out.truncate(trimmed_len - 1);
+        }
+        out.push(expected);
+    }
+
+    serde_json::from_str::<Value>(&out).ok()
+}
+
 fn parse_pilot_cli_output(
     raw: &str,
     allowed_tools: &std::collections::HashSet<&str>,
@@ -1144,7 +1232,7 @@ fn parse_pilot_cli_output(
     let Some(candidate) = extract_json_candidate(raw) else {
         return (Vec::new(), raw.trim().to_string());
     };
-    let Ok(val) = serde_json::from_str::<Value>(candidate) else {
+    let Some(val) = parse_json_lenient(candidate) else {
         return (Vec::new(), raw.trim().to_string());
     };
 
@@ -1229,5 +1317,21 @@ mod pilot_adapter_tests {
         assert_eq!(imgs.len(), 1);
         assert_eq!(imgs[0].0, "image/jpeg");
         assert_eq!(cleaned, "Check this: [Attached screenshot #1] please.");
+    }
+
+    #[test]
+    fn repairs_missing_closing_brace_in_large_write_file_tool_call() {
+        let allowed: std::collections::HashSet<&str> = ["update_focus", "write_file"].into();
+        // Exact malformed shape emitted by free models when writing long Python scripts:
+        // missing one `}` before `]}` at the end.
+        let raw = r#"{"tool_calls":[{"name":"update_focus","arguments":{"focus":"Make docx"}},{"name":"write_file","arguments":{"path":"buat_docx.py","content":"print('OK [1]')\n"}]}"#;
+        let (calls, text) = parse_pilot_cli_output(raw, &allowed);
+        assert!(text.is_empty());
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "update_focus");
+        assert_eq!(calls[1].0, "write_file");
+        let args: Value = serde_json::from_str(&calls[1].1).unwrap();
+        assert_eq!(args["path"], "buat_docx.py");
+        assert_eq!(args["content"], "print('OK [1]')\n");
     }
 }

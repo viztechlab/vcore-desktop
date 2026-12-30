@@ -42,6 +42,7 @@
       "../ui/node_modules/@types/node/": "agent-modules/@types/node/",
       "../ui/node_modules/undici-types/": "agent-modules/undici-types/",
       "../ui/node_modules/typescript/": "agent-modules/typescript/",
+      "../ui/node_modules/@typescript/": "agent-modules/@typescript/",
       "../resources/remote-workspace-builder/": "remote-workspace-builder/"
     },
     "icon": [

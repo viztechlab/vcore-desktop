@@ -130,6 +130,10 @@ fn stage_artifact_runtime(staged: &FsPath) -> Result<()> {
     for package in ["typescript", "@types/node", "undici-types"] {
         copy_tree_overwrite(&modules.join(package), &runtime.join("agent-modules").join(package))?;
     }
+    let ts_native = modules.join("@typescript");
+    if ts_native.is_dir() {
+        copy_tree_overwrite(&ts_native, &runtime.join("agent-modules").join("@typescript"))?;
+    }
     Ok(())
 }
 

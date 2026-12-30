@@ -30,6 +30,7 @@ powershell -ExecutionPolicy Bypass -File scripts\cargo-env.ps1 test  -p vcore-se
 
 ## Checklist before opening a PR
 
+- **Encoding & dash lint:** `python scripts/check-encoding.py` exits 0 (UTF-8 without BOM, LF line endings except `*.ps1/*.bat/*.cmd`, no mojibake, no em/en dashes).
 - **Rust:** `cargo-env.ps1 check -p <crate>` and `cargo-env.ps1 test -p vcore-server` pass without new warnings.
 - **UI:** `cd ui && npx tsc --noEmit && npm run build` is clean. Restore `ui/tsconfig.tsbuildinfo` if the build touched it (`git checkout -- ui/tsconfig.tsbuildinfo`).
 - **UI tests:** `node ui/tests/pilot.test.cjs`, `node ui/tests/voice-interrupt.test.cjs`, `node ui/tests/rooms.test.cjs` (the rooms suite needs a debug server and disposable data dirs - see the notes in `docs/COWORK_TOOL_PARITY.md`).

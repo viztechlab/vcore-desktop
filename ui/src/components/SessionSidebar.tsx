@@ -7,7 +7,7 @@ import { toast } from '../lib/toast';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlarmClock, Hash, Archive, Blocks, Bot, Check, ChevronDown, ChevronRight, CircleUser, Compass, Copy, DoorOpen, EyeOff, Folder, FolderPlus, HardDrive, List, Mail, MessageSquare,
+  AlarmClock, ArrowDownToLine, Hash, Archive, Blocks, Bot, Check, ChevronDown, ChevronRight, CircleUser, Compass, Copy, DoorOpen, EyeOff, Folder, FolderPlus, HardDrive, List, Mail, MessageSquare,
   MoreHorizontal, PanelLeft, Pencil, Pin, Plus, Search, Settings, SlidersHorizontal, Timer, Trash2, Users, X,
 } from 'lucide-react';
 import { AssistantDto, ManualPresenceStatus, ModeStatus, PresenceSnapshot, ProjectDto, ThreadDto, UpsertProjectPayload, UserDto, vcoreApi } from '../lib/api';
@@ -135,6 +135,11 @@ interface Props {
   onOpenSettings: () => void;
   onOpenPilot?: () => void;
   onOpenPalette?: () => void;
+  updateAvailable?: boolean;
+  updateVersion?: string | null;
+  updateInstalling?: boolean;
+  onCheckUpdates?: () => void;
+  onOpenUpdate?: () => void;
   profilesSnapshot?: ProfilesSnapshot | null;
   onProfilesChange?: (next: ProfilesSnapshot) => void;
   onOpenNewProfile?: () => void;
@@ -327,6 +332,11 @@ export function SessionSidebar({
   onOpenSettings,
   onOpenPilot,
   onOpenPalette,
+  updateAvailable,
+  updateVersion,
+  updateInstalling,
+  onCheckUpdates,
+  onOpenUpdate,
   profilesSnapshot,
   onProfilesChange,
   onOpenNewProfile,
@@ -1506,6 +1516,9 @@ export function SessionSidebar({
               onProfilesChange={onProfilesChange}
               onOpenNewProfile={onOpenNewProfile}
               onOpenManageProfiles={onOpenManageProfiles}
+              updateAvailable={updateAvailable}
+              latestVersion={updateVersion}
+              onCheckUpdates={onCheckUpdates}
             />
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
@@ -2162,6 +2175,31 @@ export function SessionSidebar({
                   request - message search in a thread stays on the chat anchor
                   rail's lens / Ctrl+F, and the Teams board is reachable from a
                   team view. */}
+              {(updateAvailable || updateInstalling) && onOpenUpdate && (
+                <button
+                  type="button"
+                  className="relative p-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
+                  title={
+                    updateInstalling
+                      ? 'Installing update...'
+                      : updateVersion
+                        ? `Update available: v${updateVersion} - Click to install`
+                        : 'Update available - Click to install'
+                  }
+                  aria-label="Update available"
+                  onClick={onOpenUpdate}
+                >
+                  <ArrowDownToLine
+                    size={14}
+                    className={updateInstalling ? 'animate-pulse' : undefined}
+                    style={{ color: 'var(--accent)' }}
+                  />
+                  <span
+                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+                    style={{ background: 'var(--accent)' }}
+                  />
+                </button>
+              )}
               <button
                 type="button"
                 className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
