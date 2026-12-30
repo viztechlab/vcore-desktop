@@ -526,14 +526,14 @@ impl BuiltinRegistry {
                 tool.description="Browser in active workspace. via:local for desktop. Use snapshot before interaction, close when done.".into();
             }
             if matches!(tool.name.as_str(),"terminal_run"|"run_command"){
-                tool.description="Run remotely. For builds/tests set background:true. When blocked, pause_turn with reason background and sessionId to resume on exit. Do not poll.".into();
+                tool.description="Run remotely. For builds/tests set background:true. Results resume the session automatically after a final answer. Do not poll.".into();
             }
             if tool.name=="terminal"{
                 tool.description="Remote interactive shell. create then run/type/read/interrupt/close by sessionId. For detached commands use terminal_run.".into();
                 tool.parameters["properties"]["action"]["enum"]=json!(["create","list","run","type","read","interrupt","stop","close"]);
             }
             if tool.name=="terminal_read" {
-                tool.description="Read a remote job by sessionId. Use pause_turn to await completion.".into();
+                tool.description="Read a remote job by sessionId. Completion is reported automatically.".into();
             }
         }
     }

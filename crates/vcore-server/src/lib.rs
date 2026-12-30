@@ -2471,17 +2471,17 @@ async fn start_run_inner(
     let run = pilot_tasks::Run::new(task.as_ref(), &workspace_root);
     let cancel = run.token.clone();
     let background_epoch;
-    let mut wake_dependency = None;
+    let mut wake_dependencies = Vec::new();
     {
         let mut runs = state.active_runs.lock().await;
         if is_wake {
             if runs.contains_key(&thread_id) { return Ok(false); }
-            let Some(scope) = state.background_jobs.take_resume(&thread_id) else {
+            let Some((scope, reports)) = state.background_jobs.take_resume(&thread_id) else {
                 return Ok(true);
             };
             req.from_guest = scope.from_guest;
             req.permission_mode = Some(scope.restricted_permission(req.permission_mode.as_deref()));
-            wake_dependency = Some(scope.dependency);
+            wake_dependencies = reports;
             req.assistant_code = Some(scope.assistant);
             if scope.mode != "agent" || req.mode.is_none() {
                 req.mode = Some(scope.mode);
@@ -2859,7 +2859,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 mode: cfg.mode.clone(),
                 permission: cfg.permission_mode.clone(),
             },
-        ), wake_dependency, state.background_jobs.dependencies(thread_id.clone()))
+        ), wake_dependencies, state.background_jobs.dependencies(thread_id.clone()))
         .with_pilot_verification(verification)
         .with_settings_call(Some(Arc::new(move |args: Value| {
             let state = settings_state.clone();
@@ -3050,7 +3050,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 .unwrap_or_default();
                 let is_done = last_reply.contains("[GOAL_COMPLETE]");
                 let wait = wait.as_deref();
-                if !is_done && wait == Some("background") && state.background_jobs.is_waiting(&tid_clone) {
+                if !is_done && !last_reply.contains("[GOAL_BLOCKED]") && state.background_jobs.is_waiting(&tid_clone) {
                     break;
                 }
                 let is_blocked = wait == Some("user") || last_reply.contains("[GOAL_BLOCKED]");

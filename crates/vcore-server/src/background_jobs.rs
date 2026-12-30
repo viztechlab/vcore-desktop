@@ -11,7 +11,7 @@
 //!    and the model receives it as a `<background_process>` context block;
 //! 2. emits `background:done` / `process:done` so the UI refreshes and the
 //!    background strip closes its row;
-//! 3. wakes an idle thread only for a requested, unconsumed dependency. If a run is still active the wake waits for it to finish. A chat
+//! 3. wakes an idle thread for unconsumed reports after a final answer or explicit wait. If a run is still active the wake waits for it to finish. A chat
 //!    Stop pressed AFTER the job started suppresses the wake (the user asked
 //!    for silence); the note is still written for the transcript.
 //!
@@ -58,6 +58,7 @@ struct Inner {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ResumeScope {
+    /// Empty for a normal final answer, otherwise the explicitly selected job.
     pub dependency: String,
     pub from_guest: bool,
     pub assistant: String,
@@ -134,7 +135,7 @@ impl BackgroundJobs {
         let mut inner = self.inner.lock().unwrap();
         if inner.stop_epochs.get(thread).copied().unwrap_or_default() == epoch {
             match event {
-                "started" | "remote_started" => {
+                "track" | "remote_started" => {
                     inner.eligible.entry(thread.into()).or_default().insert(session_id.into());
                 }
                 "consumed" | "assistant_stop" => {
@@ -153,6 +154,16 @@ impl BackgroundJobs {
                     }
                 }
                 "complete" => {
+                    // A plain final answer leaves all outstanding jobs armed.
+                    if inner.eligible.get(thread).is_some_and(|ids| !ids.is_empty())
+                        || inner.pending_wake.contains_key(thread)
+                    {
+                        inner.waiting.insert(thread.into(), scope.clone());
+                    } else {
+                        inner.waiting.remove(thread);
+                    }
+                }
+                "await_user" => {
                     inner.waiting.remove(thread);
                     inner.pending_wake.remove(thread);
                     inner.eligible.remove(thread);
@@ -256,15 +267,20 @@ impl BackgroundJobs {
     pub(crate) fn can_resume(&self, thread: &str) -> bool {
         let inner = self.inner.lock().unwrap();
         inner.waiting.get(thread).is_some_and(|ticket|
-            inner.pending_wake.get(thread).is_some_and(|ids| ids.contains(&ticket.dependency)))
+            inner.pending_wake.get(thread).is_some_and(|ids| !ids.is_empty() && (ticket.dependency.is_empty() || ids.contains(&ticket.dependency))))
     }
 
-    pub(crate) fn take_resume(&self, thread: &str) -> Option<ResumeScope> {
+    pub(crate) fn take_resume(&self, thread: &str) -> Option<(ResumeScope, Vec<String>)> {
         let mut inner = self.inner.lock().unwrap();
         let ticket = inner.waiting.get(thread)?;
-        if !inner.pending_wake.get(thread)?.contains(&ticket.dependency) { return None; }
-        inner.pending_wake.remove(thread)?;
-        inner.waiting.remove(thread)
+        let ready = inner.pending_wake.get(thread)?;
+        if ready.is_empty() || (!ticket.dependency.is_empty() && !ready.contains(&ticket.dependency)) {
+            return None;
+        }
+        // Claim one batch under the same lock. Later arrivals belong to the next turn.
+        let mut reports: Vec<_> = inner.pending_wake.remove(thread)?.into_iter().collect();
+        reports.sort();
+        Some((inner.waiting.remove(thread)?, reports))
     }
 }
 
@@ -343,6 +359,7 @@ async fn tick(state: &AppState) {
         };
         {
             let mut inner = state.background_jobs.inner.lock().unwrap();
+            if inner.user_stops.contains_key(&id) { continue; }
             inner.jobs.insert(id.clone(), job.clone());
         }
         // Parity with DPCORE: announce the job so live UIs can react at once.
@@ -383,7 +400,12 @@ async fn tick(state: &AppState) {
         }
         let out = sess.read_output(Some(0), 6000, false);
         let tail = out["output"].as_str().unwrap_or("").to_string();
-        finished.push(job.session_id.clone());
+        // A user or tool stop may have claimed the job since the snapshot.
+        {
+            let mut inner = state.background_jobs.inner.lock().unwrap();
+            if inner.jobs.remove(&job.session_id).is_none() { continue; }
+            inner.agent_sessions.remove(&job.session_id);
+        }
         finish_job(state, &job, info.exit_code, &tail, None).await;
     }
     if !finished.is_empty() {
@@ -412,42 +434,21 @@ async fn tick(state: &AppState) {
     // 5. Wake idle threads that have a finished background report to read.
     let wakes: Vec<String> = {
         let inner = state.background_jobs.inner.lock().unwrap();
-        inner.pending_wake.iter().filter(|(thread, ids)| {
-            inner.waiting.get(*thread).is_none_or(|ticket| ids.contains(&ticket.dependency))
-        }).map(|(thread, _)| thread.clone()).collect()
+        inner.pending_wake.keys().cloned().collect()
     };
     for thread_id in wakes {
-        if state.active_runs.lock().await.contains_key(&thread_id) {
-            continue;
-        }
-        if !state.background_jobs.can_resume(&thread_id) {
-            if !state.background_jobs.is_waiting(&thread_id) {
-                state.background_jobs.inner.lock().unwrap().pending_wake.remove(&thread_id);
-            }
+        if state.active_runs.lock().await.contains_key(&thread_id)
+            || !state.background_jobs.can_resume(&thread_id)
+        {
             continue;
         }
         match crate::wake_after_background(state, &thread_id).await {
-            Ok(true) => {
-                state
-                    .background_jobs
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .pending_wake
-                    .remove(&thread_id);
-            }
+            Ok(true) => {}
             Ok(false) => {
                 // A run took the slot between the check and the start: retry next tick.
             }
             Err(e) => {
                 tracing::warn!(thread_id = %thread_id, "background wake failed: {e}");
-                state
-                    .background_jobs
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .pending_wake
-                    .remove(&thread_id);
             }
         }
     }
@@ -561,7 +562,7 @@ async fn finish_job(
 
     // A chat Stop pressed after the job began suppresses the auto-wake; the note
     // still exists in the transcript for the next manual turn.
-    if stopped_by.is_none() && job.stop_epoch == state.background_jobs.stop_epoch(&job.thread_id) {
+    if matches!(stopped_by, None | Some("user")) && job.stop_epoch == state.background_jobs.stop_epoch(&job.thread_id) {
         state.background_jobs.queue_wake(job);
     }
 }
@@ -576,17 +577,17 @@ mod background_regression {
         let notify = jobs.notifier("t".into(), 0, ResumeScope {
             from_guest: true, permission: "ask".into(), ..Default::default()
         });
-        notify("build".into(), "started".into());
+        notify("build".into(), "track".into());
         notify("build".into(), "await_background".into());
         jobs.queue_wake(&job("build"));
-        let scope = jobs.take_resume("t").unwrap();
+        let (scope, _) = jobs.take_resume("t").unwrap();
         assert!(scope.from_guest);
         assert_eq!(scope.restricted_permission(Some("allow")), "ask");
         assert_eq!(scope.restricted_permission(Some("deny-readonly")), "deny-readonly");
     }
 
     #[tokio::test]
-    async fn watcher_reports_and_resumes_only_the_waiting_turn() {
+    async fn watcher_resumes_explicit_waits_final_answers_and_user_stops() {
         use axum::{Json, Router};
         use serde_json::Value;
         let dir = tempfile::tempdir().unwrap();
@@ -609,18 +610,22 @@ mod background_regression {
                 let call = |name: &str, args: Value| json!({"choices":[{"delta":{"tool_calls":[{
                     "index":0,"id":format!("call_{name}"),"function":{"name":name,"arguments":args.to_string()}
                 }]},"finish_reason":"tool_calls"}]});
-                let step = if messages.contains("BG_CHAIN") && !messages.contains("background_process id=") {
-                    if messages.contains("sessionId") && body["messages"].as_array().unwrap().iter().any(|m| m["role"]=="tool") {
-                        let tool = body["tools"].as_array().unwrap().iter().find(|t| t["function"]["name"]=="pause_turn").unwrap();
-                        let desc = tool["function"]["description"].as_str().unwrap();
-                        let ids: Vec<String> = serde_json::from_str(desc.split_once("Available dependencies: ").unwrap().1).unwrap();
-                        call("pause_turn", json!({"reason":"background","message":"Checking the result.","sessionId":ids[0]}))
-                    } else {
+                let reply = |text: &str| json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
+                let step = if messages.contains("BG_CHAIN") {
+                    let tools = body["messages"].as_array().unwrap().iter().filter(|m| m["role"]=="tool").count();
+                    if messages.contains("stopped-by=") {
+                        reply("Stopped as requested.")
+                    } else if tools == 0 {
                         let cmd = if cfg!(windows) {"Start-Sleep 1; echo VCORE_CHAIN_OK"} else {"sleep 1; echo VCORE_CHAIN_OK"};
                         call("terminal_run",json!({"command":cmd,"background":true}))
+                    } else if tools == 1 && messages.contains("background_process id=") {
+                        let cmd = if cfg!(windows) {"Start-Sleep 30"} else {"sleep 30"};
+                        call("terminal_run",json!({"command":cmd,"background":true}))
+                    } else {
+                        reply("Running.")
                     }
                 } else {
-                    json!({"choices":[{"delta":{"content":"Build verified."},"finish_reason":"stop"}]})
+                    reply("Build verified.")
                 };
                 tx.send(body).unwrap();
                 format!("data: {step}\n\ndata: [DONE]\n\n")
@@ -638,12 +643,12 @@ mod background_regression {
         let notify = state.background_jobs.notifier("t".into(), 0, ResumeScope {
             dependency: String::new(), assistant: "coder".into(), mode: "agent".into(), permission: "ask".into(), from_guest: false,
         });
-        notify("old".into(), "started".into());
+        notify("old".into(), "track".into());
         finish_job(&state, &job("old"), Some(0), "old result", None).await;
-        notify("question".into(), "complete".into());
+        notify("question".into(), "await_user".into());
         tick(&state).await;
         assert!(!state.active_runs.lock().await.contains_key("t"));
-        notify("build".into(), "started".into());
+        notify("build".into(), "track".into());
         notify("build".into(), "await_background".into());
         sqlx::query("INSERT INTO cowork_messages (id,thread_id,sender_type,sender_name,content,status,metadata_json,created_at) VALUES ('wait','t','assistant','Coder','Checking','sent',?,'2026-01-02')")
             .bind(json!({"waitState":"background","waitSessionId":"build"}).to_string())
@@ -672,6 +677,19 @@ mod background_regression {
             .fetch_one(db.pool()).await.unwrap();
         assert_eq!(left, 0);
 
+        // A plain final response can also survive restart with multiple reports.
+        let auto = state.background_jobs.notifier("t".into(), 0, ResumeScope::default());
+        auto("first".into(), "track".into());
+        auto("second".into(), "track".into());
+        auto("answer".into(), "complete".into());
+        inbox::checkpoint(&state,"t").await.unwrap();
+        finish_job(&state, &job("first"), Some(0), "ok", None).await;
+        finish_job(&state, &job("second"), None, "partial", Some("user")).await;
+        state.background_jobs = BackgroundJobs::default();
+        inbox::recover(&state).await.unwrap();
+        assert_eq!(state.background_jobs.take_resume("t").unwrap().1, ["first", "second"]);
+        inbox::clear(&state, "t").await.unwrap();
+
         // Real PTY, real tool loop, mock provider. No magic phrase in the reply.
         sqlx::query("INSERT INTO cowork_threads (id,title,owner_id,created_at,updated_at,settings_json) SELECT 'chain','test',id,'now','now',? FROM users LIMIT 1")
             .bind(json!({"modelId":"mock"}).to_string()).execute(db.pool()).await.unwrap();
@@ -679,20 +697,38 @@ mod background_regression {
             .execute(db.pool()).await.unwrap();
         let req = serde_json::from_value(json!({"providerId":"mock","assistantCode":"coder","permissionMode":"allow","workspacePath":dir.path()})).unwrap();
         assert!(crate::start_agent_run(&state,"chain",req,false).await.unwrap());
-        tokio::time::timeout(Duration::from_secs(15), async {
+        let mut stopped = false;
+        tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 tick(&state).await;
-                if !state.active_runs.lock().await.contains_key("chain") && !state.background_jobs.is_waiting("chain") { break; }
+                if !state.active_runs.lock().await.contains_key("chain") {
+                    if !state.background_jobs.is_waiting("chain") { break; }
+                    if !stopped {
+                        if let Some(info) = state.terminals.list_sessions().await.into_iter()
+                            .find(|s| !s.exited && command_of(s).ends_with(" 30"))
+                        {
+                            state.background_jobs.on_user_stop(&info.id, &info, "partial output".into());
+                            state.terminals.kill_session(&info.id).await.unwrap();
+                            stopped = true;
+                        }
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }).await.unwrap();
         let mut calls = Vec::new();
         while let Ok(request) = rx.try_recv() { calls.push(request); }
-        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.len(), 5);
+        assert!(stopped);
+        let last = calls[4]["messages"].to_string();
+        assert!(last.contains("stopped-by=") && last.contains("partial output"));
+        assert!(last.contains("Do not restart it"));
         assert!(calls[2]["messages"].to_string().contains("VCORE_CHAIN_OK"));
         let states: Vec<String> = sqlx::query_scalar("SELECT coalesce(json_extract(metadata_json,'$.waitState'),json_extract(metadata_json,'$.resumeReason'),'tool') FROM cowork_messages WHERE thread_id='chain' AND sender_type='assistant' ORDER BY rowid")
             .fetch_all(db.pool()).await.unwrap();
-        assert_eq!(states, ["tool", "background", "background_process"]);
+        assert_eq!(states, ["tool", "tool", "background_process", "tool", "background_process"]);
+        tick(&state).await;
+        assert!(!state.active_runs.lock().await.contains_key("chain"));
         server.abort();
     }
 
@@ -704,13 +740,13 @@ mod background_regression {
     }
 
     #[test]
-    fn completion_during_research_cannot_restart_the_turn() {
+    fn waiting_for_a_user_decision_disarms_background_wakes() {
         let jobs = BackgroundJobs::default();
         let notify = jobs.notifier("t".into(), 0, ResumeScope::default());
-        notify("build".into(), "started".into());
+        notify("build".into(), "track".into());
         jobs.queue_wake(&job("build"));
         assert!(!jobs.can_resume("t"));
-        notify("answer".into(), "complete".into());
+        notify("answer".into(), "await_user".into());
         assert!(jobs.inner.lock().unwrap().pending_wake.is_empty());
         jobs.queue_wake(&job("build"));
         assert!(!jobs.can_resume("t"));
@@ -721,7 +757,7 @@ mod background_regression {
         let jobs = BackgroundJobs::default();
         let notify = jobs.notifier("t".into(), 0, ResumeScope::default());
         for id in ["test", "build", "lint", "unrelated"] {
-            notify(id.into(), "started".into());
+            notify(id.into(), "track".into());
         }
         jobs.queue_wake(&job("test"));
         notify("test".into(), "consumed".into());
@@ -738,15 +774,37 @@ mod background_regression {
     }
 
     #[test]
+    fn final_answer_preserves_early_late_and_concurrent_reports_once() {
+        let jobs = BackgroundJobs::default();
+        let notify = jobs.notifier("t".into(), 0, ResumeScope::default());
+        for id in ["first", "second", "third", "read", "killed"] {
+            notify(id.into(), "track".into());
+        }
+        notify("read".into(), "consumed".into());
+        notify("killed".into(), "assistant_stop".into());
+        for id in ["first", "second", "read", "killed"] {
+            jobs.queue_wake(&job(id));
+        }
+        assert!(!jobs.can_resume("t"));
+        notify("answer".into(), "complete".into());
+        assert_eq!(jobs.take_resume("t").unwrap().1, ["first", "second"]);
+        assert!(jobs.take_resume("t").is_none());
+        notify("answer".into(), "complete".into());
+        jobs.queue_wake(&job("third"));
+        assert_eq!(jobs.take_resume("t").unwrap().1, ["third"]);
+        assert!(jobs.take_resume("t").is_none());
+    }
+
+    #[test]
     fn early_exit_is_kept_but_stop_or_new_turn_invalidates_old_tasks() {
         let jobs = BackgroundJobs::default();
         let notify = jobs.notifier("t".into(), 0, ResumeScope::default());
-        notify("test".into(), "started".into());
+        notify("test".into(), "track".into());
         jobs.queue_wake(&job("test"));
         notify("test".into(), "await_background".into());
         assert!(jobs.can_resume("t"));
         jobs.bump_stop_epoch("t");
-        notify("stale".into(), "started".into());
+        notify("stale".into(), "track".into());
         notify("stale".into(), "await_background".into());
         jobs.queue_wake(&job("stale"));
         assert!(!jobs.can_resume("t"));

@@ -8,7 +8,7 @@ UI path: **Settings → Remote Workspaces** (also the DPCORE web page **AI Cowor
 - Linux SSH needs Python 3 for files, Git, terminal, background jobs and HTTP. Install the optional agent for Chromium and TypeScript. No inbound agent port is needed.
 - Test the connection. In a chat or project, choose the remote machine and browse to a folder. Use relative file paths. Never substitute desktop paths when offline.
 - Network and browser tools accept via=auto, local or remote. Use local for the desktop browser. Keep credentials out of remote requests. Generated images use the desktop provider and save to the selected folder.
-- For builds and tests use terminal_run background=true. Use pause_turn with reason background and its sessionId when blocked. Interactive shells have separate IDs.
+- For builds and tests use terminal_run background=true. When blocked, end your response. Completion resumes the session automatically. Interactive shells have separate IDs.
 - If a Windows patch or TypeScript operation is unsupported, update the client and test again. Re-read conflicted files before editing.
 
 ## Remote workspace settings tool
