@@ -204,14 +204,12 @@ pub async fn download_and_install(
         .asset
         .ok_or_else(|| format!("Release v{} has no {} package.", info.latest_version, info.install_mode))?;
 
-    let work_dir = std::env::temp_dir().join(format!(
-        "vcore-update-{}-{}",
-        info.latest_version,
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&work_dir);
-    std::fs::create_dir_all(&work_dir)
+    // Each attempt must see only its own helper's readiness marker.
+    let staging = tempfile::Builder::new()
+        .prefix("vcore-update-")
+        .tempdir()
         .map_err(|e| format!("Failed to create temp update folder: {e}"))?;
+    let work_dir = staging.path().to_path_buf();
 
     let file_name = if info.install_mode == "portable" {
         format!("VCORE-Cowork-Desktop-Portable-{}.zip", info.latest_version)
@@ -379,11 +377,13 @@ pub async fn download_and_install(
         let current_exe = std::env::current_exe()
             .map_err(|e| format!("Failed to locate current executable: {e}"))?;
         let pid = std::process::id();
-        if info.install_mode == "portable" {
-            spawn_portable_apply_helper(&work_dir, &download_path, &current_exe, pid)?;
+        let helper = if info.install_mode == "portable" {
+            spawn_portable_apply_helper(&work_dir, &download_path, &current_exe, pid)?
         } else {
-            spawn_installer_apply_helper(&work_dir, &download_path, &current_exe, pid)?;
-        }
+            spawn_installer_apply_helper(&work_dir, &download_path, &current_exe, pid)?
+        };
+        wait_for_helper(helper, &work_dir).await?;
+        let _ = staging.keep(); // The helper cleans up after relaunch.
     }
 
     #[cfg(not(windows))]
@@ -416,14 +416,14 @@ fn ps_single_quote(p: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn spawn_hidden_powershell(script_path: &Path) -> Result<(), String> {
+fn spawn_hidden_powershell(script_path: &Path) -> Result<std::process::Child, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    let make_cmd = |flags: u32| {
-        let mut cmd = std::process::Command::new("powershell.exe");
-        cmd.args([
+    // DETACHED_PROCESS can make Windows PowerShell exit successfully without
+    // running the script. Never retry inside the app's kill-on-close job.
+    std::process::Command::new("powershell.exe")
+        .args([
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
@@ -432,16 +432,26 @@ fn spawn_hidden_powershell(script_path: &Path) -> Result<(), String> {
             "-File",
         ])
         .arg(script_path)
-        .creation_flags(flags);
-        cmd
-    };
-    // Break away from VCORE's `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job so the
-    // update helper is NOT killed the instant `vcore-cowork-desktop.exe` exits.
-    make_cmd(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
-        .or_else(|_| make_cmd(CREATE_NO_WINDOW | DETACHED_PROCESS).spawn())
-        .map_err(|e| format!("Failed to launch update helper: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("Failed to launch update helper: {e}"))
+}
+
+#[cfg(windows)]
+async fn wait_for_helper(mut child: std::process::Child, work_dir: &Path) -> Result<(), String> {
+    let ready = work_dir.join("helper.ready");
+    for _ in 0..200 {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Err(format!("Update helper exited before startup ({status})."));
+        }
+        if ready.is_file() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err("Update helper did not start within 10 seconds.".into())
 }
 
 #[cfg(windows)]
@@ -450,29 +460,35 @@ fn spawn_installer_apply_helper(
     setup_exe: &Path,
     current_exe: &Path,
     pid: u32,
-) -> Result<(), String> {
+) -> Result<std::process::Child, String> {
     let script_path = work_dir.join("apply-installer-update.ps1");
     let log_path = std::env::temp_dir().join("vcore-update.log");
     let script = format!(
-        "$ErrorActionPreference = 'Continue'\r\n\
+        "$ErrorActionPreference = 'Stop'\r\n\
          $log = '{log}'\r\n\
          function Log($m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $m) -ErrorAction SilentlyContinue }}\r\n\
          Log 'Installer update helper started (pid={pid})'\r\n\
+         [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'helper.ready'), 'ready')\r\n\
          $oldPid = {pid}\r\n\
          for ($i = 0; $i -lt 60; $i++) {{\r\n\
            if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}\r\n\
            Start-Sleep -Milliseconds 500\r\n\
          }}\r\n\
+         if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {{ Log 'App still running, aborting update.'; exit 1 }}\r\n\
          Start-Sleep -Milliseconds 500\r\n\
          $setup = '{setup}'\r\n\
          Log ('Running silent installer: ' + $setup)\r\n\
-         $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru\r\n\
+         $exe = '{exe}'\r\n\
+         $appDir = Split-Path -Parent $exe\r\n\
+         try {{\r\n\
+           $p = Start-Process -FilePath $setup -ArgumentList ('/S /D=' + $appDir) -Wait -PassThru\r\n\
+           if ($p.ExitCode -ne 0) {{ throw ('Installer exited with code ' + $p.ExitCode) }}\r\n\
+         }} catch {{ Log ('ERROR: ' + $_.Exception.Message); exit 1 }}\r\n\
          Log ('Installer exited with code ' + $p.ExitCode)\r\n\
          Start-Sleep -Milliseconds 600\r\n\
-         $exe = '{exe}'\r\n\
          if (Test-Path -LiteralPath $exe) {{\r\n\
            Log ('Relaunching ' + $exe)\r\n\
-           Start-Process -FilePath $exe\r\n\
+           Start-Process -FilePath $exe -WorkingDirectory $appDir\r\n\
          }}\r\n\
          Remove-Item -LiteralPath '{work}' -Recurse -Force -ErrorAction SilentlyContinue\r\n",
         log = ps_single_quote(&log_path),
@@ -492,7 +508,7 @@ fn spawn_portable_apply_helper(
     zip_path: &Path,
     current_exe: &Path,
     pid: u32,
-) -> Result<(), String> {
+) -> Result<std::process::Child, String> {
     let app_dir = current_exe
         .parent()
         .ok_or_else(|| "Cannot determine portable app directory.".to_string())?;
@@ -505,11 +521,13 @@ fn spawn_portable_apply_helper(
          function Log($m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $m) -ErrorAction SilentlyContinue }}\r\n\
          try {{\r\n\
            Log 'Portable update helper started (pid={pid})'\r\n\
+           [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'helper.ready'), 'ready')\r\n\
            $oldPid = {pid}\r\n\
            for ($i = 0; $i -lt 60; $i++) {{\r\n\
              if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}\r\n\
              Start-Sleep -Milliseconds 500\r\n\
            }}\r\n\
+           if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {{ throw 'App still running, aborting update.' }}\r\n\
            $appDir = '{app_dir}'\r\n\
            Get-Process -Name 'opencode-cli','whisper-server' -ErrorAction SilentlyContinue |\r\n\
              Where-Object {{ $_.Path -and $_.Path.ToLower().StartsWith($appDir.ToLower()) }} |\r\n\
@@ -526,6 +544,7 @@ fn spawn_portable_apply_helper(
              $found = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1\r\n\
              if ($found) {{ $srcRoot = $found.FullName }}\r\n\
            }}\r\n\
+           if (-not (Test-Path -LiteralPath (Join-Path $srcRoot 'vcore-cowork-desktop.exe'))) {{ throw 'Missing portable executable.' }}\r\n\
            Log ('Replacing files from ' + $srcRoot + ' into ' + $appDir)\r\n\
            foreach ($f in @('vcore-cowork-desktop.exe', 'WebView2Loader.dll', 'portable.flag')) {{\r\n\
              $s = Join-Path $srcRoot $f\r\n\
@@ -569,6 +588,24 @@ fn spawn_portable_apply_helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn helper_must_run_script_before_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("probe.ps1");
+        std::fs::write(&script, "exit 0").unwrap();
+        let child = spawn_hidden_powershell(&script).unwrap();
+        assert!(wait_for_helper(child, dir.path()).await.is_err());
+
+        std::fs::write(
+            &script,
+            "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'helper.ready'), 'ready')\r\nStart-Sleep -Seconds 1",
+        )
+        .unwrap();
+        let child = spawn_hidden_powershell(&script).unwrap();
+        wait_for_helper(child, dir.path()).await.unwrap();
+    }
 
     #[test]
     fn semver_comparison_handles_v_prefix_and_multidigit() {

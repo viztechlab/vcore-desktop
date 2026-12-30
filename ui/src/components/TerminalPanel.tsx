@@ -1,5 +1,5 @@
 import { useCommittedRef } from '../lib/use-committed-ref';
-import { findLastMatching, sortedCopy } from '../lib/array-order';
+import { sortedCopy } from '../lib/array-order';
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
