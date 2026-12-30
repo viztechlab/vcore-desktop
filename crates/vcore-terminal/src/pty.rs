@@ -373,7 +373,34 @@ impl TerminalManager {
             cmd.args(&profile.args);
         }
         cmd.cwd(&resolved_cwd);
-        cmd.env("TERM", "xterm-256color");
+        // OpenCode parity (shell.ts NON_INTERACTIVE_ENV): agent command runs
+        // (foreground one-shots, background jobs, workspace tasks) must never
+        // enter interactive mode - a real TTY makes git/less hang forever on
+        // the pager prompt (":") and the background watcher never sees an
+        // exit. TERM=dumb + cat pagers keep output flowing and exit codes
+        // real. Interactive shells the user opens (command_override == None)
+        // keep the full terminal environment untouched.
+        if command_override.is_some() {
+            for (key, value) in [
+                ("TERM", "dumb"),
+                ("NO_COLOR", "1"),
+                ("COLORTERM", ""),
+                ("PAGER", "cat"),
+                ("GIT_PAGER", "cat"),
+                ("GH_PAGER", "cat"),
+                ("GIT_TERMINAL_PROMPT", "0"),
+                ("GIT_EDITOR", "false"),
+                ("GIT_SEQUENCE_EDITOR", "false"),
+                ("DEBIAN_FRONTEND", "noninteractive"),
+                ("CARGO_TERM_PROGRESS_WHEN", "never"),
+                ("PIP_NO_INPUT", "1"),
+                ("PIP_PROGRESS_BAR", "off"),
+            ] {
+                cmd.env(key, value);
+            }
+        } else {
+            cmd.env("TERM", "xterm-256color");
+        }
 
         let mut child = pair.slave.spawn_command(cmd)?;
         let pid = child.process_id();

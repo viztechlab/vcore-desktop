@@ -621,4 +621,51 @@ mod tests {
         ctx.terminals.kill_session(&run_id).await.unwrap();
         ctx.terminals.kill_session(&uid).await.unwrap();
     }
+
+    #[tokio::test]
+    async fn command_run_gets_noninteractive_env_so_git_does_not_hang_on_pager() {
+        // Regression: on a real TTY, `git diff --stat` opens less and waits
+        // for `q` forever, so the background strip never finishes. Agent
+        // command runs must carry the OpenCode NON_INTERACTIVE env
+        // (TERM=dumb + cat pagers) while interactive shells keep theirs.
+        let root = std::env::current_dir().unwrap();
+        let manager = vcore_terminal::TerminalManager::default();
+        let cmd = if cfg!(windows) {
+            "$env:GIT_PAGER + '|' + $env:PAGER + '|' + $env:TERM"
+        } else {
+            "printf '%s|%s|%s' \"$GIT_PAGER\" \"$PAGER\" \"$TERM\""
+        };
+        let s = manager
+            .create_session(root.clone(), None, 120, 32, Some(cmd), None, Some("pager-test".into()), false, "chat")
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.snapshot().exited && Instant::now() < deadline {
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert!(s.snapshot().exited, "command_run must exit, not hang on a pager");
+        let out = s.read_output(Some(0), 4000, false);
+        let text = out["output"].as_str().unwrap_or("");
+        assert!(text.contains("cat|cat|dumb"), "expected cat pagers + dumb TERM, got: {text}");
+
+        // Interactive shell (no command override) keeps the real terminal.
+        let shell_cmd = if cfg!(windows) { "$env:TERM" } else { "printf '%s' \"$TERM\"" };
+        let shell = manager
+            .create_session(root.clone(), None, 120, 32, None, None, Some("pager-test".into()), false, "panel")
+            .await
+            .unwrap();
+        let sid = shell.snapshot().id;
+        shell.write_input(format!("{shell_cmd}\r\n").as_bytes()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut text = String::new();
+        while Instant::now() < deadline {
+            text = shell.read_output(Some(0), 4000, false)["output"].as_str().unwrap_or("").to_string();
+            if text.contains("xterm-256color") {
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        assert!(text.contains("xterm-256color"), "interactive shell must keep xterm TERM, got: {text}");
+        manager.kill_session(&sid).await.unwrap();
+    }
 }

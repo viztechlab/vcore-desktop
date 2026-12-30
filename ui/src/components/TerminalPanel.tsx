@@ -185,6 +185,8 @@ export function TerminalPanel({
   const [selectedRemote, setSelectedRemote] = useState<string>(defaultRemote||'');
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const activeTabRef = useRef<string | null>(null);
+  useEffect(() => { activeTabRef.current = activeTabId; }, [activeTabId]);
   const [tasks, setTasks] = useState<WorkspaceTask[]>([]);
   const [taskInputs, setTaskInputs] = useState<TaskInputSpec[]>([]);
   const [taskMenuOpen, setTaskMenuOpen] = useState(false);
@@ -297,13 +299,18 @@ export function TerminalPanel({
           setError('This session has closed or expired.');
         setTabs(merged);
         const last = sessionStorage.getItem(selectedKey);
+        const visibleIds = new Set(visible.map((s) => s.id));
+        const mergedIds = new Set(merged.map((t) => t.id));
         setActiveTabId((old) => {
-          if (requested && merged.some((t) => t.id === requested)) return requested;
-          if (old && merged.some((t) => t.id === old)) return old;
+          if (requested && mergedIds.has(requested)) return requested;
+          if (old && mergedIds.has(old)) return old;
+          // Only ever fall back to sessions that are actually tabbable.
+          // Falling back to the raw list here mounted a hidden
+          // chat-origin session and left the tab strip empty.
           return (
-            list.find((s) => s.id === last)?.id ||
-            findLastMatching(list, (s) => !s.exited)?.id ||
-            list[list.length - 1]?.id ||
+            (last && visibleIds.has(last) ? last : undefined) ||
+            visible.find((s) => !s.exited)?.id ||
+            visible[visible.length - 1]?.id ||
             merged[merged.length - 1]?.id ||
             null
           );
@@ -1265,9 +1272,18 @@ export function TerminalPanel({
         </div>
       )}
 
-      {/* xterm.js Canvas */}
-      {activeTabId ? (
+      {/* xterm.js Canvas - mount only when the active id is a real tab, so
+          a stale/hidden session id can never leave an orphaned terminal
+          with an empty tab strip. */}
+      {activeTab ? (
         <div ref={mountRef} className="flex-1 min-h-0 p-1.5 overflow-hidden" />
+      ) : activeTabId ? (
+        <div
+          className="flex-1 flex flex-col items-center justify-center gap-2 text-xs"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <span>Reattaching terminal...</span>
+        </div>
       ) : (
         <div
           className="flex-1 flex flex-col items-center justify-center gap-2 text-xs"
