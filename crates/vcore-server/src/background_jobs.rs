@@ -406,7 +406,7 @@ async fn tick(state: &AppState) {
             if inner.jobs.remove(&job.session_id).is_none() { continue; }
             inner.agent_sessions.remove(&job.session_id);
         }
-        finish_job(state, &job, info.exit_code, &tail, None).await;
+        finish_job(state, &job, info.exit_code, &tail, sess.timed_out().then_some("timeout")).await;
     }
     if !finished.is_empty() {
         let mut inner = state.background_jobs.inner.lock().unwrap();
@@ -468,6 +468,8 @@ async fn finish_job(
     let exit_text = exit.map(|e| e.to_string()).unwrap_or_else(|| "?".into());
     let head = if stopped_by == Some("unavailable") {
         format!("Background process unavailable after restart: {}", job.command)
+    } else if stopped_by == Some("timeout") {
+        format!("Background process timed out after {secs}s: `{}`.", job.command)
     } else if stopped_by == Some("user") {
         format!(
             "Background process stopped by the user: `{}` - exit {} after {}s.",
@@ -562,7 +564,7 @@ async fn finish_job(
 
     // A chat Stop pressed after the job began suppresses the auto-wake; the note
     // still exists in the transcript for the next manual turn.
-    if matches!(stopped_by, None | Some("user")) && job.stop_epoch == state.background_jobs.stop_epoch(&job.thread_id) {
+    if matches!(stopped_by, None | Some("user" | "timeout")) && job.stop_epoch == state.background_jobs.stop_epoch(&job.thread_id) {
         state.background_jobs.queue_wake(job);
     }
 }
@@ -613,12 +615,15 @@ mod background_regression {
                 let reply = |text: &str| json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
                 let step = if messages.contains("BG_CHAIN") {
                     let tools = body["messages"].as_array().unwrap().iter().filter(|m| m["role"]=="tool").count();
-                    if messages.contains("stopped-by=") {
+                    if messages.contains("Do not restart it") {
                         reply("Stopped as requested.")
                     } else if tools == 0 {
                         let cmd = if cfg!(windows) {"Start-Sleep 1; echo VCORE_CHAIN_OK"} else {"sleep 1; echo VCORE_CHAIN_OK"};
                         call("terminal_run",json!({"command":cmd,"background":true}))
                     } else if tools == 1 && messages.contains("background_process id=") {
+                        let cmd = if cfg!(windows) {"echo BEFORE_TIMEOUT; Start-Sleep 45"} else {"echo BEFORE_TIMEOUT; sleep 45"};
+                        call("terminal_run",json!({"command":cmd,"background":true,"timeoutMs":2000}))
+                    } else if tools == 2 && messages.contains("explicit timeout") {
                         let cmd = if cfg!(windows) {"Start-Sleep 30"} else {"sleep 30"};
                         call("terminal_run",json!({"command":cmd,"background":true}))
                     } else {
@@ -690,7 +695,7 @@ mod background_regression {
         assert_eq!(state.background_jobs.take_resume("t").unwrap().1, ["first", "second"]);
         inbox::clear(&state, "t").await.unwrap();
 
-        // Real PTY, real tool loop, mock provider. No magic phrase in the reply.
+        // Real commands, real tool loop, mock provider. No magic phrase in the reply.
         sqlx::query("INSERT INTO cowork_threads (id,title,owner_id,created_at,updated_at,settings_json) SELECT 'chain','test',id,'now','now',? FROM users LIMIT 1")
             .bind(json!({"modelId":"mock"}).to_string()).execute(db.pool()).await.unwrap();
         sqlx::query("INSERT INTO cowork_messages (id,thread_id,sender_type,sender_name,content,status,created_at) VALUES ('start','chain','user','User','BG_CHAIN','sent','2026-01-01')")
@@ -718,15 +723,18 @@ mod background_regression {
         }).await.unwrap();
         let mut calls = Vec::new();
         while let Ok(request) = rx.try_recv() { calls.push(request); }
-        assert_eq!(calls.len(), 5);
+        assert_eq!(calls.len(), 7);
+        let timeout = calls[4]["messages"].to_string();
+        assert!(timeout.contains("stopped-by=") && timeout.contains("timed out after"));
+        assert!(timeout.contains("explicit timeout") && !timeout.contains("Do not restart it"));
         assert!(stopped);
-        let last = calls[4]["messages"].to_string();
+        let last = calls[6]["messages"].to_string();
         assert!(last.contains("stopped-by=") && last.contains("partial output"));
         assert!(last.contains("Do not restart it"));
         assert!(calls[2]["messages"].to_string().contains("VCORE_CHAIN_OK"));
         let states: Vec<String> = sqlx::query_scalar("SELECT coalesce(json_extract(metadata_json,'$.waitState'),json_extract(metadata_json,'$.resumeReason'),'tool') FROM cowork_messages WHERE thread_id='chain' AND sender_type='assistant' ORDER BY rowid")
             .fetch_all(db.pool()).await.unwrap();
-        assert_eq!(states, ["tool", "tool", "background_process", "tool", "background_process"]);
+        assert_eq!(states, ["tool", "tool", "background_process", "tool", "background_process", "tool", "background_process"]);
         tick(&state).await;
         assert!(!state.active_runs.lock().await.contains_key("chain"));
         server.abort();

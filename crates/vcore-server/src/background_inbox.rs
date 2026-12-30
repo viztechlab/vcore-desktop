@@ -84,7 +84,7 @@ async fn recover_ticket(state: &AppState, thread: &str, mut ticket: Ticket) -> a
         AND json_extract(metadata_json,'$.kind')='background_process'
         AND json_extract(metadata_json,'$.processId')=? ORDER BY rowid DESC LIMIT 1")
         .bind(thread).bind(&id).fetch_optional(state.db.pool()).await?;
-    if report.as_deref().is_some_and(|s| !matches!(s, "" | "user")) { return Ok(()); }
+    if report.as_deref().is_some_and(|s| !matches!(s, "" | "user" | "timeout")) { return Ok(()); }
     let job = Job { session_id:id.clone(), thread_id:thread.into(), command:ticket.command,
         started_at_ms:ticket.started, stop_epoch:0 };
     let ready = report.is_some();

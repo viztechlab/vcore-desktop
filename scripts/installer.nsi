@@ -22,6 +22,11 @@ Unicode true
 !endif
 
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+
+Var DeleteDataCheckbox
+Var DeleteDataConfirmed
 
 !define APP_NAME "VCORE Cowork Desktop"
 !define APP_EXE "vcore-cowork-desktop.exe"
@@ -46,21 +51,21 @@ ShowUninstDetails show
 !define MUI_COMPONENTSPAGE_NODESC
 
 !define MUI_WELCOMEPAGE_TITLE "Install ${APP_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "This will install ${APP_NAME} ${APP_VERSION} on your computer.$\r$\n$\r$\nIt installs for the current user only (no administrator rights needed) into:$\r$\n    $$LOCALAPPDATA\Programs\VCORE Cowork Desktop$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install ${APP_NAME} ${APP_VERSION} for your Windows account. No administrator rights are needed.$\r$\n$\r$\nInstallation folder$\r$\n$INSTDIR$\r$\n$\r$\nClick Next to confirm or change this folder."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 
-!define MUI_FINISHPAGE_TITLE "${APP_NAME} is installed"
-!define MUI_FINISHPAGE_TEXT "${APP_NAME} has been installed on your computer.$\r$\n$\r$\nYour chats, settings and workspaces stay in your Windows user profile (%LOCALAPPDATA%\VCORE)."
+!define MUI_FINISHPAGE_TITLE "Installation complete"
+!define MUI_FINISHPAGE_TEXT "${APP_NAME} ${APP_VERSION} is ready.$\r$\n$\r$\nClick Finish to close Setup."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Run ${APP_NAME}"
 !define MUI_FINISHPAGE_LINK "Open the install folder"
 !define MUI_FINISHPAGE_LINK_LOCATION "$INSTDIR"
 !insertmacro MUI_PAGE_FINISH
 
-!insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.DataOptions un.ConfirmDataOptions
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
@@ -75,7 +80,6 @@ VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) ${APP_PUBLISHER}"
 
 !include "FileFunc.nsh"
-!include "LogicLib.nsh"
 
 Section "VCORE Cowork Desktop" SecMain
   SectionIn RO
@@ -134,7 +138,117 @@ SectionEnd
 
 Function un.onInit
   SetShellVarContext current
+  StrCpy $DeleteDataConfirmed 0
 FunctionEnd
+
+Function un.DataOptions
+  !insertmacro MUI_HEADER_TEXT "Uninstall ${APP_NAME}" "Choose whether to keep your local data."
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Quit
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 12u "The app will be removed from this folder."
+  Pop $0
+  ${NSD_CreateText} 0 15u 100% 14u "$INSTDIR"
+  Pop $0
+  SendMessage $0 ${EM_SETREADONLY} 1 0
+  ${NSD_CreateCheckbox} 0 42u 100% 14u "Delete all local Cowork Desktop data for this account"
+  Pop $DeleteDataCheckbox
+  ${NSD_Uncheck} $DeleteDataCheckbox
+  ${NSD_CreateLabel} 10u 61u 95% 34u "Warning! This permanently deletes all local profiles, chats, settings, saved sign-ins and files stored in the app data folders."
+  Pop $0
+  SetCtlColors $0 0xA32820 transparent
+  ${NSD_CreateLabel} 10u 101u 95% 32u "Leave this unchecked to keep your data for a future installation. Projects outside the app data folders are kept."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function un.ConfirmDataOptions
+  StrCpy $DeleteDataConfirmed 0
+  ${NSD_GetState} $DeleteDataCheckbox $0
+  ${If} $0 == ${BST_CHECKED}
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Permanently delete all local Cowork Desktop data for this Windows account?$\r$\n$\r$\nThis includes every profile, chat, setting, saved sign-in and file in these folders.$\r$\n$\r$\n$LOCALAPPDATA\VCORE\CoworkDesktop$\r$\n$LOCALAPPDATA\VCORE\Profiles$\r$\n$LOCALAPPDATA\VCORE\TestProfiles$\r$\n$LOCALAPPDATA\${APP_ID}$\r$\n$\r$\nThis cannot be undone. Choose No to go back." /SD IDNO IDYES confirmed
+    ${NSD_Uncheck} $DeleteDataCheckbox
+    Abort
+    confirmed:
+    StrCpy $DeleteDataConfirmed 1
+  ${EndIf}
+FunctionEnd
+
+; Inspect each tree before removal. Never follow junctions or symlinks into
+; other locations, or remove portable copies nested inside a profile.
+Var DataPath
+Var DataUnsafe
+Var DataFailed
+
+Function un.CheckDataTree
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $3 $DataPath
+  System::Call 'kernel32::GetFileAttributesW(w r3) i.r2'
+  IntOp $2 $2 & 0x400
+  ${If} $2 != 0
+    StrCpy $DataUnsafe 1
+    Goto done
+  ${EndIf}
+  ClearErrors
+  FindFirst $0 $1 "$3\*"
+  ${If} ${Errors}
+    StrCpy $DataUnsafe 1
+    Goto done
+  ${EndIf}
+  ${DoWhile} $1 != ""
+    ${If} $1 != "."
+    ${AndIf} $1 != ".."
+      StrCpy $DataPath "$3\$1"
+      StrCpy $4 $DataPath
+      System::Call 'kernel32::GetFileAttributesW(w r4) i.r2'
+      IntOp $2 $2 & 0x410
+      ${If} $2 == 16
+        Call un.CheckDataTree
+      ${ElseIf} $2 != 0
+        StrCpy $DataUnsafe 1
+      ${ElseIf} $1 == "portable.flag"
+        StrCpy $DataUnsafe 1
+      ${EndIf}
+      ${If} $DataUnsafe == 1
+        ${ExitDo}
+      ${EndIf}
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+  done:
+  StrCpy $DataPath $3
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+!macro RemoveCoworkData RELATIVE
+  StrCpy $DataPath "$LOCALAPPDATA\${RELATIVE}"
+  ${If} ${FileExists} "$DataPath\*"
+    StrCpy $DataUnsafe 0
+    Call un.CheckDataTree
+    ${If} $DataUnsafe == 0
+      ClearErrors
+      RMDir /r "$LOCALAPPDATA\${RELATIVE}"
+      ${If} ${Errors}
+        DetailPrint "Could not fully remove $DataPath"
+        StrCpy $DataFailed 1
+      ${EndIf}
+    ${Else}
+      DetailPrint "Skipped unsafe folder $DataPath"
+      StrCpy $DataFailed 1
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 Section "Uninstall"
   nsExec::ExecToLog "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-Process vcore-cowork-desktop -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.ToLower().StartsWith('$INSTDIR\'.ToLower()) } | Stop-Process -Force -ErrorAction SilentlyContinue$\""
@@ -159,5 +273,31 @@ Section "Uninstall"
   DeleteRegKey HKCU "${APP_REG_UNINSTALL}"
   DeleteRegKey HKCU "${APP_REG_APP}"
 
-  ; User data (%LOCALAPPDATA%\VCORE: chats, settings, workspaces) is intentionally kept.
+  ${If} $DeleteDataConfirmed == 1
+  ${AndIfNot} ${Silent}
+    StrCpy $DataFailed 0
+    ; VCORE is shared with other products. Only remove Cowork's own folders.
+    ${If} $LOCALAPPDATA == ""
+      StrCpy $DataFailed 1
+    ${Else}
+      ${If} ${FileExists} "$LOCALAPPDATA\VCORE\*"
+        StrCpy $0 "$LOCALAPPDATA\VCORE"
+        System::Call 'kernel32::GetFileAttributesW(w r0) i.r0'
+        IntOp $0 $0 & 0x400
+        ${If} $0 == 0
+          !insertmacro RemoveCoworkData "VCORE\CoworkDesktop"
+          !insertmacro RemoveCoworkData "VCORE\Profiles"
+          !insertmacro RemoveCoworkData "VCORE\TestProfiles"
+        ${Else}
+          DetailPrint "Skipped linked folder $LOCALAPPDATA\VCORE"
+          StrCpy $DataFailed 1
+        ${EndIf}
+      ${EndIf}
+      !insertmacro RemoveCoworkData "${APP_ID}"
+    ${EndIf}
+    ${If} $DataFailed == 1
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Some local data could not be removed. Close other Cowork Desktop windows and check the uninstall details for the affected folders."
+      SetErrorLevel 1
+    ${EndIf}
+  ${EndIf}
 SectionEnd

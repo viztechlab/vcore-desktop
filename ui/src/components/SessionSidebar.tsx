@@ -1098,7 +1098,7 @@ export function SessionSidebar({
             <span className="flex-1 min-w-0">
               <span className="flex items-center gap-1 min-w-0">
                 <span
-                  className={`block truncate ${
+                  className={`block min-w-0 flex-1 truncate ${
                     active || unread ? 'font-medium' : 'font-normal'
                   } ${
                     subtitleMode === 'hidden' ? 'text-[13px] leading-snug' : 'text-[12.5px] leading-tight'
@@ -1120,41 +1120,47 @@ export function SessionSidebar({
                 </span>
               ) : null}
             </span>
-            {unread ? (
-              <span
-                aria-label="Unread"
-                title="Unread"
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ background: '#4f8cff' }}
-              />
-            ) : shortAge ? (
-              <span
-                title={fullTimeTitle ? `${sortBy === 'created' ? 'Created' : 'Last activity'}: ${fullTimeTitle}` : undefined}
-                className={`text-[11px] tabular-nums shrink-0 pr-1 leading-none ${
-                  menuThreadId === t.id ? 'hidden' : 'group-hover:hidden'
+            {/* Antigravity row tail: ONE right-aligned slot. Unread wins it with
+                a blue dot; otherwise the last-activity time shows. Hovering the
+                row swaps whichever is there for the "..." menu button, so the
+                three never stack or shift the title. */}
+            <span className="relative flex items-center justify-end shrink-0 min-w-5 h-5">
+              {unread ? (
+                <span
+                  aria-label="Unread"
+                  title="Unread"
+                  className={`w-2 h-2 rounded-full ${menuThreadId === t.id ? 'hidden' : 'group-hover:hidden'}`}
+                  style={{ background: '#4f8cff' }}
+                />
+              ) : shortAge ? (
+                <span
+                  title={fullTimeTitle ? `${sortBy === 'created' ? 'Created' : 'Last activity'}: ${fullTimeTitle}` : undefined}
+                  className={`text-[11px] tabular-nums leading-none whitespace-nowrap ${
+                    menuThreadId === t.id ? 'hidden' : 'group-hover:hidden'
+                  }`}
+                  style={{ color: 'var(--text-dim)' }}
+                >
+                  {shortAge}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                data-thread-menu="1"
+                title="More actions"
+                aria-label="More actions"
+                onClick={(e) => openThreadMenu(e, t)}
+                className={`absolute inset-0 items-center justify-center rounded-[4px] bg-transparent border-0 transition-opacity ${
+                  menuThreadId === t.id
+                    ? 'flex opacity-100'
+                    : unread || shortAge
+                      ? 'hidden group-hover:flex opacity-100'
+                      : 'flex opacity-0 group-hover:opacity-100'
                 }`}
-                style={{ color: 'var(--text-dim)' }}
+                style={{ color: 'var(--text-muted)' }}
               >
-                {shortAge}
-              </span>
-            ) : null}
-            <button
-              type="button"
-              data-thread-menu="1"
-              title="More actions"
-              aria-label="More actions"
-              onClick={(e) => openThreadMenu(e, t)}
-              className={`w-5 h-5 items-center justify-center rounded-[4px] shrink-0 bg-transparent border-0 transition-opacity ${
-                menuThreadId === t.id
-                  ? 'flex opacity-100'
-                  : shortAge
-                    ? 'hidden group-hover:flex opacity-100'
-                    : 'flex opacity-0 group-hover:opacity-100'
-              }`}
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <MoreHorizontal className="w-3.5 h-3.5" />
-            </button>
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+            </span>
           </>
         )}
       </div>

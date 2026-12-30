@@ -60,7 +60,9 @@ struct History {
 pub struct PtySession {
     pub focus_ack: tokio::sync::Notify,
     pub info: Mutex<TerminalSessionInfo>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Option<Mutex<Box<dyn MasterPty + Send>>>,
+    timed_out: AtomicBool,
+    finished: tokio::sync::Notify,
     writer: Mutex<Box<dyn Write + Send>>,
     scrollback: Mutex<History>,
     tx: broadcast::Sender<Vec<u8>>,
@@ -135,7 +137,7 @@ impl PtySession {
             .unwrap_or(0);
         let info = self.snapshot();
         serde_json::json!({"sessionId":info.id,"output":&text[start..],"offset":offset,"truncated":dropped || start>0,
-            "running":!info.exited,"exitCode":info.exit_code,"background":info.background,"interactive":!info.command_run})
+            "running":!info.exited,"timedOut":self.timed_out(),"exitCode":info.exit_code,"background":info.background,"interactive":!info.command_run})
     }
 
     pub fn detach(&self) -> Result<TerminalSessionInfo> {
@@ -150,6 +152,7 @@ impl PtySession {
     }
 
     pub fn write_input(&self, data: &[u8]) -> Result<()> {
+        anyhow::ensure!(self.master.is_some(), "Command has no interactive stdin");
         let mut w = self.writer.lock().map_err(|_| anyhow!("writer lock poisoned"))?;
         w.write_all(data)?;
         w.flush()?;
@@ -159,7 +162,7 @@ impl PtySession {
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
         let c = cols.clamp(10, 500);
         let r = rows.clamp(4, 200);
-        let m = self.master.lock().map_err(|_| anyhow!("master lock poisoned"))?;
+        let m = self.master.as_ref().ok_or_else(|| anyhow!("Command has no PTY"))?.lock().map_err(|_| anyhow!("master lock poisoned"))?;
         m.resize(PtySize {
             rows: r,
             cols: c,
@@ -175,12 +178,39 @@ impl PtySession {
         }
     }
 
+    pub fn timed_out(&self) -> bool {
+        self.timed_out.load(Ordering::Acquire)
+    }
+
+    pub fn arm_timeout(self: &Arc<Self>, duration: std::time::Duration) {
+        let session = self.clone();
+        tokio::spawn(async move {
+            if tokio::time::timeout(duration, session.finished.notified()).await.is_err() {
+                // Windows taskkill can block while terminating the process tree.
+                let _ = tokio::task::spawn_blocking(move || session.stop(true)).await;
+            }
+        });
+    }
+
     pub fn terminate(&self) {
+        self.stop(false);
+    }
+
+    fn stop(&self, timeout: bool) {
         if let Ok(mut guard) = self.killer.lock() {
             if let Some(mut killer) = guard.take() {
                 let info = self.snapshot();
                 if info.exited {
                     return;
+                }
+                self.timed_out.store(timeout, Ordering::Release);
+                #[cfg(unix)]
+                if self.master.is_none() {
+                    if let Some(pid) = info.pid {
+                        let _ = std::process::Command::new("/bin/kill")
+                            .args(["-KILL", "--", &format!("-{pid}")])
+                            .output();
+                    }
                 }
                 #[cfg(windows)]
                 if let Some(pid) = info.pid {
@@ -338,14 +368,7 @@ impl TerminalManager {
             sessions.remove(id);
         }
 
-        let pty_system = native_pty_system();
-        let pair = pty_system.openpty(PtySize {
-            rows: rows.clamp(4, 200),
-            cols: cols.clamp(10, 500),
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
-
+        let noninteractive = command_override.is_some() && matches!(origin, "chat" | "chat_background");
         #[cfg(windows)]
         let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .map(|dir| dir.join(&profile.path))
@@ -360,9 +383,16 @@ impl TerminalManager {
                     cmd.args(["/D", "/C", script]);
                 }
                 "pwsh" | "powershell" => {
-                    cmd.args(["-NoLogo", "-NoProfile", "-Command"]);
+                    cmd.args(["-NoLogo", "-NoProfile"]);
+                    let prefix = if noninteractive {
+                        cmd.arg("-NonInteractive");
+                        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n"
+                    } else {
+                        ""
+                    };
+                    cmd.arg("-Command");
                     cmd.arg(format!(
-                        "{script}\nif (!$?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}"
+                        "{prefix}{script}\nif (!$?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}"
                     ));
                 }
                 _ => {
@@ -402,13 +432,50 @@ impl TerminalManager {
             cmd.env("TERM", "xterm-256color");
         }
 
-        let mut child = pair.slave.spawn_command(cmd)?;
+        let mut child: Box<dyn portable_pty::Child + Send + Sync>;
+        let mut reader: Box<dyn Read + Send>;
+        let writer: Box<dyn Write + Send>;
+        let master;
+        if noninteractive {
+            // A PTY makes npm see a human at stdin, even with TERM=dumb.
+            // Merge both output streams before spawning to preserve their order.
+            let (rx, tx) = std::io::pipe()?;
+            let argv = cmd.get_argv();
+            let mut process = std::process::Command::new(&argv[0]);
+            process.args(&argv[1..])
+                .current_dir(&resolved_cwd)
+                .envs(cmd.iter_extra_env_as_str())
+                .stdin(std::process::Stdio::null())
+                .stdout(tx.try_clone()?)
+                .stderr(tx);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                process.creation_flags(vcore_core::CREATE_NO_WINDOW);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                process.process_group(0);
+            }
+            child = Box::new(process.spawn()?);
+            reader = Box::new(rx);
+            writer = Box::new(std::io::sink());
+            master = None;
+        } else {
+            let pair = native_pty_system().openpty(PtySize {
+                rows: rows.clamp(4, 200),
+                cols: cols.clamp(10, 500),
+                pixel_width: 0,
+                pixel_height: 0,
+            })?;
+            child = pair.slave.spawn_command(cmd)?;
+            reader = pair.master.try_clone_reader()?;
+            writer = pair.master.take_writer()?;
+            master = Some(Mutex::new(pair.master));
+        }
         let pid = child.process_id();
         let killer = child.clone_killer();
-        drop(pair.slave);
-
-        let mut reader = pair.master.try_clone_reader()?;
-        let writer = pair.master.take_writer()?;
         let (tx, _) = broadcast::channel::<Vec<u8>>(BROADCAST_CAPACITY);
         let id = Uuid::now_v7().to_string();
         let title = task_label.clone().unwrap_or_else(|| profile.name.clone());
@@ -433,7 +500,9 @@ impl TerminalManager {
                 exited: false,
                 exit_code: None,
             }),
-            master: Mutex::new(pair.master),
+            master,
+            timed_out: AtomicBool::new(false),
+            finished: tokio::sync::Notify::new(),
             writer: Mutex::new(writer),
             scrollback: Mutex::new(History::default()),
             tx,
@@ -478,6 +547,7 @@ impl TerminalManager {
             .name(format!("pty-wait-{}", &id[..8]))
             .spawn(move || {
                 let exit_code = child.wait().ok().map(|s| s.exit_code() as i32);
+                waiter.finished.notify_one();
                 // The process may exit before ConPTY flushes its final output.
                 // Some PTYs keep the read pipe open until the master closes.
                 let _ = drain_rx.recv_timeout(std::time::Duration::from_millis(100));

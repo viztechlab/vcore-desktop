@@ -3254,19 +3254,6 @@ export function ChatStage(props: Props) {
           />
         )}
 
-        {/* Compact (floating) chat has no anchor rail: web `ChatView` renders
-            it only when `!isFloating`, and in the narrow panel its ticks and
-            search button float over the messages. */}
-        {props.threadId && !props.compact && (
-          <MessageAnchorRail
-            messages={props.messages}
-            containerWidth={colWidth}
-            scrollContainerRef={scrollRef}
-            onJump={(id) => handleJumpToMessage(id, 'start')}
-            onOpenSearch={() => setSearchOpen(true)}
-          />
-        )}
-
         {showJump && (
           <button
             type="button"
@@ -3280,6 +3267,20 @@ export function ChatStage(props: Props) {
           </button>
         )}
       </div>
+
+      {/* Anchor rail is pinned to the whole chat column (rootRef, which spans
+          messages + composer), NOT to the scroll wrapper above - so expanding
+          the todo card or the composer area does not drag the rail off the
+          vertical centre of the chat. Compact (floating) chat has no rail. */}
+      {props.threadId && !props.compact && (
+        <MessageAnchorRail
+          messages={props.messages}
+          containerWidth={colWidth}
+          scrollContainerRef={scrollRef}
+          onJump={(id) => handleJumpToMessage(id, 'start')}
+          onOpenSearch={() => setSearchOpen(true)}
+        />
+      )}
 
       {selectMode && (
         <div

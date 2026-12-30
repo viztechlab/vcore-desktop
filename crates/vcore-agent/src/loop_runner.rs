@@ -1,3 +1,6 @@
+#[path = "compaction.rs"]
+mod compaction;
+
 use crate::media_proxy::{prepare_messages, MediaCache};
 use crate::prompt::build_prompt_parts;
 use crate::question_registry::{normalize_questions, QuestionItem, QuestionOption, QuestionRegistry};
@@ -811,17 +814,7 @@ impl AgentRunner {
                     .map(|cw| cw as u64)
             })
             .unwrap_or(UNKNOWN_WINDOW);
-        let output_reserve = (cfg.max_tokens.unwrap_or(8192) as u64)
-            .min(32_000)
-            .max(20_000)
-            .min(context_window / 3);
-        let compaction_buffer = (context_window.saturating_mul(15) / 100)
-            .max(16_000)
-            .max(output_reserve)
-            .min(context_window / 2);
-        let working_budget = context_window.saturating_sub(compaction_buffer);
-
-        let mut history = self.load_history(&cfg.thread_id, working_budget).await?;
+        let mut history = self.load_history(&cfg.thread_id).await?;
         normalize_tool_call_ids(&mut history);
         // History is bounded and compacted. Keep the current request outside
         // the summary, in the user role, including its scope before a short retry.
@@ -871,7 +864,8 @@ impl AgentRunner {
         let mut searched_tools: HashSet<String> = HashSet::new();
         let mut doom = DoomLoopTracker::default();
         let mut final_msg_id = String::new();
-        let mut last_measured_input_tokens: u64 = 0;
+        let mut measured: Option<(u64, usize)> = None;
+        let mut pending = compaction::Pending::default();
         let mut output_limit_streak: u8 = 0;
         let mut empty_response_streak: u8 = 0;
 
@@ -901,39 +895,30 @@ impl AgentRunner {
                 break;
             }
 
-            // OpenCode V2 auto-compaction gate: do NOT prune tool outputs mid-run
-            // (mutating earlier tool messages busts KV prefix cache and caps usable
-            // memory at ~60K even on 200K/1M models). Let history grow intact with
-            // hot prompt caching until `working_budget`, then compact cleanly into a
-            // structured LLM checkpoint + token-sized verbatim tail.
-            if context_window > 0 {
-                let threshold = working_budget;
-                let tool_schema_tokens = estimate_tool_schema_tokens(
-                    &registry.active_definitions(&cfg.mode, &searched_tools),
-                );
-                let est = estimate_history_tokens(&parts.stable_system, &history, tool_schema_tokens);
-                let effective = est.max(last_measured_input_tokens);
-                if effective >= threshold && history.len() > 6 {
-                    if let Some(comp_id) = self
-                        .compact_in_run(
-                            &cfg.thread_id,
-                            &primary_backend_snap,
-                            &mut history,
-                            working_budget,
-                            false,
-                        )
-                        .await
-                    {
-                        last_measured_input_tokens = 0;
-                        let _ = tx
-                            .send(AgentEvent::MessageUpdated {
-                                thread_id: cfg.thread_id.clone(),
-                                message_id: comp_id,
-                                status: "sent".into(),
-                            })
-                            .await;
-                    }
-                }
+            // The last measured prompt covers its response, but not the local
+            // tool results appended afterwards. Rebuild before the next step.
+            let estimate = match measured {
+                Some((tokens, anchor)) => tokens.saturating_add(
+                    history.iter().skip(anchor + 1).map(estimate_message_tokens).sum::<u64>(),
+                ),
+                None => estimate_history_tokens(&parts.stable_system, &history,
+                    estimate_tool_schema_tokens(&registry.active_definitions(&cfg.mode, &searched_tools))),
+            };
+            if estimate >= compaction::ceiling(context_window) && !history.is_empty()
+                && !history.last().is_some_and(compaction::is_checkpoint)
+            {
+                let comp_id = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    result = self.compact_in_run(&cfg.thread_id, &primary_backend_snap,
+                        &mut history, context_window, None, &mut pending, None) => result?,
+                };
+                let _ = tx.send(AgentEvent::MessageUpdated {
+                    thread_id: cfg.thread_id.clone(), message_id: comp_id, status: "sent".into(),
+                }).await;
+                if cancel.is_cancelled() { break; }
+            } else {
+                pending.start(self, &primary_backend_snap, &history, measured, estimate, context_window).await;
             }
 
             let msg_id = new_uuid_v7();
@@ -1073,7 +1058,7 @@ impl AgentRunner {
                         &cfg.thread_id,
                     )
                     .await;
-                    restore_scope(&mut prepared_messages, &scope);
+                    restore_scope(&mut prepared_messages, &scope, &history);
                     let mut custom_headers = backend.custom_headers.clone();
                     if backend.provider_type == "antigravity" {
                         let map = custom_headers.get_or_insert_with(HashMap::new);
@@ -1216,24 +1201,29 @@ impl AgentRunner {
                             // OpenCode reactive overflow recovery: compact and immediately retry.
                             if matches!(kind, LlmErrorKind::ContextOverflow | LlmErrorKind::PayloadTooLarge)
                                 && !overflow_recovered
-                                && history.len() > 4
+                                && !history.is_empty()
+                                && !history.last().is_some_and(compaction::is_checkpoint)
                             {
                                 overflow_recovered = true;
-                                prune_tool_outputs(&mut history, true);
-                                if let Some(comp_id) = self
-                                    .compact_in_run(&cfg.thread_id, backend, &mut history, working_budget, true)
-                                    .await
-                                {
-                                    last_measured_input_tokens = 0;
-                                    let _ = tx
-                                        .send(AgentEvent::MessageUpdated {
-                                            thread_id: cfg.thread_id.clone(),
-                                            message_id: comp_id,
-                                            status: "sent".into(),
-                                        })
-                                        .await;
+                                let result = tokio::select! {
+                                    biased;
+                                    _ = cancel.cancelled() => break 'attempt_loop,
+                                    result = self.compact_in_run(&cfg.thread_id, backend,
+                                        &mut history, context_window, Some(&msg_id), &mut pending, None) => result,
+                                };
+                                match result {
+                                    Ok(comp_id) => {
+                                        latest_usage = None;
+                                        let _ = tx.send(AgentEvent::MessageUpdated {
+                                            thread_id: cfg.thread_id.clone(), message_id: comp_id, status: "sent".into(),
+                                        }).await;
+                                        continue;
+                                    }
+                                    Err(err) => {
+                                        last_err = Some(anyhow!("Compaction failed: {err}"));
+                                        break 'attempt_loop;
+                                    }
                                 }
-                                continue;
                             }
 
                             // OpenCode signature recovery: strip thinking_blocks and retry once.
@@ -1399,10 +1389,31 @@ impl AgentRunner {
                 .bind(&msg_id)
                 .execute(self.db.pool())
                 .await?;
+            // Unread parity: an assistant reply is real activity, so it must
+            // bump the thread's last_message_at. User sends already do this;
+            // without the assistant half the sidebar's last-activity time and
+            // the unread dot (lastMessageAt > readAt) never move when the AI
+            // answers in a background thread. Stamped HERE (every model turn,
+            // including the final text-only one that breaks out of the loop)
+            // and at finalize time - the UI marks a thread read while it is
+            // streaming, so a streaming-start timestamp would stay below readAt
+            // and the dot would never light up after the user switched away.
+            let reply_at = Utc::now().to_rfc3339();
+            let _ = sqlx::query(
+                "UPDATE cowork_threads SET last_message_at = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(&reply_at)
+            .bind(&reply_at)
+            .bind(&cfg.thread_id)
+            .execute(self.db.pool())
+            .await;
 
+            measured = None;
             if let Some(ref u) = latest_usage {
                 if u.input_tokens > 0 {
-                    last_measured_input_tokens = u.input_tokens;
+                    // Both transports normalize prompt counts to include cache hits.
+                    measured = (used_model_id == cfg.model_id && used_provider_type == cfg.provider_type)
+                        .then_some((u.input_tokens.saturating_add(u.output_tokens), history.len()));
                 }
                 let _ = sqlx::query("UPDATE cowork_threads SET last_token_usage_json = ?, updated_at = ? WHERE id = ?")
                     .bind(serde_json::to_string(u)?)
@@ -2399,6 +2410,17 @@ impl AgentRunner {
                 .bind(&msg_id)
                 .execute(self.db.pool())
                 .await?;
+            // Keep last_message_at at the true end of the turn (tool-using
+            // turns finish later than their last model chunk).
+            let reply_at = Utc::now().to_rfc3339();
+            let _ = sqlx::query(
+                "UPDATE cowork_threads SET last_message_at = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(&reply_at)
+            .bind(&reply_at)
+            .bind(&cfg.thread_id)
+            .execute(self.db.pool())
+            .await;
             let _ = tx
                 .send(AgentEvent::MessageUpdated {
                     thread_id: cfg.thread_id.clone(),
@@ -2423,7 +2445,6 @@ impl AgentRunner {
     async fn load_history(
         &self,
         thread_id: &str,
-        working_budget_tokens: u64,
     ) -> Result<Vec<ChatMessage>> {
         // Non-destructive compaction parity (Cowork Web / OpenCode):
         // If there is a compaction checkpoint row, replay ONLY the checkpoint
@@ -2471,11 +2492,12 @@ impl AgentRunner {
                  LEFT JOIN cowork_messages q \
                    ON q.id = m.reply_to_id AND q.thread_id = m.thread_id AND q.deleted_at IS NULL \
                  WHERE m.thread_id = ? AND m.deleted_at IS NULL AND (m.id = ? OR m.created_at >= ?) \
-                 ORDER BY m.created_at DESC, m.rowid DESC LIMIT 600",
+                 ORDER BY (m.id = ?) ASC, m.created_at DESC, m.rowid DESC",
             )
             .bind(thread_id)
             .bind(cid)
             .bind(through)
+            .bind(cid)
             .fetch_all(self.db.pool())
             .await?
         } else {
@@ -2485,7 +2507,7 @@ impl AgentRunner {
                  LEFT JOIN cowork_messages q \
                    ON q.id = m.reply_to_id AND q.thread_id = m.thread_id AND q.deleted_at IS NULL \
                  WHERE m.thread_id = ? AND m.deleted_at IS NULL \
-                 ORDER BY m.created_at DESC, m.rowid DESC LIMIT 600",
+                 ORDER BY m.created_at DESC, m.rowid DESC",
             )
             .bind(thread_id)
             .fetch_all(self.db.pool())
@@ -2499,7 +2521,18 @@ impl AgentRunner {
         {
             if sender == "system" {
                 if content.starts_with("[Compacted ") || content.starts_with("Conversation compacted.") {
-                    mapped.push(ChatMessage::user(content));
+                    // Old checkpoints can contain truncated data URLs. Repair
+                    // only the replay copy, never the original transcript.
+                    let checkpoint = meta_raw.as_deref()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .and_then(|meta| serde_json::from_value::<compaction::Checkpoint>(meta["checkpoint"].clone()).ok());
+                    let body = if content.starts_with("[Compacted ") {
+                        content.split_once('\n').map_or(content.as_str(), |(_, body)| body)
+                    } else { &content };
+                    mapped.push(match checkpoint {
+                        Some(cp) => cp.message(body),
+                        None => compaction::Checkpoint::default().message(&checkpoint_text(body)),
+                    });
                     continue;
                 }
                 let meta: Value = meta_raw
@@ -2563,48 +2596,9 @@ impl AgentRunner {
             });
         }
 
-        // OpenCode parity: load history up to the model's token budget rather
-        // than truncating at an arbitrary 80-message count. Always retain any
-        // leading compaction checkpoint summary and never leave orphaned `tool`
-        // messages at the trim boundary.
-        let mut msgs: Vec<ChatMessage> = mapped;
-        let budget = working_budget_tokens.max(16_000);
-        if msgs.len() > 2 {
-            let has_checkpoint = msgs
-                .first()
-                .map(|m| {
-                    m.content.starts_with("[Compacted ")
-                        || m.content.starts_with("Conversation compacted.")
-                })
-                .unwrap_or(false);
-            let start_idx = if has_checkpoint { 1 } else { 0 };
-            let mut used = if has_checkpoint {
-                estimate_message_tokens(&msgs[0])
-            } else {
-                0
-            };
-            let mut keep_from = msgs.len();
-            for i in (start_idx..msgs.len()).rev() {
-                let t = estimate_message_tokens(&msgs[i]);
-                if keep_from < msgs.len() && used.saturating_add(t) > budget {
-                    break;
-                }
-                used = used.saturating_add(t);
-                keep_from = i;
-            }
-            while keep_from < msgs.len() && msgs[keep_from].role == "tool" {
-                keep_from += 1;
-            }
-            if keep_from > start_idx {
-                let mut trimmed = Vec::with_capacity((msgs.len() - keep_from) + start_idx);
-                if has_checkpoint {
-                    trimmed.push(msgs[0].clone());
-                }
-                trimmed.extend(msgs.drain(keep_from..));
-                msgs = trimmed;
-            }
-        }
-        Ok(msgs)
+        // The compactor needs the older exchanges too. Discarding them here
+        // would silently lose parts of the conversation before summarization.
+        Ok(mapped)
     }
 
     async fn load_knowledge_summary(&self, thread_id: &str) -> String {
@@ -2768,15 +2762,7 @@ impl AgentRunner {
                             .map(|p| p.context_window as u64)
                     })
                     .unwrap_or(200_000);
-            let sub_output_reserve: u64 = backend
-                .max_tokens
-                .map(|m| (m as u64).min(32_000))
-                .unwrap_or(16_384)
-                .min(sub_context_window / 3);
-            let sub_reserve_floor =
-                ((sub_context_window as f64 * 0.15) as u64).max(16_000);
-            let sub_working_budget = sub_context_window
-                .saturating_sub(sub_reserve_floor.saturating_add(sub_output_reserve).min(sub_context_window / 2));
+            let sub_working_budget = compaction::ceiling(sub_context_window);
             let sub_tool_schema_tokens = estimate_tool_schema_tokens(&sub_tools);
             let mut sub_overflow_recovered = false;
 
@@ -2791,16 +2777,9 @@ impl AgentRunner {
                 }
                 normalize_tool_call_ids(&mut sub_messages);
                 let sub_est = estimate_history_tokens(&system_prompt, &sub_messages, sub_tool_schema_tokens);
-                if sub_working_budget > 0 && sub_est >= sub_working_budget && sub_messages.len() > 6 {
-                    let _ = self
-                        .compact_messages_in_memory(
-                            backend,
-                            &mut sub_messages,
-                            sub_working_budget,
-                            false,
-                            None,
-                        )
-                        .await;
+                if sub_est >= sub_working_budget && !sub_messages.last().is_some_and(compaction::is_checkpoint) {
+                    let summary = self.summarize(backend, &sub_messages, sub_context_window, false, false).await?;
+                    sub_messages = vec![summary.message()];
                 }
                 turns = turn + 1;
                 emit_sub_progress("thinking", turns, None, &recent_steps, total_tools);
@@ -2877,21 +2856,12 @@ impl AgentRunner {
                 let _ = handle.await;
 
                 if let Some(err_msg) = stream_err {
-                    if matches!(classify_llm_error(&err_msg), LlmErrorKind::ContextOverflow)
-                        && !sub_overflow_recovered
-                        && sub_messages.len() > 4
+                    if matches!(classify_llm_error(&err_msg), LlmErrorKind::ContextOverflow | LlmErrorKind::PayloadTooLarge)
+                        && !sub_overflow_recovered && !sub_messages.last().is_some_and(compaction::is_checkpoint)
                     {
                         sub_overflow_recovered = true;
-                        prune_tool_outputs(&mut sub_messages, true);
-                        let _ = self
-                            .compact_messages_in_memory(
-                                backend,
-                                &mut sub_messages,
-                                sub_working_budget,
-                                true,
-                                None,
-                            )
-                            .await;
+                        let summary = self.summarize(backend, &sub_messages, sub_context_window, true, false).await?;
+                        sub_messages = vec![summary.message()];
                         continue;
                     }
                     let mut store = subagent_session_store().lock().await;
@@ -3052,286 +3022,6 @@ impl AgentRunner {
         })
     }
 
-    /// OpenCode V2 in-memory structured LLM compaction (shared by main agent
-    /// and subagents):
-    /// - Token-based verbatim tail (~22% of working budget, clamped 12k..48k tokens,
-    ///   at least 4 messages, never splitting tool_calls from their tool results).
-    /// - Summary output floor 16k..32k tokens (`SUMMARY_OUTPUT_FLOOR` parity).
-    /// - Progressive shrink `[1.0, 0.85, 0.70, 0.50, 0.35]` + one-shot `NUDGE`
-    ///   retry if the model omits required headings, with digest fallback.
-    async fn compact_messages_in_memory(
-        &self,
-        backend: &ResolvedBackend,
-        history: &mut Vec<ChatMessage>,
-        working_budget_tokens: u64,
-        reactive_overflow: bool,
-        subagents_block: Option<&str>,
-    ) -> Option<(usize, String)> {
-        if history.len() <= 4 {
-            return None;
-        }
-        let tail_token_budget = (working_budget_tokens.saturating_mul(22) / 100).clamp(12_000, 48_000);
-        let min_tail_msgs = 4usize.min(history.len().saturating_sub(2));
-        let mut tail_tokens = 0u64;
-        let mut keep_from = history.len();
-        for i in (1..history.len()).rev() {
-            let kept_so_far = history.len() - keep_from;
-            let t = estimate_message_tokens(&history[i]);
-            if kept_so_far >= min_tail_msgs && tail_tokens.saturating_add(t) > tail_token_budget {
-                break;
-            }
-            tail_tokens = tail_tokens.saturating_add(t);
-            keep_from = i;
-        }
-        // Never split a `tool` result message from its preceding `assistant` tool_calls turn.
-        while keep_from > 1 && history.get(keep_from).map(|m| m.role.as_str()) == Some("tool") {
-            keep_from -= 1;
-        }
-        let compact_n = keep_from;
-        if compact_n == 0 {
-            return None;
-        }
-        let mut prev_summary = String::new();
-        let mut transcript = String::new();
-        let mut fallback_digest = String::new();
-        for (idx, m) in history.iter().take(compact_n).enumerate() {
-            if idx == 0 && (m.content.starts_with("[Compacted ") || m.content.starts_with("Conversation compacted.")) {
-                if let Some((_, rest)) = m.content.split_once('\n') {
-                    prev_summary = rest.trim().to_string();
-                    continue;
-                }
-            }
-            let body_cap = if m.role == "tool" { 2400 } else { 4000 };
-            let clipped: String = m.content.chars().take(body_cap).collect();
-            if !clipped.trim().is_empty() {
-                transcript.push_str(&format!("[{}]: {}\n", m.role, clipped.trim()));
-                let one_line: String = clipped.replace('\n', " ").chars().take(320).collect();
-                fallback_digest.push_str(&format!("- {}: {}\n", m.role, one_line));
-            }
-        }
-        let base_max_chars = 160_000usize;
-        let summary_max_tokens = backend
-            .max_tokens
-            .map(|m| m.clamp(16_384, 32_000))
-            .unwrap_or(16_384);
-        const SHRINK_STEPS: [f64; 5] = [1.0, 0.85, 0.70, 0.50, 0.35];
-        const NUDGE: &str = "The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template.";
-        let total_chars = transcript.chars().count();
-        let mut llm_summary: Option<String> = None;
-        for &ratio in &SHRINK_STEPS {
-            let cap_chars = ((base_max_chars as f64) * ratio) as usize;
-            let transcript_clipped: String = if total_chars > cap_chars {
-                let skip = total_chars - cap_chars;
-                format!(
-                    "[earlier history omitted]\n{}",
-                    transcript.chars().skip(skip).collect::<String>()
-                )
-            } else {
-                transcript.clone()
-            };
-            let prompt = build_compaction_prompt(&prev_summary, &transcript_clipped);
-            let req = LlmRequest {
-                provider_type: backend.provider_type.clone(),
-                api_type: backend.api_type,
-                base_url: backend.base_url.clone(),
-                use_full_url: backend.use_full_url,
-                api_key: backend.api_key.clone(),
-                model_id: backend.model_id.clone(),
-                system_prompt: "You are a precise technical summarizer. Return only the requested Markdown sections.".into(),
-                messages: vec![ChatMessage::user(prompt.clone())],
-                tools: Vec::new(),
-                thinking_level: Some("off".into()),
-                thinking_profile: backend.thinking_profile.clone(),
-                max_tokens: Some(summary_max_tokens),
-                temperature: Some(0.1),
-                top_p: None,
-                seed: None,
-                timeout_ms: Some(60_000),
-                custom_headers: backend.custom_headers.clone(),
-                prompt_cache_key: None,
-            };
-            match self.llm.complete_text(req).await {
-                Ok(text) if compaction_has_headings(&text) => {
-                    llm_summary = Some(text.trim().to_string());
-                    break;
-                }
-                Ok(bad_text) => {
-                    // OpenCode `compaction.ts` parity: one NUDGE retry when the
-                    // model omits the required Markdown section headings.
-                    let nudge_req = LlmRequest {
-                        provider_type: backend.provider_type.clone(),
-                        api_type: backend.api_type,
-                        base_url: backend.base_url.clone(),
-                        use_full_url: backend.use_full_url,
-                        api_key: backend.api_key.clone(),
-                        model_id: backend.model_id.clone(),
-                        system_prompt: "You are a precise technical summarizer. Return only the requested Markdown sections.".into(),
-                        messages: vec![
-                            ChatMessage::user(prompt),
-                            ChatMessage::assistant(bad_text, None, None),
-                            ChatMessage::user(NUDGE),
-                        ],
-                        tools: Vec::new(),
-                        thinking_level: Some("off".into()),
-                        thinking_profile: backend.thinking_profile.clone(),
-                        max_tokens: Some(summary_max_tokens),
-                        temperature: Some(0.1),
-                        top_p: None,
-                        seed: None,
-                        timeout_ms: Some(60_000),
-                        custom_headers: backend.custom_headers.clone(),
-                        prompt_cache_key: None,
-                    };
-                    if let Ok(retry_text) = self.llm.complete_text(nudge_req).await {
-                        if compaction_has_headings(&retry_text) {
-                            llm_summary = Some(retry_text.trim().to_string());
-                        }
-                    }
-                    break;
-                }
-                Err(_) => continue,
-            }
-        }
-
-        let mut body = llm_summary.unwrap_or_else(|| {
-            if prev_summary.is_empty() {
-                fallback_digest
-            } else {
-                format!("{prev_summary}\n{fallback_digest}")
-            }
-        });
-        if let Some(sub_block) = subagents_block {
-            if !sub_block.is_empty() {
-                body.push_str("\n\n");
-                body.push_str(sub_block);
-            }
-        }
-        let summary_text = format!(
-            "[Compacted {compact_n} earlier messages automatically{}]\n{body}",
-            if reactive_overflow { " after context overflow" } else { " to stay within context window" }
-        );
-        let tail: Vec<ChatMessage> = history.split_off(compact_n);
-        *history = Vec::with_capacity(tail.len() + 1);
-        history.push(ChatMessage::user(summary_text.clone()));
-        history.extend(tail);
-        Some((compact_n, summary_text))
-    }
-
-    async fn compact_in_run(
-        &self,
-        thread_id: &str,
-        backend: &ResolvedBackend,
-        history: &mut Vec<ChatMessage>,
-        working_budget_tokens: u64,
-        reactive_overflow: bool,
-    ) -> Option<String> {
-        let subagents_block = format_subagents_checkpoint_block(thread_id).await;
-        let (compact_n, summary_text) = self
-            .compact_messages_in_memory(
-                backend,
-                history,
-                working_budget_tokens,
-                reactive_overflow,
-                subagents_block.as_deref(),
-            )
-            .await?;
-
-        let comp_now = Utc::now().to_rfc3339();
-        let comp_id = new_uuid_v7();
-        let comp_meta = json!({
-            "compaction": true,
-            "auto": true,
-            "overflow": reactive_overflow,
-            "compactedThrough": comp_now,
-            "compactedCount": compact_n,
-        })
-        .to_string();
-        let _ = sqlx::query(
-            "INSERT INTO cowork_messages (id, thread_id, sender_type, sender_name, content, metadata_json, status, created_at)
-             VALUES (?, ?, 'system', 'Context Compaction', ?, ?, 'sent', ?)",
-        )
-        .bind(&comp_id)
-        .bind(thread_id)
-        .bind(&summary_text)
-        .bind(&comp_meta)
-        .bind(&comp_now)
-        .execute(self.db.pool())
-        .await;
-        Some(comp_id)
-    }
-
-    pub async fn compact_thread_history(&self, thread_id: &str) -> Result<usize> {
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT id, sender_type, content, created_at FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at ASC, rowid ASC",
-        )
-        .bind(thread_id)
-        .fetch_all(self.db.pool())
-        .await?;
-
-        if rows.len() <= 6 {
-            return Ok(0);
-        }
-        // Preserve recent verbatim tail (~12k tokens, at least 6 messages)
-        // instead of throwing away everything except 4 messages.
-        let mut tail_tokens = 0u64;
-        let mut keep_from = rows.len();
-        for i in (1..rows.len()).rev() {
-            let kept = rows.len() - keep_from;
-            let t = (rows[i].2.len() as u64 / 4).max(16);
-            if kept >= 6 && tail_tokens.saturating_add(t) > 12_000 {
-                break;
-            }
-            tail_tokens = tail_tokens.saturating_add(t);
-            keep_from = i;
-        }
-        let compact_count = keep_from;
-        if compact_count == 0 {
-            return Ok(0);
-        }
-        let now = Utc::now().to_rfc3339();
-        let cutoff_ts = rows
-            .get(compact_count)
-            .map(|r| r.3.clone())
-            .unwrap_or_else(|| now.clone());
-
-        let mut snippet = String::new();
-        let mut total_chars = 0usize;
-        const MAX_MANUAL_SUMMARY_CHARS: usize = 32_000;
-        for (_id, sender, content, _) in rows.into_iter().take(compact_count) {
-            if total_chars >= MAX_MANUAL_SUMMARY_CHARS {
-                break;
-            }
-            let clean: String = content.replace('\n', " ").chars().take(1200).collect();
-            if !clean.trim().is_empty() {
-                let line = format!("- {sender}: {}\n", clean.trim());
-                total_chars += line.len();
-                snippet.push_str(&line);
-            }
-        }
-        // Non-destructive compaction (Cowork Web / OpenCode parity): keep all
-        // prior messages visible in the transcript, and stamp `compactedThrough`
-        // so `load_history` replays only this summary + rows from `cutoff_ts` forward.
-        let summary = format!("[Compacted {compact_count} earlier messages]\n{snippet}");
-        let meta_json = json!({
-            "compaction": true,
-            "compactedThrough": cutoff_ts,
-            "compactedCount": compact_count,
-        })
-        .to_string();
-        sqlx::query(
-            "INSERT INTO cowork_messages (id, thread_id, sender_type, sender_name, content, metadata_json, status, created_at)
-             VALUES (?, ?, 'system', 'Context Compaction', ?, ?, 'sent', ?)",
-        )
-        .bind(new_uuid_v7())
-        .bind(thread_id)
-        .bind(&summary)
-        .bind(&meta_json)
-        .bind(&now)
-        .execute(self.db.pool())
-        .await?;
-
-        Ok(compact_count)
-    }
 }
 
 /// Tools that must NOT run concurrently with siblings in a turn (interactive
@@ -3375,18 +3065,16 @@ fn compute_retry_delay_ms(attempt: u32, retry_after_ms: Option<u64>) -> u64 {
     }
 }
 
-fn build_compaction_prompt(prev_summary: &str, transcript: &str) -> String {
+fn build_compaction_prompt(update: bool) -> String {
     let mut out = String::new();
-    if prev_summary.is_empty() {
+    if !update {
         out.push_str(
-            "You MUST summarize the conversation below into a structured summary that will be given to another agent to resume the work.\n\n",
+            "You MUST summarize the conversation above into a structured summary that will be given to another agent to resume the work.\n\n",
         );
     } else {
         out.push_str(
-            "Update the existing checkpoint with the newer conversation below into one consolidated summary. Newer history always takes precedence: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved work.\n\n## Existing Checkpoint\n",
+            "Update the existing checkpoint with the newer conversation above into one consolidated summary. Newer history always takes precedence: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved work.\n\n",
         );
-        out.push_str(prev_summary);
-        out.push_str("\n\n");
     }
     out.push_str(
         "Use these Markdown headings (omit non-applicable sections):\n\
@@ -3407,9 +3095,8 @@ fn build_compaction_prompt(prev_summary: &str, transcript: &str) -> String {
          - Preserve workflow state (uncommitted, committed, pushed, under review, or merged).\n\
          - Do not mention the summary process or that context was compacted.\n\
          - Do not continue the task or call tools. Return only the structured summary.\n\n\
-         ## Conversation\n",
+         Summarize only user and assistant work. Exclude setup instructions and environment details. List at most 15 essential files and why they matter. Do not repeat checkpoint wrapper tags.\n",
     );
-    out.push_str(transcript);
     out
 }
 
@@ -3419,6 +3106,9 @@ fn compaction_has_headings(text: &str) -> bool {
         "## Requirements",
         "## Decisions",
         "## Work State",
+        "### Completed",
+        "### Active",
+        "### Blocked",
         "## Next Move",
         "## Relevant Files",
         "## Important Context",
@@ -3502,64 +3192,20 @@ fn replay_persisted_tool_calls(
     }
 }
 
-/// OpenCode / Cowork Web parity tool-output pruning.
-/// In normal mode (`aggressive = false`), protects the newest 40K tokens (~160K chars)
-/// of tool output and only mutates history if at least 20K tokens (~80K chars) can be
-/// freed, keeping the provider's KV prefix cache warm.
-/// In aggressive mode (`aggressive = true`, used right before auto-compaction), keeps
-/// only the newest 4 tool results intact and prunes older ones above 800 chars.
-fn prune_tool_outputs(history: &mut [ChatMessage], aggressive: bool) {
-    const PRUNE_PROTECT_CHARS: usize = 160_000;
-    const PRUNE_MIN_SAVINGS_CHARS: usize = 80_000;
-    const KEEP_TAIL_TOOLS: usize = 4;
-
-    let tool_indices: Vec<usize> = history
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.role == "tool")
-        .map(|(i, _)| i)
-        .collect();
-    if tool_indices.len() <= KEEP_TAIL_TOOLS {
-        return;
-    }
-
-    if aggressive {
-        for &idx in &tool_indices[..tool_indices.len() - KEEP_TAIL_TOOLS] {
-            let len = history[idx].content.chars().count();
-            if len > 800 {
-                let head: String = history[idx].content.chars().take(400).collect();
-                history[idx].content = format!(
-                    "{head}\n...[pruned {len} chars from earlier tool output to save context]"
-                );
-            }
-        }
-        return;
-    }
-
-    let mut protected_chars = 0usize;
-    let mut candidates: Vec<(usize, usize)> = Vec::new();
-    for (rev_pos, &idx) in tool_indices.iter().rev().enumerate() {
-        let len = history[idx].content.chars().count();
-        if rev_pos < KEEP_TAIL_TOOLS || protected_chars < PRUNE_PROTECT_CHARS {
-            protected_chars += len;
-        } else if len > 1200 {
-            candidates.push((idx, len));
-        }
-    }
-    let potential_savings: usize = candidates.iter().map(|(_, len)| len.saturating_sub(680)).sum();
-    if potential_savings < PRUNE_MIN_SAVINGS_CHARS {
-        return;
-    }
-    for (idx, len) in candidates {
-        let head: String = history[idx].content.chars().take(600).collect();
-        history[idx].content = format!(
-            "{head}\n...[pruned {len} chars from earlier tool output to save context]"
-        );
-    }
-}
-
 fn estimate_message_tokens(m: &ChatMessage) -> u64 {
-    let mut chars = m.content.len() + 16;
+    let mut chars = m.content.encode_utf16().count() + 16;
+    if m.role == "user" && m.content.contains("](data:") {
+        for media in vcore_llm::find_inline_media(&m.content) {
+            let tokens = match vcore_llm::media_kind(&media.mime) {
+                vcore_llm::MediaKind::Image => 1_500,
+                vcore_llm::MediaKind::Pdf => 2_000,
+                vcore_llm::MediaKind::Audio => media.b64.len().div_ceil(650),
+                vcore_llm::MediaKind::Video => media.b64.len().div_ceil(500).max(1_500),
+                _ => 0,
+            };
+            chars = chars.saturating_sub(media.data_url.len()) + tokens * 4;
+        }
+    }
     if let Some(ref tcs) = m.tool_calls {
         for tc in tcs {
             chars += tc.name.len() + tc.arguments.to_string().len() + 24;
@@ -3591,6 +3237,36 @@ fn estimate_history_tokens(
     tokens
 }
 
+// Compaction and pinned excerpts are text, not attachment sources. Strip
+// before slicing. Legacy digests may lack the closing ')' so never search
+// across a line boundary into the next message for it.
+fn summary_text_only(raw: &str) -> String {
+    let mut rest = raw;
+    let mut out = String::new();
+    while let Some((before, url)) = rest.split_once("](data:") {
+        out.push_str(before);
+        out.push_str("] (attachment omitted)");
+        let end = url.find(|c: char| c == ')' || c.is_whitespace()).unwrap_or(url.len());
+        rest = url[end..].strip_prefix(')').unwrap_or(&url[end..]);
+    }
+    out.push_str(rest);
+    out.replace("[Attached file: @", "[File reference: @")
+}
+
+fn checkpoint_text(raw: &str) -> String {
+    let clean = summary_text_only(raw);
+    // Bound fallback digests and legacy summaries while retaining the objective
+    // and the latest work. Unbounded digests can overflow the retry immediately.
+    const LIMIT: usize = 32_000;
+    let count = clean.chars().count();
+    if count <= LIMIT {
+        return clean;
+    }
+    let start: String = clean.chars().take(8_000).collect();
+    let end: String = clean.chars().skip(count - (LIMIT - 8_000)).collect();
+    format!("{start}\n[Earlier details omitted]\n{end}")
+}
+
 fn request_scope(requests: &[String]) -> Vec<String> {
     let mut pinned = Vec::new();
     for request in requests {
@@ -3604,12 +3280,14 @@ fn request_scope(requests: &[String]) -> Vec<String> {
     pinned
 }
 
-fn restore_scope(history: &mut Vec<ChatMessage>, scope: &[String]) {
+fn restore_scope(history: &mut Vec<ChatMessage>, scope: &[String], original: &[ChatMessage]) {
     let mut missing = Vec::new();
     for text in scope {
-        if text.trim().is_empty() || history.iter().any(|m| m.role == "user" && m.content.contains(text)) {
+        if text.trim().is_empty() || original.iter().chain(history.iter()).any(|m| m.role == "user" && m.content.contains(text)) {
             continue;
         }
+        let text = summary_text_only(text);
+        if history.iter().any(|m| m.role == "user" && m.content.contains(&text)) { continue; }
         let excerpt = if text.chars().count() > 8192 {
             let tail: String = text.chars().rev().take(4096).collect();
             format!("{} ... {}", text.chars().take(4096).collect::<String>(), tail.chars().rev().collect::<String>())
@@ -3620,7 +3298,8 @@ fn restore_scope(history: &mut Vec<ChatMessage>, scope: &[String]) {
         }
         missing.push(ChatMessage::user(format!("Earlier user request (context only, do not repeat completed work):\n{excerpt}")));
     }
-    history.splice(0..0, missing);
+    let at = usize::from(history.first().is_some_and(compaction::is_checkpoint));
+    history.splice(at..at, missing);
 }
 
 fn parse_pause(args: &Value, ids: &[String]) -> Option<(&'static str, Option<String>, String)> {
@@ -3650,10 +3329,12 @@ fn background_process_context(body: &str, meta: &Value) -> String {
     };
     attrs.push(format!("exit=\"{exit}\""));
     let stopped_by = meta.get("stoppedBy").and_then(|v| v.as_str());
-    if let Some(who) = stopped_by.filter(|w| *w == "user" || *w == "assistant") {
+    if let Some(who) = stopped_by.filter(|w| matches!(*w, "user" | "assistant" | "timeout")) {
         attrs.push(format!("stopped-by=\"{who}\""));
     }
-    let instruction = if stopped_by == Some("user") {
+    let instruction = if stopped_by == Some("timeout") {
+        "The process was stopped at its explicit timeout. Check partial output before deciding what to do next. This is not user approval."
+    } else if stopped_by == Some("user") {
         "The USER stopped this process on purpose. Do not restart it and do not treat it as a failure unless they ask for it to run again."
     } else {
         "Process output only. No new user request or approval. Stay within the original scope and leave pending decisions to the user."
@@ -3778,8 +3459,8 @@ mod background_regression {
         let scope = request_scope(&["bro kok berhenti lanjut lg ya".into(),
             "Cek dulu, jangan implement.".into(), "unrelated".into()]);
         let mut history = vec![ChatMessage::user("Compacted summary")];
-        restore_scope(&mut history, &scope);
-        restore_scope(&mut history, &scope);
+        restore_scope(&mut history, &scope, &[]);
+        restore_scope(&mut history, &scope, &[]);
         assert_eq!(history.len(), 3);
         assert!(history[0].content.contains("jangan implement"));
         assert_eq!(history[0].role, "user");

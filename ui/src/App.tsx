@@ -542,11 +542,21 @@ export function App() {
 
   const unreadThreadIds = useMemo(() => {
     const ids = new Set<string>();
+    // The thread the user is looking at, in a focused window, is never
+    // "unread": it gets read on the very next tick anyway, so reporting it
+    // for even one render makes the blue dot flash in and out (it appeared
+    // between last_message_at bumping and the markThreadRead effect running).
+    const focusedOnApp =
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'visible' &&
+      document.hasFocus();
+    const viewing = focusedOnApp && viewMode === 'chat' ? activeThreadId : null;
     for (const t of threads) {
       if (manualUnreadIds.has(t.id)) {
         ids.add(t.id);
         continue;
       }
+      if (t.id === viewing) continue;
       if (!t.lastMessageAt) continue;
       const lastMs = Date.parse(t.lastMessageAt);
       if (!Number.isFinite(lastMs)) continue;
@@ -559,7 +569,7 @@ export function App() {
       if (!Number.isFinite(readMs) || lastMs > readMs) ids.add(t.id);
     }
     return ids;
-  }, [threads, threadReadAt, manualUnreadIds]);
+  }, [threads, threadReadAt, manualUnreadIds, activeThreadId, viewMode]);
 
   useEffect(() => {
     if (!activeThreadId || viewMode !== 'chat') return;
@@ -1842,6 +1852,13 @@ export function App() {
       setStreamingThreads((prev) => (prev[tid] === running ? prev : { ...prev, [tid]: running }));
       if (!running) {
         setWaitingThreads((prev) => (prev[tid] ? { ...prev, [tid]: false } : prev));
+        // Unread parity: a background turn just finished, so the thread's
+        // lastMessageAt / lastMessagePreview changed server-side. Pull the
+        // fresh list - without it the sidebar never learns about the reply and
+        // the unread dot (lastMessageAt > readAt) never appears. The active
+        // thread's own handler below also refreshes, but this covers the case
+        // the user is looking at a different conversation.
+        void vcoreApi.listThreads().then(setThreads).catch(() => {});
         setLiveFocusByThread((prev) => {
           if (!prev[tid]) return prev;
           const next = { ...prev };

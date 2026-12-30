@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Search } from 'lucide-react';
 import type { MessageDto } from '../../lib/api';
 import { MIN_RAIL_WIDTH } from './geometry';
@@ -97,9 +98,23 @@ function clampPopoverTop(anchorY: number, cardHeight: number): number {
   return Math.round(Math.max(minTop, Math.min(maxTop, anchorY - cardHeight * 0.45)));
 }
 
+// Popover X: sit just RIGHT of the hovered dot/pill. Never hardcode a viewport
+// `left` (e.g. left-9): the rail is `-translate-y-1/2`-transformed and sits at
+// the chat column's left edge, so a fixed offset relative to the rail — made
+// worse because a transformed ancestor turns `fixed` into rail-relative —
+// dumps the card far from the hovered dot. anchorX is the dot's right edge
+// (viewport coords from getBoundingClientRect on hover). Clamp so the card
+// never spills past the viewport's right edge.
+function clampPopoverLeft(anchorX: number, cardWidth: number): number {
+  if (typeof window === 'undefined') return 44;
+  const gap = 10;
+  const maxLeft = Math.max(8, window.innerWidth - cardWidth - 12);
+  return Math.round(Math.max(8, Math.min(maxLeft, anchorX + gap)));
+}
+
 type HoverTarget =
-  | { kind: 'item'; idx: number; anchorY: number }
-  | { kind: 'group'; groupId: string; anchorY: number }
+  | { kind: 'item'; idx: number; anchorY: number; anchorX: number }
+  | { kind: 'group'; groupId: string; anchorY: number; anchorX: number }
   | null;
 
 export function MessageAnchorRail({
@@ -230,6 +245,11 @@ export function MessageAnchorRail({
   const hoveredGroup =
     hover?.kind === 'group' ? allGroups.find((g) => g.id === hover.groupId) ?? null : null;
   const hoveredItem = hover?.kind === 'item' ? anchors[hover.idx] ?? null : null;
+  // Real group-card height (title + meta + list capped at 260px, + padding):
+  // the fixed 320 estimate let tall groups overflow the viewport bottom.
+  const groupCardHeight = hoveredGroup
+    ? Math.min(360, 78 + Math.min(260, hoveredGroup.items.length * 26))
+    : 320;
 
   const renderGroupPill = (group: RailGroup) => {
     const isHovered = hover?.kind === 'group' && hover.groupId === group.id;
@@ -242,7 +262,7 @@ export function MessageAnchorRail({
         onMouseEnter={(e) => {
           cancelClear();
           const r = e.currentTarget.getBoundingClientRect();
-          setHover({ kind: 'group', groupId: group.id, anchorY: r.top + r.height / 2 });
+          setHover({ kind: 'group', groupId: group.id, anchorY: r.top + r.height / 2, anchorX: r.right });
         }}
         onClick={() => {
           const maxStart = Math.max(0, total - MAX_VISIBLE_DOTS);
@@ -298,7 +318,7 @@ export function MessageAnchorRail({
               onMouseEnter={(e) => {
                 cancelClear();
                 const r = e.currentTarget.getBoundingClientRect();
-                setHover({ kind: 'item', idx: globalIdx, anchorY: r.top + r.height / 2 });
+                setHover({ kind: 'item', idx: globalIdx, anchorY: r.top + r.height / 2, anchorX: r.right });
               }}
               onClick={() => {
                 setActiveIdx(globalIdx);
@@ -329,17 +349,21 @@ export function MessageAnchorRail({
         </div>
       )}
 
-      {/* Antigravity-style grouped turn popover card */}
-      {hoveredGroup && hover?.kind === 'group' && (
+      {/* Antigravity-style grouped turn popover card. Portaled to <body>:
+          inside this rail a `fixed` element is positioned relative to the
+          rail (its `-translate-y-1/2` transform makes it the containing
+          block), which threw the card away from the hovered pill. */}
+      {hoveredGroup && hover?.kind === 'group' && createPortal(
         <div
           onMouseEnter={cancelClear}
           onMouseLeave={scheduleClear}
-          className="fixed left-9 z-40 w-[336px] rounded-xl border p-3.5 shadow-2xl text-xs"
+          className="fixed z-40 w-[336px] rounded-xl border p-3.5 shadow-2xl text-xs"
           style={{
             background: 'var(--bg-popover)',
             borderColor: 'var(--border-strong)',
             color: 'var(--text)',
-            top: clampPopoverTop(hover.anchorY, 320),
+            left: clampPopoverLeft(hover.anchorX, 336),
+            top: clampPopoverTop(hover.anchorY, groupCardHeight),
           }}
         >
           <div className="font-semibold text-[13.5px] leading-snug line-clamp-2">
@@ -387,19 +411,21 @@ export function MessageAnchorRail({
               );
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {/* Single turn hover card */}
-      {hoveredItem && hover?.kind === 'item' && (
+      {/* Single turn hover card (also portaled: same containing-block trap) */}
+      {hoveredItem && hover?.kind === 'item' && createPortal(
         <div
           onMouseEnter={cancelClear}
           onMouseLeave={scheduleClear}
-          className="fixed left-9 z-40 w-[304px] rounded-xl border p-3 shadow-2xl space-y-1.5"
+          className="fixed z-40 w-[304px] rounded-xl border p-3 shadow-2xl space-y-1.5"
           style={{
             background: 'var(--bg-popover)',
             borderColor: 'var(--border-strong)',
             color: 'var(--text)',
+            left: clampPopoverLeft(hover.anchorX, 304),
             top: clampPopoverTop(hover.anchorY, 130),
           }}
         >
@@ -425,7 +451,8 @@ export function MessageAnchorRail({
               {fmtTime(timeById.get(hoveredItem.messageId))}
             </span>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -571,9 +571,23 @@ async fn thread_compact(
     State(state): State<AppState>,
     Path(thread_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let runner = AgentRunner::new(state.db.clone());
+    if state.active_runs.lock().await.contains_key(&thread_id) {
+        return Err(AppError::bad_request("Wait for the current turn to finish before compacting."));
+    }
+    let model: Option<String> = sqlx::query_scalar(
+        "SELECT json_extract(settings_json,'$.modelId') FROM cowork_threads WHERE id=?",
+    ).bind(&thread_id).fetch_one(state.db.pool()).await?;
+    let backend = crate::ai_backend::resolve_run_backends(&state, model.as_deref()).await?.primary;
+    let mut runner = AgentRunner::new(state.db.clone());
+    if backend.provider_type == "opencode_local" {
+        let runtime = state.opencode.clone();
+        runner = runner.with_custom_llm(std::sync::Arc::new(move |req, tx, cancel| {
+            let rt = runtime.clone();
+            Box::pin(async move { rt.run_pilot_step(req, tx, cancel).await })
+        }));
+    }
     let compacted = runner
-        .compact_thread_history(&thread_id)
+        .compact_thread_history(&thread_id, &backend)
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     Ok(Json(json!({ "ok": true, "compactedCount": compacted })))

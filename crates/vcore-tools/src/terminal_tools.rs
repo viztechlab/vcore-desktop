@@ -33,13 +33,13 @@ pub fn definitions() -> Vec<ToolMetadata> {
     let run = json!({"command":string,"summary":summary,"cwd":string,"shell":string,"sessionId":string,"timeoutMs":number,"background":{"type":"boolean"}});
     vec![
         tool("run_task",ToolTier::Core,false,"List or launch a .vcore or .vscode workspace task in the shared terminal the user watches (VS Code isBackground tasks return immediately but stay in the panel). Pass detach:true for a tracked chat background job instead (chat strip only, notified on exit, stop with process_kill).",json!({"action":{"type":"string","enum":["list","run"]},"query":string,"label":string,"source":string,"shell":string,"detach":{"type":"boolean"},"inputs":{"type":"object","additionalProperties":{"type":"string"}}}),&["action"]),
-        tool("terminal_run",ToolTier::Core,false,"Run a one-shot shell command in the workspace without cluttering the user's Terminal panel (auto-cleaned from memory on exit). Foreground waits up to timeoutMs (default 30s) and returns output; a timed-out or Ctrl+B detached command keeps running in the background. background:true automatically resumes you on exit, even after a final answer (do NOT poll). Use `terminal` instead when the user should watch interactively or to take over an existing terminal tab.",run.clone(),&["command"]),
+        tool("terminal_run",ToolTier::Core,false,"Run a one-shot shell command in the workspace without cluttering the user's Terminal panel (auto-cleaned from memory on exit). Foreground waits up to timeoutMs (default 120s, max 600s) and returns output; a timed-out or Ctrl+B detached command keeps running in the background. background:true returns immediately and any positive timeoutMs then stops the process (default unlimited). Completion automatically resumes you on exit, even after a final answer (do NOT poll). Use `terminal` instead when the user should watch interactively or to take over an existing terminal tab.",run.clone(),&["command"]),
         tool("terminal_read",ToolTier::Core,true,"List this thread's interactive terminals and background jobs, or read new output by sessionId. since:0 for tail. waitMs up to 30000 waits for a live command; no need to poll a tracked background job (it reports on exit).",json!({"sessionId":string,"since":number,"maxChars":number,"waitMs":number}),&[]),
         tool("terminal",ToolTier::Core,false,"Control shared, persistent interactive PTYs in the user's Terminal panel. Use this when the user wants to watch live, for interactive prompts/REPLs, or to take over a terminal tab the user is already working in (`list` -> `type`/`run` with its `sessionId`). For ordinary one-shot commands, prefer `run_command` instead. Actions: create, list, focus, release, run, type, read, interrupt (Ctrl+C), background, stop, close.",json!({
             "action":{"type":"string","enum":["create","list","focus","release","run","type","read","interrupt","background","stop","close"]},
             "sessionId":string,"data":string,"enter":{"type":"boolean"},"command":string,"shell":string,"cwd":string,"waitMs":number,"since":number,"timeoutMs":number,"background":{"type":"boolean"}
         }),&["action"]),
-        tool("run_command",ToolTier::Core,false,"Default one-shot command runner (auto-cleaned on exit, does not add tabs to the Terminal panel). Foreground waits up to timeoutMs (default 30s); background:true automatically resumes you on exit, even after a final answer (do NOT poll). Use `terminal` only for interactive/shared PTY tabs.",run,&["command"]),
+        tool("run_command",ToolTier::Core,false,"Default one-shot command runner (auto-cleaned on exit, does not add tabs to the Terminal panel). Foreground waits up to timeoutMs (default 120s, max 600s); background:true returns immediately and any positive timeoutMs then stops the process (default unlimited). Completion automatically resumes you on exit, even after a final answer (do NOT poll). Use `terminal` only for interactive/shared PTY tabs.",run,&["command"]),
         tool("process_list",ToolTier::Core,true,"List this thread's tracked background jobs with a short log tail. Background jobs report their exit automatically, so read this only when you need the current output, not to wait.",json!({}),&[]),
         tool("process_kill",ToolTier::Core,false,"Stop a tracked background job by session id. Killed by you = no completion report and no wake.",json!({"id":string}),&["id"])
     ]
@@ -275,6 +275,9 @@ pub async fn execute(name: &str, a: &Value, ctx: &ToolContext) -> Result<Value> 
             notify(s.snapshot().id);
         }
         if bg {
+            if let Some(ms) = num("timeoutMs").filter(|&ms| ms > 0) {
+                s.arm_timeout(Duration::from_millis(ms));
+            }
             notify_bg(ctx, &sid, "track");
             let output = s.read_output(None, limit, true);
             if output["running"] == false { notify_bg(ctx, &sid, "consumed"); }
@@ -286,7 +289,7 @@ pub async fn execute(name: &str, a: &Value, ctx: &ToolContext) -> Result<Value> 
             sid: sid.clone(),
         };
         let deadline =
-            Instant::now() + Duration::from_millis(num("timeoutMs").unwrap_or(30000).clamp(100, 600000));
+            Instant::now() + Duration::from_millis(num("timeoutMs").filter(|&ms| ms > 0).unwrap_or(120_000).min(600_000));
         loop {
             let info = s.snapshot();
             if info.exited || info.background || s.wait_released() {
@@ -620,6 +623,30 @@ mod tests {
         );
         ctx.terminals.kill_session(&run_id).await.unwrap();
         ctx.terminals.kill_session(&uid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chat_commands_receive_eof_and_capture_both_streams() {
+        let manager = vcore_terminal::TerminalManager::default();
+        let cmd = if cfg!(windows) {
+            "if (![Console]::IsInputRedirected) { exit 2 }; if ([Console]::Read() -ne -1) { exit 3 }; [Console]::Error.WriteLine('ERR_OK'); echo STDOUT_OK"
+        } else {
+            "if test -t 0 || read line; then exit 2; fi; echo ERR_OK >&2; echo STDOUT_OK"
+        };
+        for (origin, bg) in [("chat", false), ("chat_background", true)] {
+            let s = manager.create_session(std::env::current_dir().unwrap(), None,
+                120, 32, Some(cmd), None, None, bg, origin).await.unwrap();
+            let sid = s.snapshot().id;
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while !s.snapshot().exited && Instant::now() < deadline {
+                sleep(Duration::from_millis(50)).await;
+            }
+            let out = s.read_output(Some(0), 4000, false);
+            manager.kill_session(&sid).await.unwrap();
+            assert_eq!(out["exitCode"], 0, "{out}");
+            let text = out["output"].as_str().unwrap();
+            assert!(text.contains("ERR_OK") && text.contains("STDOUT_OK"), "{out}");
+        }
     }
 
     #[tokio::test]
