@@ -31,7 +31,7 @@ pub fn definitions() -> Vec<ToolMetadata> {
             category: "knowledge".into(),
             tier: ToolTier::Core,
             read_only: false,
-            description: "Bulk add/update thread todos by id or text, preserving unlisted items. Only completed marks done.".into(),
+            description: "Replace the whole thread todo list with the COMPLETE list you send (OpenCode parity: the last todowrite call wins). Items you omit are deleted - re-send every item you want to keep. To add a single item without re-sending the list, use todo_add instead. Only completed marks done.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -56,7 +56,7 @@ pub fn definitions() -> Vec<ToolMetadata> {
             category: "knowledge".into(),
             tier: ToolTier::Core,
             read_only: false,
-            description: "Add a checklist item to the thread Knowledge Todos.".into(),
+            description: "Add a single checklist item to the thread Knowledge Todos without replacing the whole list (use todowrite to replace the complete list).".into(),
             parameters: json!({
                 "type": "object",
                 "properties": { "text": { "type": "string" } },
@@ -213,15 +213,15 @@ pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value
             Ok(json!({ "id": id, "ok": true }))
         }
         "todo_list" => {
-            let rows: Vec<(String, String, i64)> = sqlx::query_as(
-                "SELECT id, text, completed FROM cowork_todos WHERE thread_id = ? ORDER BY sort_order ASC, created_at, id LIMIT ? OFFSET ?",
+            let rows: Vec<(String, String, i64, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT id, text, completed, note, note_by FROM cowork_todos WHERE thread_id = ? ORDER BY sort_order ASC, created_at, id LIMIT ? OFFSET ?",
             )
             .bind(&ctx.thread_id)
             .bind(args["limit"].as_i64().unwrap_or(30).clamp(1,100))
             .bind(args["offset"].as_i64().unwrap_or(0).max(0))
             .fetch_all(pool)
             .await?;
-            let todos: Vec<Value> = rows.into_iter().map(|r| json!({ "id": r.0, "text": r.1, "completed": r.2 != 0 })).collect();
+            let todos: Vec<Value> = rows.into_iter().map(|r| json!({ "id": r.0, "text": r.1, "completed": r.2 != 0, "note": r.3, "noteBy": r.4 })).collect();
             Ok(json!({ "todos": todos }))
         }
         "plan_create" => {

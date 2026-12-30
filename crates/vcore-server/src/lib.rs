@@ -341,6 +341,7 @@ struct TodoReq {
 #[serde(rename_all = "camelCase")]
 struct TodoPatchReq {
     completed: bool,
+    note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3441,12 +3442,12 @@ async fn create_note(
 }
 
 async fn list_todos(State(state): State<AppState>, Path(thread_id): Path<String>) -> Result<Json<Vec<Value>>, AppError> {
-    let rows: Vec<(String, String, i64)> =
-        sqlx::query_as("SELECT id, text, completed FROM cowork_todos WHERE thread_id = ? ORDER BY sort_order ASC, created_at ASC")
+    let rows: Vec<(String, String, i64, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, text, completed, note, note_by FROM cowork_todos WHERE thread_id = ? ORDER BY sort_order ASC, created_at ASC")
             .bind(&thread_id)
             .fetch_all(state.db.pool())
             .await?;
-    Ok(Json(rows.into_iter().map(|r| json!({ "id": r.0, "text": r.1, "completed": r.2 != 0 })).collect()))
+    Ok(Json(rows.into_iter().map(|r| json!({ "id": r.0, "text": r.1, "completed": r.2 != 0, "note": r.3, "noteBy": r.4 })).collect()))
 }
 
 async fn create_todo(
@@ -3472,8 +3473,14 @@ async fn patch_todo(
     Path((thread_id, todo_id)): Path<(String, String)>,
     Json(req): Json<TodoPatchReq>,
 ) -> Result<Json<Value>, AppError> {
-    sqlx::query("UPDATE cowork_todos SET completed = ?, updated_at = ? WHERE id = ? AND thread_id = ?")
+    let note = req.note.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    sqlx::query(if note.is_some() {
+        "UPDATE cowork_todos SET completed = ?, note = ?, note_by = 'user', updated_at = ? WHERE id = ? AND thread_id = ?"
+    } else {
+        "UPDATE cowork_todos SET completed = ?, updated_at = ? WHERE id = ? AND thread_id = ?"
+    })
         .bind(if req.completed { 1 } else { 0 })
+        .bind(note)
         .bind(Utc::now().to_rfc3339())
         .bind(&todo_id)
         .bind(&thread_id)

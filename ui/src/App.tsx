@@ -464,7 +464,29 @@ export function App() {
   const [knowledgeTab, setKnowledgeTab] = useState<KnowledgeTab>(() => readKnowledgeTab());
   const [notes, setNotes] = useState<NoteDto[]>([]);
   const [todos, setTodos] = useState<TodoDto[]>([]);
-  const [dismissedTodoThreads, setDismissedTodoThreads] = useState<Record<string, boolean>>({});
+  // Card dismiss is stored PER THREAD as the exact todo-list signature the
+  // user dismissed (id + text + completed + note). The chat card stays hidden
+  // until the agent changes that list (add/edit/reopen/finish/delete), which
+  // changes the signature and re-shows the card. Persisted in localStorage as
+  // Record<threadId, signature> so it survives reloads too.
+  const [dismissedTodoSigs, setDismissedTodoSigs] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('vcore.todoDismissedSigs');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const todoSignature = useCallback(
+    (list: TodoDto[]) =>
+      list.map((t) => `${t.id}|${t.completed ? 1 : 0}|${t.text}|${t.note ?? ''}`).join('\n'),
+    [],
+  );
+  const todosDismissed =
+    !!activeThreadId &&
+    dismissedTodoSigs[activeThreadId] !== undefined &&
+    dismissedTodoSigs[activeThreadId] === todoSignature(todos);
   const [plans, setPlans] = useState<PlanDto[]>([]);
   const [knowledgeInput, setKnowledgeInput] = useState('');
 
@@ -1584,9 +1606,8 @@ export function App() {
       if (status === 'ok' && p.name) {
         const current = () => socketRef.current === sock && sock.connected;
         if (/^todo(_(add|update|delete)|write)$/.test(p.name)) {
-          if (activeThreadId) {
-            setDismissedTodoThreads((prev) => (prev[activeThreadId] ? { ...prev, [activeThreadId]: false } : prev));
-          }
+          // Agent edited the todo list: the signature changes on refetch, so
+          // a previously dismissed card reappears on its own (no flag flip needed).
           void vcoreApi.listTodos(activeThreadId).then(rows => { if (current()) setTodos(rows); }).catch(() => {});
         }
         if (/^plan_(create|update|delete)$/.test(p.name))
@@ -3507,7 +3528,7 @@ export function App() {
                   await handleStop();
                 }
               }}
-              todos={activeThreadId && dismissedTodoThreads[activeThreadId] ? [] : todos}
+              todos={todosDismissed ? [] : todos}
               onTodoItemAction={async (td, action, note) => {
                 if (!activeThreadId || !serverOnline) return;
                 if (action === 'delete') {
@@ -3515,8 +3536,8 @@ export function App() {
                   await req(`/api/ai-cowork/threads/${activeThreadId}/knowledge/todos/${td.id}`, { method: 'DELETE' }).catch(() => {});
                 } else {
                   const next = action === 'complete';
-                  setTodos((prev) => prev.map((x) => (x.id === td.id ? { ...x, completed: next } : x)));
-                  await vcoreApi.patchTodo(activeThreadId, td.id, next).catch(() => {});
+                  setTodos((prev) => prev.map((x) => (x.id === td.id ? { ...x, completed: next, note: note.trim() || x.note, noteBy: note.trim() ? 'user' : x.noteBy } : x)));
+                  await vcoreApi.patchTodo(activeThreadId, td.id, next, note.trim() || undefined).catch(() => {});
                 }
                 if (note.trim()) {
                   await vcoreApi
@@ -3536,7 +3557,14 @@ export function App() {
               }}
               onDismissTodos={() => {
                 if (activeThreadId) {
-                  setDismissedTodoThreads((prev) => ({ ...prev, [activeThreadId]: true }));
+                  const sig = todoSignature(todos);
+                  const next = { ...dismissedTodoSigs, [activeThreadId]: sig };
+                  setDismissedTodoSigs(next);
+                  try {
+                    localStorage.setItem('vcore.todoDismissedSigs', JSON.stringify(next));
+                  } catch {
+                    /* private mode / quota */
+                  }
                 }
               }}
               isTeam={activeIsTeam}

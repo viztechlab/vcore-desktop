@@ -19,7 +19,7 @@ Additional tools load on demand through `tool_search` in Agent mode. Ask and Pla
 | Tool | Usage and limits |
 |---|---|
 | `apply_patch` | Use `patchText` with the Begin Patch format, Add/Update/Delete File, Move to and @@ hunks. `dryRun: true` produces a preview. All context is verified first. Writes replace each file through a temporary file. On failure, the tool tries to restore the already changed content and reports conflicts. This does not guarantee a cross-file transaction if the app dies. Up to 40 targets and a 256 KB diff. |
-| `todo_update`, `todo_delete`, `todowrite` | Change one item or save several at once transactionally by ID or text. Items that are not mentioned stay. Desktop stores done or not done. The in_progress status is mapped to not done. |
+| `todo_update`, `todo_delete`, `todowrite` | `todowrite` replaces the whole list (OpenCode parity: send the complete list, unlisted items are deleted; use `todo_add` for a single incremental add). Matching by id first, then exact text, preserves row ids and user notes across a rewrite. Desktop stores done or not done: the in_progress status is mapped to not done (with the `[in_progress] ` text prefix). |
 | `plan_read`, `plan_update`, `plan_delete`, `note_delete` | IDs are only valid in the originating thread. Plan read supports offset and character limit. |
 | `memory_list`, `memory_read`, `memory_append`, `memory_write`, `memory_delete` | Files directly under `.vcore/.memory` are shared across chats that use the same workspace. Read in stages with nextOffset. |
 | `git_inspect` | List branches, per-path history, files in a commit, commit diffs, blame and the staged summary. |

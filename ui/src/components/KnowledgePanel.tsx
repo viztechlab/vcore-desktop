@@ -27,6 +27,8 @@ interface TodoRow {
   id: string;
   text: string;
   completed: boolean;
+  note?: string | null;
+  noteBy?: string | null;
 }
 
 interface PlanRow {
@@ -64,6 +66,9 @@ export function KnowledgePanel({
   const [editingNoteBody, setEditingNoteBody] = useState('');
 
   const [newTodo, setNewTodo] = useState('');
+  const [pendingTodoEdit, setPendingTodoEdit] = useState<{ todo: TodoRow; action: 'complete' | 'reopen' | 'delete' } | null>(null);
+  const [todoNote, setTodoNote] = useState('');
+  const [todoBusy, setTodoBusy] = useState(false);
 
   const [activePlanId, setActivePlanId] = useState<string | null>(null);
   const [planDraft, setPlanDraft] = useState('');
@@ -163,22 +168,40 @@ export function KnowledgePanel({
     onTodosChanged?.();
   };
 
-  const toggleTodo = async (todo: TodoRow) => {
-    if (!threadId) return;
-    const next = !todo.completed;
-    setTodos((prev) => prev.map((t) => (t.id === todo.id ? { ...t, completed: next } : t)));
-    await req(`/api/ai-cowork/threads/${threadId}/knowledge/todos/${todo.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ completed: next }),
-    });
-    onTodosChanged?.();
-  };
-
-  const removeTodo = async (id: string) => {
-    if (!threadId) return;
-    setTodos((prev) => prev.filter((t) => t.id !== id));
-    await req(`/api/ai-cowork/threads/${threadId}/knowledge/todos/${id}`, { method: 'DELETE' });
-    onTodosChanged?.();
+  // Same optional-note flow as the chat todo card (Cowork Web parity):
+  // clicking finish/reopen/delete opens an inline prompt; the note is saved
+  // on the todo row AND recorded as a thread note so the agent sees it.
+  const commitTodoEdit = async () => {
+    if (!threadId || !pendingTodoEdit || todoBusy) return;
+    const { todo, action } = pendingTodoEdit;
+    const note = todoNote.trim();
+    setTodoBusy(true);
+    try {
+      if (action === 'delete') {
+        setTodos((prev) => prev.filter((t) => t.id !== todo.id));
+        await req(`/api/ai-cowork/threads/${threadId}/knowledge/todos/${todo.id}`, { method: 'DELETE' });
+      } else {
+        const next = action === 'complete';
+        setTodos((prev) =>
+          prev.map((t) => (t.id === todo.id ? { ...t, completed: next, note: note || t.note, noteBy: note ? 'user' : t.noteBy } : t)),
+        );
+        await req(`/api/ai-cowork/threads/${threadId}/knowledge/todos/${todo.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ completed: next, note: note || undefined }),
+        });
+      }
+      if (note) {
+        await req(`/api/ai-cowork/threads/${threadId}/knowledge/notes`, {
+          method: 'POST',
+          body: JSON.stringify({ body: `[Todo ${action}] ${todo.text.replace(/^\[in_progress\]\s*/, '')}: ${note}` }),
+        }).catch(() => {});
+      }
+      setPendingTodoEdit(null);
+      setTodoNote('');
+      onTodosChanged?.();
+    } finally {
+      setTodoBusy(false);
+    }
   };
 
   const createPlan = async () => {
@@ -444,6 +467,63 @@ export function KnowledgePanel({
               <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
+          {pendingTodoEdit && (
+            <div
+              className="shrink-0 rounded-lg border px-2.5 py-2 space-y-1.5"
+              style={{ background: 'var(--bg-subtle)', borderColor: 'var(--border)' }}
+            >
+              <div className="truncate text-[11px] font-medium" style={{ color: 'var(--text)' }}>
+                {pendingTodoEdit.action === 'delete'
+                  ? 'Delete task:'
+                  : pendingTodoEdit.action === 'complete'
+                    ? 'Mark done:'
+                    : 'Reopen task:'}{' '}
+                <span className="opacity-80">{pendingTodoEdit.todo.text.replace(/^\[in_progress\]\s*/, '')}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  autoFocus
+                  value={todoNote}
+                  onChange={(e) => setTodoNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitTodoEdit();
+                    } else if (e.key === 'Escape') {
+                      setPendingTodoEdit(null);
+                      setTodoNote('');
+                    }
+                  }}
+                  placeholder="Optional note for the AI (e.g. skipped, done manually)…"
+                  className="flex-1 h-7 rounded-md border px-2 text-[11px] outline-none min-w-0"
+                  style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+                />
+                <button
+                  type="button"
+                  disabled={todoBusy}
+                  onClick={() => void commitTodoEdit()}
+                  className="h-7 px-2.5 rounded-md text-[11px] font-semibold disabled:opacity-45 shrink-0"
+                  style={{
+                    background: pendingTodoEdit.action === 'delete' ? '#ef4444' : 'var(--brand)',
+                    color: '#fff',
+                  }}
+                >
+                  {pendingTodoEdit.action === 'delete' ? 'Delete' : 'Apply'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingTodoEdit(null);
+                    setTodoNote('');
+                  }}
+                  className="h-7 px-2 rounded-md border text-[11px] shrink-0"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
           {filteredTodos.length === 0 ? (
             <div className="py-8 text-center" style={{ color: 'var(--text-dim)' }}>
               No todos yet.
@@ -453,13 +533,17 @@ export function KnowledgePanel({
               {filteredTodos.map((t) => (
                 <div
                   key={t.id}
-                  className="group flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
+                  className="group flex items-start gap-2 rounded-lg border px-2.5 py-1.5"
                   style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}
                 >
                   <button
                     type="button"
-                    onClick={() => void toggleTodo(t)}
-                    className="w-4 h-4 rounded border flex items-center justify-center shrink-0"
+                    onClick={() => {
+                      setPendingTodoEdit({ todo: t, action: t.completed ? 'reopen' : 'complete' });
+                      setTodoNote('');
+                    }}
+                    title={t.completed ? 'Reopen task (with optional note)' : 'Finish task (with optional note)'}
+                    className="mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0"
                     style={
                       t.completed
                         ? { background: '#22c55e', borderColor: '#22c55e', color: '#fff' }
@@ -468,17 +552,32 @@ export function KnowledgePanel({
                   >
                     {t.completed && <Check className="h-2.5 w-2.5" />}
                   </button>
-                  <span
-                    className={`flex-1 min-w-0 break-words text-[12px] ${t.completed ? 'line-through opacity-55' : ''}`}
-                  >
-                    {t.text}
-                  </span>
+                  <div className="flex-1 min-w-0">
+                    <span
+                      onClick={() => {
+                        setPendingTodoEdit({ todo: t, action: t.completed ? 'reopen' : 'complete' });
+                        setTodoNote('');
+                      }}
+                      className={`block break-words text-[12px] cursor-pointer ${t.completed ? 'line-through opacity-55' : ''}`}
+                      style={{ color: 'var(--text)' }}
+                    >
+                      {t.text.replace(/^\[in_progress\]\s*/, '')}
+                    </span>
+                    {t.note && (
+                      <div className="mt-0.5 break-words text-[10.5px] italic" style={{ color: 'var(--text-muted)' }}>
+                        {t.note}
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => void removeTodo(t.id)}
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] transition-opacity"
+                    onClick={() => {
+                      setPendingTodoEdit({ todo: t, action: 'delete' });
+                      setTodoNote('');
+                    }}
+                    className="mt-0.5 opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] transition-opacity shrink-0"
                     style={{ color: 'var(--text-muted)' }}
-                    title="Delete todo"
+                    title="Delete task (with optional note)"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>

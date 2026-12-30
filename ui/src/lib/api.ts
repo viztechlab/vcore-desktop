@@ -412,6 +412,8 @@ export interface TodoDto {
   id: string;
   text: string;
   completed: boolean;
+  note?: string | null;
+  noteBy?: string | null;
 }
 
 export interface PlanDto {
@@ -1314,8 +1316,8 @@ export const vcoreApi = {
   createNote: (threadId: string, body: string) => req<NoteDto>(`/api/ai-cowork/threads/${threadId}/knowledge/notes`, { method: 'POST', body: JSON.stringify({ body }) }),
   listTodos: (threadId: string) => req<TodoDto[]>(`/api/ai-cowork/threads/${threadId}/knowledge/todos`),
   createTodo: (threadId: string, text: string) => req<TodoDto>(`/api/ai-cowork/threads/${threadId}/knowledge/todos`, { method: 'POST', body: JSON.stringify({ text }) }),
-  patchTodo: (threadId: string, todoId: string, completed: boolean) =>
-    req<{ ok: boolean }>(`/api/ai-cowork/threads/${threadId}/knowledge/todos/${todoId}`, { method: 'PATCH', body: JSON.stringify({ completed }) }),
+  patchTodo: (threadId: string, todoId: string, completed: boolean, note?: string) =>
+    req<{ ok: boolean }>(`/api/ai-cowork/threads/${threadId}/knowledge/todos/${todoId}`, { method: 'PATCH', body: JSON.stringify({ completed, note: note?.trim() ? note.trim() : undefined }) }),
   listPlans: (threadId: string) => req<PlanDto[]>(`/api/ai-cowork/threads/${threadId}/knowledge/plans`),
   createPlan: (threadId: string, title: string, body: string) =>
     req<PlanDto>(`/api/ai-cowork/threads/${threadId}/knowledge/plans`, { method: 'POST', body: JSON.stringify({ title, body }) }),

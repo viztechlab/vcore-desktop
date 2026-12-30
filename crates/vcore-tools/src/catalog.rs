@@ -805,7 +805,7 @@ mod tests {
         let matches: Vec<_> = reg.all().iter().filter(|t| t.name == "todowrite").collect();
         assert_eq!(matches.len(), 1, "todowrite must appear once");
         assert_eq!(matches[0].tier, ToolTier::Core);
-        assert!(matches[0].description.contains("preserving unlisted items"));
+        assert!(matches[0].description.contains("COMPLETE list"));
         let hits = reg.search("todowrite");
         assert_eq!(hits.iter().filter(|t| t.name == "todowrite").count(), 1);
     }

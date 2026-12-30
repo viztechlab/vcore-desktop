@@ -250,6 +250,12 @@ pub async fn execute(name: &str, a: Value, ctx: &ToolContext) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "todowrite" => {
+            // OpenCode parity: todowrite sends the COMPLETE list and REPLACES
+            // it wholesale (the last call wins). Items omitted from the payload
+            // are deleted, so a model can rebuild the list from scratch in one
+            // call; todo_add is the incremental single-item path. Existing ids
+            // are preserved (so user notes survive a status flip) by matching
+            // explicit id first, then exact text.
             let items = a["todos"].as_array().context("Missing todos")?;
             ensure!((1..=100).contains(&items.len()), "Expected 1-100 todos");
             let mut tx = pool.begin().await?;
@@ -285,6 +291,19 @@ pub async fn execute(name: &str, a: Value, ctx: &ToolContext) -> Result<Value> {
                     id
                 };
                 ids.push(id);
+            }
+            // Replace-all: anything not in the new list is removed in the same
+            // transaction (an unknown id above already rolled back, so a bad
+            // payload never leaves a half-replaced list behind).
+            if ids.is_empty() {
+                sqlx::query("DELETE FROM cowork_todos WHERE thread_id=?").bind(tid).execute(&mut *tx).await?;
+            } else {
+                let mut qb = sqlx::QueryBuilder::new("DELETE FROM cowork_todos WHERE thread_id=");
+                qb.push_bind(tid);
+                qb.push(" AND id NOT IN (");
+                qb.push_values(ids.iter(), |mut b, id| { b.push_bind(id); });
+                qb.push(")");
+                qb.build().execute(&mut *tx).await?;
             }
             tx.commit().await?;
             Ok(json!({"ids":ids}))
@@ -461,20 +480,40 @@ mod tests {
         let v = r
             .execute(
                 "todowrite",
-                json!({"todos":[{"content":"abc","status":"pending"}]}),
+                json!({"todos":[{"content":"abc","status":"pending"},{"content":"xyz","status":"pending"}]}),
                 &c,
             )
             .await
             .unwrap();
-        let id = &v["ids"][0];
+        let id = v["ids"][0].clone();
         r.execute("todo_update", json!({"id":id,"completed":true}), &c)
             .await
             .unwrap();
-        assert!(r.execute("todowrite",json!({"todos":[{"content":"abc","status":"pending"},{"id":"unknown","content":"bad","status":"pending"}]}),&c).await.is_err());
-        assert_eq!(
-            r.execute("todo_list", json!({}), &c).await.unwrap()["todos"][0]["completed"],
-            true
-        );
+        // OpenCode parity: todowrite REPLACES the whole list - an unlisted
+        // item ("xyz") is gone afterwards, and a bad payload (unknown id)
+        // still fails atomically.
+        assert!(r.execute("todowrite",json!({"todos":[{"content":"abc","status":"completed"},{"id":"unknown","content":"bad","status":"pending"}]}),&c).await.is_err());
+        let listed = r.execute("todo_list", json!({}), &c).await.unwrap();
+        assert_eq!(listed["todos"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["todos"][0]["completed"], true);
+        r.execute(
+            "todowrite",
+            json!({"todos":[{"id":id,"content":"abc","status":"completed"}]}),
+            &c,
+        )
+        .await
+        .unwrap();
+        let listed = r.execute("todo_list", json!({}), &c).await.unwrap();
+        assert_eq!(listed["todos"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["todos"][0]["id"], id);
+        // Back to the two-item list so the scoping assertions below still hold.
+        r.execute(
+            "todowrite",
+            json!({"todos":[{"id":id,"content":"abc","status":"completed"},{"content":"xyz","status":"pending"}]}),
+            &c,
+        )
+        .await
+        .unwrap();
         let p = r
             .execute("plan_create", json!({"title":"test","body":"body"}), &c)
             .await

@@ -233,17 +233,24 @@ export function ChatTodoCard({ todos, onItemAction, onClear, onDismiss }: ChatTo
                     <Circle className="w-3.5 h-3.5 opacity-45" style={{ color: 'var(--text-muted)' }} />
                   )}
                 </button>
-                <span
-                  onClick={() =>
-                    setPendingEdit({ todo: t, action: t.completed ? 'reopen' : 'complete' })
-                  }
-                  className={`flex-1 min-w-0 text-[11.5px] leading-snug break-words cursor-pointer ${
-                    t.completed ? 'line-through opacity-55' : ''
-                  }`}
-                  style={{ color: isInProgress ? 'var(--brand-text)' : 'var(--text)' }}
-                >
-                  {cleanText}
-                </span>
+                <div className="flex-1 min-w-0">
+                  <span
+                    onClick={() =>
+                      setPendingEdit({ todo: t, action: t.completed ? 'reopen' : 'complete' })
+                    }
+                    className={`block text-[11.5px] leading-snug break-words cursor-pointer ${
+                      t.completed ? 'line-through opacity-55' : ''
+                    }`}
+                    style={{ color: isInProgress ? 'var(--brand-text)' : 'var(--text)' }}
+                  >
+                    {cleanText}
+                  </span>
+                  {t.note && (
+                    <div className="mt-0.5 break-words text-[10.5px] italic leading-snug" style={{ color: 'var(--text-muted)' }}>
+                      {t.note}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setPendingEdit({ todo: t, action: 'delete' })}
