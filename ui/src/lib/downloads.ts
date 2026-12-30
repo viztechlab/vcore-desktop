@@ -1,3 +1,4 @@
+import { chunkOffsets, forEachSerial } from './serial';
 import { getApiBase } from './api';
 import { isTauriDesktop } from './tauri';
 import { toast } from './toast';
@@ -247,6 +248,7 @@ class ChunkBuffer {
       this.buf.set(data.subarray(offset, offset + n), this.len);
       this.len += n;
       offset += n;
+      // oxlint-disable-next-line no-await-in-loop -- Flush full chunks in strict file offset order.
       if (this.len === CHUNK_SIZE) await this.flush();
     }
   }
@@ -287,24 +289,27 @@ async function streamUrlToDesktop(
       received = bytes.length;
       setDownloadStatus(jobId, 'saving');
       updateDownloadProgress(jobId, received, total || received);
-      for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
+      await forEachSerial(chunkOffsets(bytes.length, CHUNK_SIZE), async offset => {
         if (isDownloadCancelled(jobId)) throw cancelledError();
         await writeChunk(ctx.partPath, bytes.subarray(offset, offset + CHUNK_SIZE));
-      }
+      });
     } else {
       const reader = body.getReader();
       const writer = new ChunkBuffer(ctx.partPath);
       for (;;) {
         if (isDownloadCancelled(jobId)) {
+          // oxlint-disable-next-line no-await-in-loop -- Cancel stream immediately before exiting loop.
           try { await reader.cancel(); } catch { /* ignore */ }
           throw cancelledError();
         }
+        // oxlint-disable-next-line no-await-in-loop -- ReadableStream chunks must be read sequentially.
         const { done, value } = await reader.read();
         if (done) break;
         if (!value || !value.length) continue;
         received += value.length;
         // Reflect network progress immediately; the chunk is written below.
         updateDownloadProgress(jobId, received, total);
+        // oxlint-disable-next-line no-await-in-loop -- Streamed download chunks must be written in order.
         await writer.push(value);
       }
       if (isDownloadCancelled(jobId)) throw cancelledError();
@@ -328,7 +333,7 @@ async function streamBlobToDesktop(ctx: DesktopJob, blob: Blob): Promise<string 
   updateDownloadProgress(jobId, 0, total);
   let received = 0;
   try {
-    for (let offset = 0; offset < total; offset += CHUNK_SIZE) {
+    await forEachSerial(chunkOffsets(total, CHUNK_SIZE), async offset => {
       if (isDownloadCancelled(jobId)) throw cancelledError();
       const piece = blob.slice(offset, Math.min(offset + CHUNK_SIZE, total));
       const bytes = new Uint8Array(await piece.arrayBuffer());
@@ -336,7 +341,7 @@ async function streamBlobToDesktop(ctx: DesktopJob, blob: Blob): Promise<string 
       await writeChunk(ctx.partPath, bytes);
       received += bytes.length;
       updateDownloadProgress(jobId, received, total);
-    }
+    });
     if (isDownloadCancelled(jobId)) throw cancelledError();
     return await finishDesktopJob(ctx, received);
   } catch (e) {

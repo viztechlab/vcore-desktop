@@ -63,15 +63,23 @@ export function NewDirectMessageModal({
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const dmOpenKey = `${open ? 1 : 0}|${serverOnline ? 1 : 0}`;
+  const [prevDmOpenKey, setPrevDmOpenKey] = useState('');
+  if (prevDmOpenKey !== dmOpenKey) {
+    setPrevDmOpenKey(dmOpenKey);
+    if (open) {
+      setQuery('');
+      setSelectedUserId(null);
+      setCreating(false);
+      setError(null);
+      setAllUsers(initialUsers);
+      if (serverOnline) setLoading(true);
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
-    setQuery('');
-    setSelectedUserId(null);
-    setCreating(false);
-    setError(null);
-    setAllUsers(initialUsers);
     if (serverOnline) {
-      setLoading(true);
       void vcoreApi
         .listUsers()
         .then((list) => setAllUsers(list))
@@ -80,7 +88,6 @@ export function NewDirectMessageModal({
     }
     const timer = window.setTimeout(() => inputRef.current?.focus(), 50);
     return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, serverOnline]);
 
   const myId = currentUser?.id ?? '';

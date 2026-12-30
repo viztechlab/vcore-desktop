@@ -57,12 +57,14 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
 ) {
   const [joined, join] = useState(false),
     [error, fail] = useState(''),
-    [muted, mute] = useState(true),
+    [micTrack, setMicTrack] = useState<MediaStreamTrack>(),
+    [audioPeers, setAudioPeers] = useState<[string, Peer][]>([]),
     [screens, set] = useState<Record<string, MediaStream>>({}),
     [local, preview] = useState<MediaStream>(),
     [open, show] = useState(false),
     [watch, choose] = useState<string[]>([]),
     [count, number] = useState(0);
+  const muted = !micTrack;
   useRealtimeWork(joined || !!local);
   const mic = useRef<MediaStream | undefined>(undefined),
     screen = useRef<MediaStream | undefined>(undefined),
@@ -120,9 +122,9 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
     replace(1, stream?.getVideoTracks()[0]);
     replace(2, stream?.getAudioTracks()[0]);
     if (stream)
-      (stream.getVideoTracks()[0] ?? stream.getAudioTracks()[0]).onended = () => {
+      (stream.getVideoTracks()[0] ?? stream.getAudioTracks()[0]).addEventListener('ended', () => {
         if (screen.current === stream) broadcast();
-      };
+      }, { once: true });
   }
   const inputs=useRef(new Map<string,InputFrame & {at:number}>());
   function release(key:string){
@@ -134,20 +136,23 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
     const {state}=latest.current;
     return state.game===me && port>=0 && port<activePorts(state.gameCore) && state.ports[port]===key && !state.muted[key] && !state.blocked?.[port];
   }
+  const acceptsRef = useCommittedRef(accepts);
+  const receiveRef = useCommittedRef(receive);
+  const shareRef = useCommittedRef(share);
   // A lost key-up must not strand a controller when a player leaves or changes seats.
   useEffect(()=>{
     if(info.state.game!==me)return;
     const held=inputs.current;
     function expire(){
       for(const [key,prev] of held)
-        if(!accepts(key,prev.port)||performance.now()-prev.at>1200)release(key);
+        if(!acceptsRef.current(key,prev.port)||performance.now()-prev.at>1200)release(key);
     }
     const id=setInterval(expire,200);
     return ()=>{clearInterval(id);for(const key of held.keys())release(key);};
-  },[info.state.game,info.state.gameSession,me]);
+  },[info.state.game,info.state.gameSession,me,acceptsRef]);
   useEffect(()=>{
-    for(const [key,prev] of inputs.current)if(!accepts(key,prev.port))release(key);
-  },[info.state]);
+    for(const [key,prev] of inputs.current)if(!acceptsRef.current(key,prev.port))release(key);
+  },[info.state,acceptsRef]);
   function receive(key:string,data:unknown){
     if(!(data instanceof ArrayBuffer) || data.byteLength!==12)return;
     const [port,bits,...axes]=new Int16Array(data);
@@ -199,7 +204,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
         mic.current.getTracks().forEach((t) => t.stop());
         mic.current = undefined;
         replace(0);
-        mute(true);
+        setMicTrack(undefined);
         return;
       }
       const stream = await openMicrophone();
@@ -208,7 +213,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
         return;
       }
       mic.current = stream;
-      mute(false);
+      setMicTrack(stream.getAudioTracks()[0]);
       replace(0, stream.getAudioTracks()[0]);
     } catch (e) {
       fail(String(e));
@@ -237,20 +242,25 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
     mic.current = undefined;
     broadcast();
     join(false);
-    mute(true);
+    setMicTrack(undefined);
     set({});
     choose([]);
     number(0);
   }
   useEffect(() => {
+    const micRef = mic;
+    const screenRef = screen;
+    const onShare = shareRef.current;
     alive.current = true;
     return () => {
       alive.current = false;
-      mic.current?.getTracks().forEach((t) => t.stop());
-      screen.current?.getTracks().forEach((t) => t.stop());
-      share(false);
+      micRef.current?.getTracks().forEach((t) => t.stop());
+      screenRef.current?.getTracks().forEach((t) => t.stop());
+      onShare(false);
     };
-  }, []);
+  }, [shareRef]);
+  const configureRef = useCommittedRef(configure);
+  const stopRef = useCommittedRef(stop);
   useEffect(() => {
     if (!joined) return;
     let ended = false,
@@ -269,7 +279,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
     function drop(key: string) {
       disconnected.delete(key);
       peers.get(key)?.pc.close();
-      peers.delete(key);
+      if (peers.delete(key)) setAudioPeers(Array.from(peers));
       release(key);
     }
     async function add(key: string, offer?: RTCSessionDescriptionInit) {
@@ -277,7 +287,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
       const stream = new MediaStream();
       const padChannel = pc.createDataChannel('controller', { negotiated: true, id: 0 });
       padChannel.binaryType='arraybuffer';
-      padChannel.addEventListener('message', e => {if(peers.get(key)?.pc===pc)receive(key,e.data);});
+      padChannel.addEventListener('message', e => {if(peers.get(key)?.pc===pc)receiveRef.current(key,e.data);});
       padChannel.addEventListener('close', ()=>{if(peers.get(key)?.pc===pc)release(key);});
       // Allocate both audio lanes before negotiation. Screen and mic can then
       // start and stop independently, including for a listen-only participant.
@@ -286,8 +296,9 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
       // produces extra unassociated lanes and a receive-only answer in Chromium.
       const tracks: RTCRtpTransceiver[] = [];
       peers.set(key, { pc, pad: padChannel, tracks, stream });
+      setAudioPeers(Array.from(peers));
       pc.onconnectionstatechange=()=>{
-        if(pc.connectionState==='connected')configure(tracks[1]?.sender);
+        if(pc.connectionState==='connected')configureRef.current(tracks[1]?.sender);
       };
       if (offer) await pc.setRemoteDescription(offer);
       const offered = pc.getTransceivers();
@@ -296,13 +307,15 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
         screen.current?.getVideoTracks()[0],
         screen.current?.getAudioTracks()[0],
       ];
+      const pendingTracks: Promise<void>[] = [];
       for (const [i, kind] of ['audio', 'video', 'audio'].entries()) {
         const src = sources[i];
         const lane = offered[i] ?? pc.addTransceiver(kind);
         lane.direction = 'sendrecv';
         tracks.push(lane);
-        if (src) await lane.sender.replaceTrack(src);
+        if (src) pendingTracks.push(lane.sender.replaceTrack(src));
       }
+      await Promise.all(pendingTracks);
       return pc;
     }
     async function send(key: string, pc: RTCPeerConnection) {
@@ -336,14 +349,24 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
           if (ended || !v.peers.includes(from) || from === me) continue;
           if (signal.type === 'offer' && from < me) {
             drop(from);
+            // oxlint-disable-next-line no-await-in-loop -- WebRTC offers/answers must be processed in arrival order.
             const pc = await add(from, signal);
+            // oxlint-disable-next-line no-await-in-loop -- Send answer immediately after setting remote offer.
             await send(from, pc);
           } else if (signal.type === 'answer') {
             const pc = peers.get(from)?.pc;
+            // oxlint-disable-next-line no-await-in-loop -- Signaling state transitions must run sequentially.
             if (pc?.signalingState === 'have-local-offer') await pc.setRemoteDescription(signal);
           }
         }
-        for (const key of v.peers) if (!ended && me < key && !peers.has(key)) await send(key, await add(key));
+        for (const key of v.peers) {
+          if (!ended && me < key && !peers.has(key)) {
+            // oxlint-disable-next-line no-await-in-loop -- Peer offer creation runs sequentially per peer.
+            const pc = await add(key);
+            // oxlint-disable-next-line no-await-in-loop -- Send offer after peer connection setup.
+            await send(key, pc);
+          }
+        }
         if (ended) return;
         const active: Record<string, MediaStream> = {};
         for (const [key, p] of peers)
@@ -361,7 +384,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
           if(++failures<4){
             fail('Reconnecting...');
             timer=window.setTimeout(tick,500*failures);
-          } else {fail(String(e));stop();}
+          } else {fail(String(e));stopRef.current();}
         }
       }
     }
@@ -372,12 +395,14 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
       peers.forEach((p) => p.pc.close());
       for(const key of peers.keys())release(key);
       peers.clear();
+      setAudioPeers([]);
       void post({ leave: true }).catch(() => {});
     };
-  }, [latest, joined, address, me]);
+  }, [latest, joined, address, me, receiveRef, configureRef, stopRef]);
   const sources = local?.getVideoTracks().length ? { ...screens, [me]: local } : screens;
   const focus = select ? (sources[select] ? select : undefined)
     : cinema ? hosts?.find(id => sources[id]) : undefined;
+  const focusSource = focus ? sources[focus] : undefined;
   useEffect(()=>{
     // Hint for the game only. Restore browser buffering for calls and Cinema.
     if(!gaming || !focus)return;
@@ -385,8 +410,8 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
     if(!receiver || !('jitterBufferTarget' in receiver))return;
     try{receiver.jitterBufferTarget=20;}catch{return;}
     return ()=>{try{receiver.jitterBufferTarget=null;}catch{/* peer closed */}};
-  },[gaming,focus,sources[focus||'']]);
-  useVoiceLane(mic.current?.getAudioTracks()[0],true,true);
+  },[gaming,focus,focusSource]);
+  useVoiceLane(micTrack, true, true);
   useCinemaAudio(!!(cinema && focus));
   const stage = cinema || (gaming && info.state.game !== me && !!info.state.game);
   return (
@@ -449,7 +474,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
         {error && <small role="alert">{error}</small>}
       </div>
       {/* Keep a single audio sink per peer. Previews and selected screens are silent. */}
-      {Array.from(map.current).map(([key,p]) => (
+      {audioPeers.map(([key,p]) => (
         <PeerAudio key={key} peer={p} silent={!!gameMuted && info.state.game===key}/>
       ))}
       {gaming && stage && projector && createPortal(

@@ -1,3 +1,5 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { findLastMatching, sortedCopy } from '../lib/array-order';
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -148,6 +150,27 @@ function tabOf(info: TerminalSessionInfo, scope: string, pinned = false): TabSta
   };
 }
 
+function isPanelTerminalSession(s: TerminalSessionInfo): boolean {
+  return (
+    s.origin === 'panel' ||
+    // Pre-origin sessions (older server build): fall back to the old
+    // foreground-one-shot heuristic.
+    (s.origin === undefined &&
+      !(
+        s.commandRun &&
+        !s.background &&
+        !s.focusedByAgent &&
+        (s.title || '').startsWith('Agent · ')
+      ))
+  );
+}
+
+function openBinaryWebSocket(url: string): WebSocket {
+  const socket = new WebSocket(url);
+  socket.binaryType = 'arraybuffer';
+  return socket;
+}
+
 export function TerminalPanel({
   request, consumeRequests,
   focus,
@@ -186,6 +209,7 @@ export function TerminalPanel({
   const searchRef = useRef<SearchAddon | null>(null);
   const selectedKey = 'vcore.activePty.' + threadId;
   const pendingFocus = useRef(focus?.id);
+  const focusRef = useCommittedRef(focus);
   const serial = useRef(0);
   const localScope = labelScope('local', threadId);
   const tabsRef = useRef<TabState[]>([]);
@@ -197,6 +221,10 @@ export function TerminalPanel({
     if (activeTabId) sessionStorage.setItem(selectedKey, activeTabId);
   }, [activeTabId, selectedKey]);
   const remoteSessions = useRef(new Map<string, string>());
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const activeButton = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     activeButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -206,10 +234,6 @@ export function TerminalPanel({
       wsRef.current.send(JSON.stringify({ type: 'focusAck' }));
     }
   }, [activeTabId, focus]);
-  const mountRef = useRef<HTMLDivElement | null>(null);
-  const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     const t = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
@@ -239,17 +263,6 @@ export function TerminalPanel({
         if (disposed || n !== serial.current) return;
         const requested = pendingFocus.current;
         pendingFocus.current = undefined;
-        const isPanelSession = (s: TerminalSessionInfo) =>
-          s.origin === 'panel' ||
-          // Pre-origin sessions (older server build): fall back to the old
-          // foreground-one-shot heuristic.
-          (s.origin === undefined &&
-            !(
-              s.commandRun &&
-              !s.background &&
-              !s.focusedByAgent &&
-              (s.title || '').startsWith('Agent · ')
-            ));
         const visible = list.filter((s) => {
           if (closedSessions.current.has(s.id)) return false;
           // Cowork web parity: the panel shows only panel-origin sessions
@@ -257,7 +270,7 @@ export function TerminalPanel({
           // and shared-terminal `run_task`). Detached chat background jobs
           // live in the chat strip; foreground chat one-shots stay hidden
           // unless `terminal:focus` explicitly requested this session.
-          if (!isPanelSession(s) && requested !== s.id) return false;
+          if (!isPanelTerminalSession(s) && requested !== s.id) return false;
           return true;
         });
         const local = visible.map((s) => tabOf(s, localScope));
@@ -265,7 +278,7 @@ export function TerminalPanel({
         const localIds = new Set(local.map((t) => t.id));
         const merged = local.map((t) => {
           const old = prevTabs.find((x) => x.id === t.id);
-          return old?.pinned ? { ...t, pinned: true } : t;
+          return old?.pinned ? Object.assign({}, t, { pinned: true }) : t;
         });
         for (const t of prevTabs) {
           if (localIds.has(t.id)) continue;
@@ -289,7 +302,7 @@ export function TerminalPanel({
           if (old && merged.some((t) => t.id === old)) return old;
           return (
             list.find((s) => s.id === last)?.id ||
-            [...list].reverse().find((s) => !s.exited)?.id ||
+            findLastMatching(list, (s) => !s.exited)?.id ||
             list[list.length - 1]?.id ||
             merged[merged.length - 1]?.id ||
             null
@@ -306,7 +319,7 @@ export function TerminalPanel({
       disposed = true;
       clearTimeout(timer);
     };
-  }, [serverOnline, threadId, focus, selectedKey]);
+  }, [serverOnline, threadId, localScope, focus, selectedKey]);
 
   async function loadTasks() {
     if (!serverOnline || !threadId) return;
@@ -426,7 +439,7 @@ export function TerminalPanel({
     termRef.current = term;
     fitRef.current = fit;
 
-    const tab = tabs.find((x) => x.id === activeTabId);
+    const tab = tabsRef.current.find((x) => x.id === activeTabId);
     const params = new URLSearchParams(tab?.remoteId ? {} : { session: activeTabId });
     if (tab?.shell) params.set('shell', tab.shell);
     if (tab?.remoteId) {
@@ -436,8 +449,7 @@ export function TerminalPanel({
       if (existing) params.set('session', existing);
     }
 
-    const ws = new WebSocket(`${getWsBase()}/ai-cowork/terminal/ws?${params.toString()}`);
-    ws.binaryType = 'arraybuffer';
+    const ws = openBinaryWebSocket(`${getWsBase()}/ai-cowork/terminal/ws?${params.toString()}`);
     wsRef.current = ws;
 
     let alive = true;
@@ -471,7 +483,7 @@ export function TerminalPanel({
                 prev.map((t) => (t.id === activeTabId ? { ...t, sessionId: sid, title } : t)),
               );
             }
-            if (!tab?.remoteId && focus?.id === activeTabId) {
+            if (!tab?.remoteId && focusRef.current?.id === activeTabId) {
               ws.send(JSON.stringify({ type: 'focusAck' }));
             }
           }
@@ -508,7 +520,7 @@ export function TerminalPanel({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [activeTabId, serverOnline, retry, threadId]);
+  }, [activeTabId, serverOnline, retry, threadId, focusRef]);
 
   async function handleNewShell() {
     if (!serverOnline) return;
@@ -562,12 +574,13 @@ export function TerminalPanel({
     };
   });
 
+  const consumeRequestsRef = useCommittedRef(consumeRequests);
   // Consume once after the lazy panel has mounted, even on a slow disk.
   useEffect(() => {
     if (!request || !serverOnline) return;
-    const count = consumeRequests?.() ?? 0;
+    const count = consumeRequestsRef.current?.() ?? 0;
     for (let i=0; i<count; i++) terminalActionRef.current.newTab();
-  }, [request, serverOnline]);
+  }, [request, serverOnline, consumeRequestsRef]);
 
   useEffect(() => {
     const onAction = (e: Event) => {
@@ -613,7 +626,8 @@ export function TerminalPanel({
     closedSessions.current.delete(s.id);
     const tab = tabOf(s, localScope, true);
     setTabs((prev) =>
-      [...prev.filter((t) => t.id !== tab.id), tab].sort(
+      sortedCopy(
+        [...prev.filter((t) => t.id !== tab.id), tab],
         (a, b) => (a.startedAt || 0) - (b.startedAt || 0),
       ),
     );

@@ -471,6 +471,12 @@ async function ready(port, child) {
       await other.getByTitle('On-screen controller').click();
       await other.locator('[data-virtual-pad]').getByText('A', { exact: true }).click({delay: 120});
       await page.waitForFunction(() => inputs.some(([port, key, down]) => port === 1 && key === 8 && down));
+      const cross = await other.locator('[data-virtual-pad] [aria-label="D-pad"]').boundingBox();
+      await other.mouse.move(cross.x + cross.width / 2, cross.y + cross.height * 0.12);
+      await other.mouse.down();
+      await page.waitForFunction(() => inputs.some(([p, k, v]) => p === 1 && k === 4 && v));
+      await other.mouse.up();
+      await page.waitForFunction(() => inputs.filter(([p, k]) => p === 1 && k === 4).at(-1)?.[2] === false);
       console.log('Local core, account saves, remote game stream and P2 input passed');
       await other.evaluate(()=>{
         const pad={index:0,id:'test pad',mapping:'standard',connected:true,buttons:[],axes:[1,-1,0,0]};

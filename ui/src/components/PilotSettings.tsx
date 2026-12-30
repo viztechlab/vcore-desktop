@@ -57,6 +57,18 @@ const OFFLINE_COMMANDS: Array<{ cmd: string; desc: string }> = [
   { cmd: 'record 5s', desc: 'Capture a silent screen clip into Videos/' },
 ];
 
+async function runPilotWorkflowByName(name: string) {
+  try {
+    if (pilotWindows.isNativeAvailable()) {
+      await pilotWindows.openBar();
+    }
+    await pilotApi.run(name);
+    toast.info(`Running workflow "${name}"…`);
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Failed to run workflow');
+  }
+}
+
 export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSettingsProps) {
   const [settings, setSettings] = useState<PilotSettingsDto | null>(null);
   useEffect(() => {
@@ -107,7 +119,8 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    const t = window.setTimeout(() => { void loadAll(); }, 0);
+    return () => window.clearTimeout(t);
   }, [loadAll]);
 
   // Poll on-device vision model download progress while downloading.
@@ -176,16 +189,17 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
     return opts;
   }, [providers, localModel?.installed]);
 
+  const selectedProviderId = settings?.providerId;
   const activePilotBackend = useMemo(() => {
     const eligible = providers.filter(
       (p) => p.isActive && p.providerType !== 'orchestrator' && (p.isVision || Boolean(p.visionProxyBackendId)),
     );
-    if (settings?.providerId === '__vcore_pilot_local_vision__') return null;
-    if (settings?.providerId) {
-      return eligible.find((p) => p.id === settings.providerId) ?? null;
+    if (selectedProviderId === '__vcore_pilot_local_vision__') return null;
+    if (selectedProviderId) {
+      return eligible.find((p) => p.id === selectedProviderId) ?? null;
     }
     return eligible[0] ?? null;
-  }, [providers, settings?.providerId]);
+  }, [providers, selectedProviderId]);
 
   const activeThinkingProfile = useMemo(
     () => (activePilotBackend ? profileFor(activePilotBackend, thinkingProfiles) : undefined),
@@ -321,17 +335,7 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
     }
   }
 
-  async function handleRunWorkflow(name: string) {
-    try {
-      if (pilotWindows.isNativeAvailable()) {
-        await pilotWindows.openBar();
-      }
-      await pilotApi.run(name);
-      toast.info(`Running workflow "${name}"…`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to run workflow');
-    }
-  }
+  const handleRunWorkflow = runPilotWorkflowByName;
 
   function handleLaunchPilot() {
     if (onOpenPilot) {

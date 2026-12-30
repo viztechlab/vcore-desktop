@@ -140,8 +140,11 @@ export function UpdateModal({
 
               {activeProgress && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                    <span>{progress.message}</span>
+                  <div className="flex items-center justify-between text-[11.5px] font-medium" style={{ color: 'var(--text)' }}>
+                    <span className="flex items-center gap-1.5">
+                      <RefreshCw size={12} className="animate-spin shrink-0" style={{ color: 'var(--btn-primary-bg)' }} />
+                      {progress.message}
+                    </span>
                     {progress.percent !== null && progress.percent !== undefined && (
                       <span className="font-mono tabular-nums">{progress.percent}%</span>
                     )}
@@ -151,9 +154,12 @@ export function UpdateModal({
                       className="h-full rounded-full transition-all duration-200"
                       style={{
                         width: `${Math.max(4, progress.percent ?? 100)}%`,
-                        background: 'var(--accent)',
+                        background: 'var(--btn-primary-bg)',
                       }}
                     />
+                  </div>
+                  <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                    Keep this window open. The app will restart automatically when the update finishes.
                   </div>
                 </div>
               )}
@@ -195,8 +201,8 @@ export function UpdateModal({
               type="button"
               onClick={onInstall}
               disabled={installing || checking}
-              className="px-3.5 py-1.5 rounded-lg font-medium text-white flex items-center gap-1.5 disabled:opacity-60"
-              style={{ background: 'var(--accent)' }}
+              className="px-3.5 py-1.5 rounded-lg font-medium flex items-center gap-1.5 disabled:opacity-60"
+              style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
             >
               <ArrowDownToLine size={13} />
               {installing ? 'Updating...' : `Download & Install v${info.latestVersion}`}
@@ -205,8 +211,8 @@ export function UpdateModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg font-medium text-white"
-              style={{ background: 'var(--accent)' }}
+              className="px-3.5 py-1.5 rounded-lg font-medium"
+              style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
             >
               Done
             </button>

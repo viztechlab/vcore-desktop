@@ -1,3 +1,4 @@
+import { sortedCopy } from './array-order';
 import { useEffect, useRef, useState } from 'react';
 import { FsEntryDto, vcoreApi } from './api';
 
@@ -32,17 +33,22 @@ export function useWorkspaceFileSearch(
   const cacheRef = useRef<Map<string, FsEntryDto[]>>(new Map());
   const wasEnabledRef = useRef(false);
 
+  const searchKey = `${threadId ?? ''}|${enabled ? 1 : 0}`;
+  const [prevSearchKey, setPrevSearchKey] = useState(searchKey);
+  if (prevSearchKey !== searchKey) {
+    setPrevSearchKey(searchKey);
+    setHits([]);
+    if (!enabled || !threadId) setLoading(false);
+  }
+
   // A different thread means a different workspace root: drop cached dirs.
   useEffect(() => {
     cacheRef.current = new Map();
-    setHits([]);
   }, [threadId]);
 
   useEffect(() => {
     if (!enabled || !threadId) {
       wasEnabledRef.current = false;
-      setHits([]);
-      setLoading(false);
       return;
     }
     // Every time the user opens `!` anew (false -> true), clear the directory
@@ -53,7 +59,7 @@ export function useWorkspaceFileSearch(
     }
     let cancelled = false;
     const needle = query.trim().toLowerCase();
-    setLoading(true);
+    const loadingTimer = window.setTimeout(() => { if (!cancelled) setLoading(true); }, 0);
 
     const listDir = async (dir: string): Promise<FsEntryDto[]> => {
       const cache = cacheRef.current;
@@ -61,7 +67,7 @@ export function useWorkspaceFileSearch(
       if (cached) return cached;
       try {
         const res = await vcoreApi.fsTree(threadId, dir);
-        const entries = [...(res?.entries ?? [])].sort((a, b) => {
+        const entries = sortedCopy((res?.entries ?? []), (a, b) => {
           if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
           return a.name.localeCompare(b.name);
         });
@@ -92,6 +98,7 @@ export function useWorkspaceFileSearch(
           visited.add(dir);
           dirsScanned += 1;
 
+          // oxlint-disable-next-line no-await-in-loop -- Bounded BFS crawl stops as soon as result/entry caps are reached.
           const entries = await listDir(dir);
           if (cancelled) return;
           for (const e of entries) {
@@ -119,6 +126,7 @@ export function useWorkspaceFileSearch(
 
     return () => {
       cancelled = true;
+      window.clearTimeout(loadingTimer);
       window.clearTimeout(timer);
     };
   }, [threadId, query, enabled, limit]);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {
   AlertTriangle,
   Check,
@@ -160,19 +161,27 @@ export function GitRemoteModal({
     }
   }, [threadId]);
 
+  const modalOpenKey = `${open ? 1 : 0}|${initialTab}`;
+  const [prevModalOpenKey, setPrevModalOpenKey] = useState('');
+  if (prevModalOpenKey !== modalOpenKey) {
+    setPrevModalOpenKey(modalOpenKey);
+    if (open) {
+      setTab(initialTab);
+      setRemoteUrl(status?.remoteUrl || '');
+      setRepoUrl('');
+      setLoginToken('');
+      setAccountToken('');
+      setShowToken(false);
+      setError(null);
+      setDevice(null);
+      setOauthBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab);
-    setRemoteUrl(status?.remoteUrl || '');
-    setRepoUrl('');
-    setLoginToken('');
-    setAccountToken('');
-    setShowToken(false);
-    setError(null);
-    setDevice(null);
-    setOauthBusy(false);
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const t = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(t);
   }, [open, initialTab, load]);
 
   useEffect(() => {
@@ -184,6 +193,7 @@ export function GitRemoteModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const onChangedRef = useCommittedRef(onChanged);
   // Poll the GitHub device flow until the user approves the code at
   // github.com/login/device. The device code stays in this component only;
   // the server is stateless between polls.
@@ -207,7 +217,7 @@ export function GitRemoteModal({
           setDevice(null);
           toast.success(res.login ? `Connected as @${res.login}.` : 'GitHub connected.');
           await load();
-          onChanged?.();
+          onChangedRef.current?.();
           return;
         }
         if (res.status && res.status !== 'pending' && res.status !== 'slow_down') {
@@ -225,7 +235,7 @@ export function GitRemoteModal({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [open, device, load]);
+  }, [open, device, load, onChangedRef]);
 
   if (!open) return null;
 

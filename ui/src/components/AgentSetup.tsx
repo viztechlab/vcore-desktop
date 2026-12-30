@@ -124,8 +124,11 @@ export function AgentSetup({
     }
   }
   useEffect(() => {
-    void load().catch((e) => status(String(e)));
-    void refreshPreflight();
+    const t = window.setTimeout(() => {
+      void load().catch((e) => status(String(e)));
+      void refreshPreflight();
+    }, 0);
+    return () => window.clearTimeout(t);
   }, []);
   async function startBuild(target: string) {
     if (building) return;
@@ -148,12 +151,14 @@ export function AgentSetup({
       status(String(e));
     }
   }
+  const jobId = job?.id;
+  const jobStatus = job?.status;
   useEffect(() => {
-    if (!job || job.status !== 'running') return;
+    if (!jobId || jobStatus !== 'running') return;
     let stop = false;
     const timer = window.setInterval(async () => {
       try {
-        const next = await req<BuildJob>('/api/agents/build/' + job.id);
+        const next = await req<BuildJob>('/api/agents/build/' + jobId);
         if (stop) return;
         setJob(next);
         if (next.status !== 'running') {
@@ -175,7 +180,7 @@ export function AgentSetup({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [job?.id, job?.status]);
+  }, [jobId, jobStatus]);
   async function perform(action: () => Promise<void>) {
     lock(true);
     status('');

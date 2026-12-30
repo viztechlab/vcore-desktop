@@ -430,11 +430,14 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
   const draftProviderType = draft?.providerType ?? '';
   const draftModelId = draft?.modelId ?? '';
   const draftDefaultsAuto = draft?.defaultsAuto ?? false;
+  const defaultsFetchKey = `${serverOnline ? 1 : 0}|${draftProviderType}|${draftModelId.trim()}`;
+  const [prevDefaultsFetchKey, setPrevDefaultsFetchKey] = useState(defaultsFetchKey);
+  if (prevDefaultsFetchKey !== defaultsFetchKey) {
+    setPrevDefaultsFetchKey(defaultsFetchKey);
+    if (!serverOnline || !draftProviderType || !draftModelId.trim()) setModelDefaults(null);
+  }
   useEffect(() => {
-    if (!serverOnline || !draftProviderType || !draftModelId.trim()) {
-      setModelDefaults(null);
-      return;
-    }
+    if (!serverOnline || !draftProviderType || !draftModelId.trim()) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       vcoreApi
@@ -454,41 +457,45 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
 
   // Apply defaults (context, output ceiling, capabilities, sampling, thinking)
   // while the draft is still on "auto". Editing any field switches to manual.
-  useEffect(() => {
-    if (!modelDefaults) return;
-    setDraft((prev) => {
-      if (!prev || !prev.defaultsAuto) return prev;
-      if (prev.providerType !== modelDefaults.providerType) return prev;
-      if (prev.modelId.trim().toLowerCase() !== modelDefaults.modelId.trim().toLowerCase()) return prev;
-      const matched = modelDefaults.source !== 'unknown' || Boolean(modelDefaults.thinkingProfile);
-      const next: DraftState = { ...prev };
-      if (matched) {
-        if (modelDefaults.contextWindow) next.contextWindow = String(modelDefaults.contextWindow);
-        if (modelDefaults.maxTokens) next.maxTokens = String(modelDefaults.maxTokens);
-        next.temperature = '';
-        next.isVision = modelDefaults.isVision;
-        next.supportsPdf = modelDefaults.supportsPdf;
-        next.supportsAudio = modelDefaults.supportsAudio;
-        next.supportsVideo = modelDefaults.supportsVideo;
-        next.supportsImageGen = modelDefaults.supportsImageGen;
-        next.thinkingProfile = '';
-        next.thinkingLevel = modelDefaults.thinkingLevel || '';
-        next.thinking = modelDefaults.thinking;
-      } else {
-        // No catalog/profile match: fall back to manual capability flags.
-        next.temperature = '';
-        next.isVision = false;
-        next.supportsPdf = false;
-        next.supportsAudio = false;
-        next.supportsVideo = false;
-        next.supportsImageGen = false;
-        next.thinkingProfile = '';
-        next.thinkingLevel = '';
-        next.thinking = false;
-      }
-      return next;
-    });
-  }, [modelDefaults, draftDefaultsAuto]);
+  const applyDefaultsKey = `${modelDefaults?.providerType ?? ''}|${modelDefaults?.modelId ?? ''}|${modelDefaults?.source ?? ''}|${draftDefaultsAuto ? 1 : 0}`;
+  const [prevApplyDefaultsKey, setPrevApplyDefaultsKey] = useState('');
+  if (prevApplyDefaultsKey !== applyDefaultsKey) {
+    setPrevApplyDefaultsKey(applyDefaultsKey);
+    if (modelDefaults) {
+      setDraft((prev) => {
+        if (!prev || !prev.defaultsAuto) return prev;
+        if (prev.providerType !== modelDefaults.providerType) return prev;
+        if (prev.modelId.trim().toLowerCase() !== modelDefaults.modelId.trim().toLowerCase()) return prev;
+        const matched = modelDefaults.source !== 'unknown' || Boolean(modelDefaults.thinkingProfile);
+        const next: DraftState = { ...prev };
+        if (matched) {
+          if (modelDefaults.contextWindow) next.contextWindow = String(modelDefaults.contextWindow);
+          if (modelDefaults.maxTokens) next.maxTokens = String(modelDefaults.maxTokens);
+          next.temperature = '';
+          next.isVision = modelDefaults.isVision;
+          next.supportsPdf = modelDefaults.supportsPdf;
+          next.supportsAudio = modelDefaults.supportsAudio;
+          next.supportsVideo = modelDefaults.supportsVideo;
+          next.supportsImageGen = modelDefaults.supportsImageGen;
+          next.thinkingProfile = '';
+          next.thinkingLevel = modelDefaults.thinkingLevel || '';
+          next.thinking = modelDefaults.thinking;
+        } else {
+          // No catalog/profile match: fall back to manual capability flags.
+          next.temperature = '';
+          next.isVision = false;
+          next.supportsPdf = false;
+          next.supportsAudio = false;
+          next.supportsVideo = false;
+          next.supportsImageGen = false;
+          next.thinkingProfile = '';
+          next.thinkingLevel = '';
+          next.thinking = false;
+        }
+        return next;
+      });
+    }
+  }
 
   const activeModelDefaults =
     draft &&
@@ -1504,6 +1511,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                       </div>
                     )}
                     {draft.customHeaders.map((h, idx) => (
+                      // oxlint-disable-next-line react/no-array-index-key -- editable header rows have no stable ID and keying by name would blur the input on each keystroke
                       <div key={idx} className="flex items-center gap-1.5">
                         <input
                           className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border outline-none font-mono text-[11px]"

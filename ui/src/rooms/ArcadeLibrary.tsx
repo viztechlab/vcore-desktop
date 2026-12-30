@@ -1,3 +1,6 @@
+import { useMediaQuery } from '../lib/use-viewport';
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { sortedCopy } from '../lib/array-order';
 import {DisplayCache} from '../lib/performance-mode';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -334,21 +337,23 @@ function GameThumb({
   const [src, setSrc] = useState<string>(() => (useRpc ? thumbCache.get(cacheKey) ?? '' : directUrl ?? ''));
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  const thumbResetKey = `${cacheKey}|${hasArt ? 1 : 0}|${useRpc ? 1 : 0}|${directUrl ?? ''}`;
+  const [prevThumbResetKey, setPrevThumbResetKey] = useState(thumbResetKey);
+  if (prevThumbResetKey !== thumbResetKey) {
+    setPrevThumbResetKey(thumbResetKey);
     setFailed(false);
-    if (!hasArt) {
-      setSrc('');
-      return;
+    if (!hasArt) setSrc('');
+    else if (!useRpc && directUrl) setSrc(directUrl);
+    else {
+      const cached = thumbCache.get(cacheKey);
+      if (cached) setSrc(cached);
     }
-    if (!useRpc && directUrl) {
-      setSrc(directUrl);
-      return;
-    }
-    const cached = thumbCache.get(cacheKey);
-    if (cached) {
-      setSrc(cached);
-      return;
-    }
+  }
+
+  useEffect(() => {
+    if (!hasArt) return;
+    if (!useRpc && directUrl) return;
+    if (thumbCache.get(cacheKey)) return;
     let live = true;
     void fetchArcadeMediaDataUrl(addr, entry.id, version, 'thumb')
       .then((res) => {
@@ -490,7 +495,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [previewSound, setPreviewSound] = useState(true);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
 
   const alive = useRef(true);
   const latest = useRef(0);
@@ -510,15 +515,6 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
   const scanning = Boolean(scanProg?.running);
   const pending = busy || !!progress || scanning;
   const useRpc = !editor || !token;
-
-  useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    if (!mq) return;
-    setReduceMotion(mq.matches);
-    const onChange = () => setReduceMotion(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
 
   useEffect(() => {
     if (!address) return;
@@ -637,46 +633,67 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
       if (!background && alive.current) work('');
     }
   }
-  useEffect(() => {
-    alive.current = true;
+  const loadRef = useCommittedRef(load);
+  const pollScanStatusRef = useCommittedRef(pollScanStatus);
+  const addrRef = useCommittedRef(addr);
+  const [prevCacheKey, setPrevCacheKey] = useState('');
+  if (prevCacheKey !== cacheKey) {
+    setPrevCacheKey(cacheKey);
     const warm = catalogCache.get(cacheKey);
     if (warm) {
       show(warm);
       if (warm.roots) edit(warm.roots);
-      version.current = warm.version;
-      void load('list', false, true, false);
-    } else {
-      void load('list', false, false, true);
     }
+  }
+  useEffect(() => {
+    const aliveRef = alive;
+    const latestRef = latest;
+    const retryRef = previewRetryRef;
+    const blobRef = blobUrlRef;
+    aliveRef.current = true;
+    const warm = catalogCache.get(cacheKey);
+    if (warm) {
+      version.current = warm.version;
+    }
+    const initTimer = window.setTimeout(() => {
+      void loadRef.current('list', false, Boolean(warm), !warm);
+    }, 0);
     // Resume progress bar if a background rescan is already running on the server.
-    void arcade<ScanProgress>(addr, 'scanStatus')
+    void arcade<ScanProgress>(addrRef.current, 'scanStatus')
       .then((st) => {
-        if (alive.current && st?.running) {
+        if (aliveRef.current && st?.running) {
           setScanProg(st);
-          pollScanStatus(true);
+          pollScanStatusRef.current(true);
         }
       })
       .catch(() => {});
     return () => {
-      alive.current = false;
-      latest.current++;
+      window.clearTimeout(initTimer);
+      aliveRef.current = false;
+      latestRef.current++;
       stopScanPoll();
-      if (previewRetryRef.current !== null) window.clearTimeout(previewRetryRef.current);
-      if (blobUrlRef.current) {
-        URL.revokeObjectURL(blobUrlRef.current);
-        blobUrlRef.current = null;
+      if (retryRef.current !== null) window.clearTimeout(retryRef.current);
+      if (blobRef.current) {
+        URL.revokeObjectURL(blobRef.current);
+        blobRef.current = null;
       }
     };
-  }, [addr.room, addr.via]);
+  }, [addr.room, addr.via, cacheKey, addrRef, loadRef, pollScanStatusRef]);
+  const hasCatalog = Boolean(catalog);
   useEffect(() => {
-    if (!catalog || editor || pending) return;
+    if (!hasCatalog || editor || pending) return;
     const timer = setInterval(() => {
-      if (!document.hidden) void load('list', false, true);
+      if (!document.hidden) void loadRef.current('list', false, true);
     }, 4500);
     return () => clearInterval(timer);
-  }, [!!catalog, editor, pending]);
-  useEffect(() => {
+  }, [hasCatalog, editor, pending, loadRef]);
+  const filterResetKey = `${query}|${system}|${genre}|${region}|${decade}|${players}|${sortBy}|${onlyVideo ? 1 : 0}|${page}`;
+  const [prevFilterResetKey, setPrevFilterResetKey] = useState(filterResetKey);
+  if (prevFilterResetKey !== filterResetKey) {
+    setPrevFilterResetKey(filterResetKey);
     more(60);
+  }
+  useEffect(() => {
     list.current?.scrollTo(0, 0);
   }, [query, system, genre, region, decade, players, sortBy, onlyVideo, page]);
 
@@ -728,7 +745,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
     for (const g of baseGames) {
       for (const item of splitGenres(g.genre)) counts.set(item, (counts.get(item) ?? 0) + 1);
     }
-    const sorted = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const sorted = sortedCopy(counts.entries(), (a, b) => a[0].localeCompare(b[0]));
     return [
       { value: '', label: 'All genres', sublabel: `${baseGames.length}` },
       ...sorted.map(([g, n]) => ({ value: g, label: g, sublabel: `${n}` })),
@@ -743,7 +760,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
         counts.set(k, (counts.get(k) ?? 0) + 1);
       }
     }
-    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const sorted = sortedCopy(counts.entries(), (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     return [
       { value: '', label: 'All regions', sublabel: `${baseGames.length}` },
       ...sorted.map(([r, n]) => ({ value: r, label: r.toUpperCase(), sublabel: `${n}` })),
@@ -756,7 +773,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
       const d = decadeOf(g.year);
       if (d) counts.set(d, (counts.get(d) ?? 0) + 1);
     }
-    const sorted = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const sorted = sortedCopy(counts.entries(), (a, b) => a[0].localeCompare(b[0]));
     return [
       { value: '', label: 'All years', sublabel: `${baseGames.length}` },
       ...sorted.map(([d, n]) => ({ value: d, label: d, sublabel: `${n}` })),
@@ -824,50 +841,49 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
     return (withArt.length >= 6 ? withArt : siblings).slice(0, 6);
   }, [selected, catalog]);
 
-  useEffect(() => {
+  const mediaResetKey = `${selected?.id ?? ''}|${catalog?.version ?? ''}|${editor ? 1 : 0}|${token ?? ''}`;
+  const [prevMediaResetKey, setPrevMediaResetKey] = useState(mediaResetKey);
+  if (prevMediaResetKey !== mediaResetKey) {
+    setPrevMediaResetKey(mediaResetKey);
     setVideoFailed(false);
     setVideoPlaying(false);
+    if (!selected || !catalog?.version) {
+      setHeroSrc('');
+      setMarqueeSrc('');
+      setVideoSrc('');
+    } else {
+      const hasImg = Boolean(selected.hasImage || selected.hasThumb || selected.art);
+      setHeroSrc(!hasImg ? '' : editor && token ? (directMediaUrl(selected, 'image') || '') : '');
+      setMarqueeSrc(!selected.hasMarquee ? '' : editor && token ? (directMediaUrl(selected, 'marquee') || '') : '');
+      setVideoSrc(!selected.hasVideo ? '' : editor && token ? (directMediaUrl(selected, 'video') || '') : '');
+    }
+  }
+
+  useEffect(() => {
     pausedByUserRef.current = false;
     if (blobUrlRef.current) {
       URL.revokeObjectURL(blobUrlRef.current);
       blobUrlRef.current = null;
     }
-    if (!selected || !catalog?.version) {
-      setHeroSrc('');
-      setMarqueeSrc('');
-      setVideoSrc('');
-      return;
-    }
+    if (!selected || !catalog?.version) return;
     let live = true;
     const cancel = { aborted: false };
     const v = catalog.version;
 
     const hasImg = Boolean(selected.hasImage || selected.hasThumb || selected.art);
-    if (!hasImg) setHeroSrc('');
-    else if (editor && token) {
-      setHeroSrc(directMediaUrl(selected, 'image') || '');
-    } else {
-      setHeroSrc('');
+    if (hasImg && !(editor && token)) {
       void fetchArcadeMediaDataUrl(addr, selected.id, v, 'image')
         .then((res) => { if (live && res?.image) setHeroSrc(res.image); })
         .catch(() => { if (live) setHeroSrc(''); });
     }
 
-    if (!selected.hasMarquee) setMarqueeSrc('');
-    else if (editor && token) {
-      setMarqueeSrc(directMediaUrl(selected, 'marquee') || '');
-    } else {
-      setMarqueeSrc('');
+    if (selected.hasMarquee && !(editor && token)) {
       void fetchArcadeMediaDataUrl(addr, selected.id, v, 'marquee')
         .then((res) => { if (live && res?.image) setMarqueeSrc(res.image); })
         .catch(() => { if (live) setMarqueeSrc(''); });
     }
 
-    if (!selected.hasVideo) setVideoSrc('');
-    else if (editor && token) {
-      setVideoSrc(directMediaUrl(selected, 'video') || '');
-    } else {
-      setVideoSrc('');
+    if (selected.hasVideo && !(editor && token)) {
       void fetchArcadeVideoBlobUrl(addr, selected.id, v, cancel)
         .then((url) => {
           if (!live || !url) {
@@ -884,7 +900,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
       live = false;
       cancel.aborted = true;
     };
-  }, [selected?.id, catalog?.version, editor, token, directMediaUrl, addr]);
+  }, [selected, catalog?.version, editor, token, directMediaUrl, addr]);
 
   const manualUrl = selected ? directMediaUrl(selected, 'manual') : null;
   videoSrcRef.current = videoSrc || null;
@@ -1005,6 +1021,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
       const pieces: Uint8Array<ArrayBuffer>[] = [];
       let offset = 0;
       while (alive.current) {
+        // oxlint-disable-next-line no-await-in-loop -- Chunked ROM/BIOS download advances offset sequentially.
         const r = await arcade<{ name: string; size: number; data: string }>(addr, kind, {
           id: game.id,
           version: v,
@@ -1026,6 +1043,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
       const rom = await read('rom');
       const firmware: File[] = [];
       for (let i = 0; i < sysRow.found.length; i++) {
+        // oxlint-disable-next-line no-await-in-loop -- Download BIOS files sequentially for clear progress reporting.
         const source = await read('bios', i);
         const name = sysRow.spec.bios.find((n) => n.toLowerCase() === source.name.toLowerCase());
         firmware.push(name && name !== source.name ? new File([source], name) : source);

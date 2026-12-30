@@ -100,7 +100,7 @@ function readSavedTabs(): BrowserTab[] {
           .filter((t) => t && typeof t.id === 'string' && typeof t.url === 'string')
           .map((t: BrowserTab) =>
             isLegacyOrSelfDefaultUrl(t.url)
-              ? { ...t, title: 'New Tab', url: 'about:blank' }
+              ? Object.assign({}, t, { title: 'New Tab', url: 'about:blank' })
               : t,
           );
         if (cleaned.length > 0) return cleaned;
@@ -241,9 +241,13 @@ function InternalBrowserPanel({
 
 
 
-  useEffect(() => {
-    if (activeTab) setUrlInput(activeTab.url === 'about:blank' ? '' : activeTab.url);
-  }, [activeTabId]);
+  const activeTabUrl = activeTab?.url;
+  const tabUrlKey = `${activeTabId}|${activeTabUrl ?? ''}`;
+  const [prevTabUrlKey, setPrevTabUrlKey] = useState(tabUrlKey);
+  if (prevTabUrlKey !== tabUrlKey) {
+    setPrevTabUrlKey(tabUrlKey);
+    if (activeTabUrl !== undefined) setUrlInput(activeTabUrl === 'about:blank' ? '' : activeTabUrl);
+  }
 
   const recordHistory = (url: string, title?: string) => {
     if (!url || url === 'about:blank') return;
@@ -253,8 +257,10 @@ function InternalBrowserPanel({
     });
   };
 
-  useEffect(() => {
-    if (!externalOpenRequest?.url) return;
+  const extOpenNonce = externalOpenRequest?.nonce;
+  const [prevExtOpenNonce, setPrevExtOpenNonce] = useState<number | undefined>(undefined);
+  if (extOpenNonce !== undefined && prevExtOpenNonce !== extOpenNonce && externalOpenRequest?.url) {
+    setPrevExtOpenNonce(extOpenNonce);
     const clean = normalizeUrl(externalOpenRequest.url);
     const title = hostLabel(clean);
     const existing = tabs.find((t) => t.url === clean);
@@ -262,39 +268,38 @@ function InternalBrowserPanel({
       setActiveTabId(existing.id);
       setUrlInput(clean);
     } else {
-      const id = `tab-${Date.now()}`;
+      const id = `tab-ext-${extOpenNonce}`;
       setTabs((prev) => [...prev, { id, title, url: clean }]);
       setActiveTabId(id);
       setUrlInput(clean);
     }
     recordHistory(clean, title);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalOpenRequest?.nonce]);
+  }
 
   // Poll live URL from the native WebView2 child window so clicking links updates the address bar.
   useEffect(() => {
-    if (!isTauri || lane !== 'native' || !visible || !activeTab || isBlankTab) return;
+    if (!isTauri || lane !== 'native' || !visible || !activeTabId || isBlankTab) return;
     const timer = window.setInterval(() => {
-      if (!openedNativeTabs.current.has(activeTab.id)) return;
+      if (!openedNativeTabs.current.has(activeTabId)) return;
       nativeBrowser
-        .info(activeTab.id)
+        .info(activeTabId)
         .then((info) => {
           if (!info?.url || info.url === 'about:blank') return;
           const label = hostLabel(info.url);
           setTabs((prev) =>
             prev.map((t) =>
-              t.id === activeTab.id && t.url !== info.url
+              t.id === activeTabId && t.url !== info.url
                 ? { ...t, url: info.url, title: label }
                 : t,
             ),
           );
-          setUrlInput((cur) => (addressFocused ? cur : cur === activeTab.url ? info.url : cur));
+          setUrlInput((cur) => (addressFocused ? cur : cur === activeTabUrl ? info.url : cur));
           recordHistory(info.url, label);
         })
         .catch(() => undefined);
     }, 1200);
     return () => window.clearInterval(timer);
-  }, [isTauri, lane, visible, activeTabId, activeTab?.url, isBlankTab, addressFocused]);
+  }, [isTauri, lane, visible, activeTabId, activeTabUrl, isBlankTab, addressFocused]);
 
   const clearElementPicker = () => {
     if (!isTauriDesktop()) return;
@@ -514,6 +519,7 @@ function InternalBrowserPanel({
       void syncBounds();
     }, 220);
 
+    const opened = openedNativeTabs.current;
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
@@ -521,32 +527,41 @@ function InternalBrowserPanel({
       ro.disconnect();
       window.removeEventListener('resize', onResizeOrTransition);
       window.removeEventListener('transitionend', onResizeOrTransition, true);
-      if (openedNativeTabs.current.has(activeTab.id)) {
+      if (opened.has(activeTab.id)) {
         nativeBrowser.bounds(activeTab.id, { x: 0, y: 0, width: 100, height: 100 }, false).catch(() => undefined);
       }
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- native bounds sync intentionally ignores zoom/tab object churn
   }, [isTauri, lane, visible, activeTabId, activeTab?.url, isBlankTab, dropdownVisible, viewportPreset, customWidth, deviceBarOpen, annotating, panelExpanded]);
 
   // Cleanup native webviews on component unmount
   useEffect(() => {
+    const opened = openedNativeTabs.current;
     return () => {
       if (!isTauri) return;
-      openedNativeTabs.current.forEach((tid) => {
+      opened.forEach((tid) => {
         nativeBrowser.close(tid).catch(() => undefined);
       });
     };
   }, [isTauri]);
 
-  // Host CDP Screencast Live Stream (used automatically in Web / Mobile Pairing)
-  useEffect(() => {
-    if (isTauri || lane !== 'native' || !visible || !serverOnline || !activeTab || isBlankTab) {
+  const cdpActive = !isTauri && lane === 'native' && visible && serverOnline && Boolean(activeTab) && !isBlankTab;
+  const cdpResetKey = `${cdpActive ? 1 : 0}|${activeTab?.id ?? ''}`;
+  const [prevCdpResetKey, setPrevCdpResetKey] = useState(cdpResetKey);
+  if (prevCdpResetKey !== cdpResetKey) {
+    setPrevCdpResetKey(cdpResetKey);
+    if (!cdpActive) {
       setCdpConnecting(false);
       setCdpConnected(false);
-      return;
+    } else {
+      setCdpConnecting(true);
+      setCdpError(null);
     }
+  }
+  // Host CDP Screencast Live Stream (used automatically in Web / Mobile Pairing)
+  useEffect(() => {
+    if (!cdpActive || !activeTab) return;
     let closed = false;
-    setCdpConnecting(true);
-    setCdpError(null);
     const params = new URLSearchParams({
       tab: activeTab.id,
       w: String(cdpDims.width),
@@ -633,6 +648,7 @@ function InternalBrowserPanel({
       if (cdpWsRef.current === ws) cdpWsRef.current = null;
       ws.close();
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- CDP WebSocket reconnects only on tab/visibility change; resize effect handles dims
   }, [isTauri, lane, visible, serverOnline, activeTab?.id, isBlankTab]);
 
   // Keep CDP viewport synced if device preset changes while connected

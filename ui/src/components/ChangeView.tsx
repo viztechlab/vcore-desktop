@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Columns2, Rows3, WrapText, ArrowDown, ArrowUp } from 'lucide-react';
 import { diffWordsWithSpace } from 'diff';
 import { usePreferences } from '../lib/preferences';
 
-type Line = { kind: 'add' | 'del' | 'same' | 'header'; text: string; old?: number; next?: number };
+type Line = { id: number; kind: 'add' | 'del' | 'same' | 'header'; text: string; old?: number; next?: number };
 
 function parse(patch: string) {
   let old = 0,
@@ -17,12 +17,13 @@ function parse(patch: string) {
       next = +hunk[2];
       inside = true;
     } else if (line.startsWith('diff --git ')) inside = false;
-    if (inside && line[0] === '-') rows.push({ kind: 'del', old: old++, text: line.slice(1) });
-    else if (inside && line[0] === '+') rows.push({ kind: 'add', next: next++, text: line.slice(1) });
+    const id = rows.length;
+    if (inside && line[0] === '-') rows.push({ id, kind: 'del', old: old++, text: line.slice(1) });
+    else if (inside && line[0] === '+') rows.push({ id, kind: 'add', next: next++, text: line.slice(1) });
     else if (inside && line[0] === ' ')
-      rows.push({ kind: 'same', old: old++, next: next++, text: line.slice(1) });
+      rows.push({ id, kind: 'same', old: old++, next: next++, text: line.slice(1) });
     else if (line && !line.startsWith('index ') && (inside || !/^(---|\+\+\+) /.test(line)))
-      rows.push({ kind: 'header', text: line });
+      rows.push({ id, kind: 'header', text: line });
   }
   return rows;
 }
@@ -47,16 +48,19 @@ function pairs(rows: Line[]) {
 function highlight(line: Line, other?: Line) {
   if (!other || line === other || line.text.length + other.text.length > 1200) return line.text;
   const parts = diffWordsWithSpace(other.text, line.text, { maxEditLength: 120 });
+  let offset = 0;
   return (
-    parts?.map((part, i) =>
-      part.removed ? null : part.added ? (
-        <span key={i} className={line.kind === 'add' ? 'bg-emerald-500/25' : 'bg-red-500/25'}>
+    parts?.map((part) => {
+      const start = offset;
+      offset += part.value.length;
+      return part.removed ? null : part.added ? (
+        <span key={`${start}:${part.value}`} className={line.kind === 'add' ? 'bg-emerald-500/25' : 'bg-red-500/25'}>
           {part.value}
         </span>
       ) : (
         part.value
-      ),
-    ) ?? line.text
+      );
+    }) ?? line.text
   );
 }
 
@@ -84,10 +88,11 @@ export function ChangeView({
       : prefs.diffLayout === 'inline'
         ? false
         : !compact && typeof window !== 'undefined' && window.innerWidth >= 1024;
-  const [split, setSplit] = useState(resolveSplit);
-  useEffect(() => {
-    setSplit(resolveSplit());
-  }, [prefs.diffLayout, compact]);
+  const [layout, setLayout] = useState(() => ({ mode: prefs.diffLayout, compact, split: resolveSplit() }));
+  if (layout.mode !== prefs.diffLayout || layout.compact !== compact) {
+    setLayout({ mode: prefs.diffLayout, compact, split: resolveSplit() });
+  }
+  const { split } = layout;
   const [wrap, setWrap] = useState(true);
   const [limit, setLimit] = useState(compact ? 80 : 1500);
   const rows = useMemo(() => parse(patch), [patch]);
@@ -123,9 +128,9 @@ export function ChangeView({
       </div>
     );
   }
-  const header = (r: Line, i: number) => (
+  const header = (r: Line) => (
     <div
-      key={i}
+      key={r.id}
       data-hunk={r.text.startsWith('@@') || undefined}
       className="px-3 py-1 bg-[var(--bg-elevated)] text-[var(--text-muted)] break-all"
     >
@@ -166,7 +171,7 @@ export function ChangeView({
             <button
               title={split ? 'Unified diff' : 'Side by side'}
               className="flex items-center gap-1"
-              onClick={() => setSplit(!split)}
+              onClick={() => setLayout({ ...layout, split: !split })}
             >
               {split ? <Rows3 size={14} /> : <Columns2 size={14} />}
               {split ? 'Unified' : 'Split'}
@@ -181,17 +186,17 @@ export function ChangeView({
         {!rows.length && <div className="p-4 text-[var(--text-muted)]">No changes</div>}
         <div className={wrap ? '' : 'w-max min-w-full'}>
           {split
-            ? paired.map(([l, r], i) =>
+            ? paired.map(([l, r]) =>
                 l?.kind === 'header' ? (
-                  header(l, i)
+                  header(l)
                 ) : (
-                  <div key={i} className="grid grid-cols-2 divide-x">
+                  <div key={`${l?.id ?? 'n'}:${r?.id ?? 'n'}`} className="grid grid-cols-2 divide-x">
                     {cell(l)}
                     {cell(r, true)}
                   </div>
                 ),
               )
-            : shown.map((r, i) => (r.kind === 'header' ? header(r, i) : <div key={i}>{cell(r)}</div>))}
+            : shown.map((r) => (r.kind === 'header' ? header(r) : <div key={r.id}>{cell(r)}</div>))}
           {limit < rows.length && (
             <button className="px-4 py-2" onClick={() => setLimit(limit + 1500)}>
               Show more lines…

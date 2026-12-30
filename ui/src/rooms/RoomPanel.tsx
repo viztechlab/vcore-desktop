@@ -1,3 +1,5 @@
+import { useKeyedState } from '../lib/use-keyed-state';
+import { sortedCopy } from '../lib/array-order';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -122,7 +124,6 @@ export function RoomPanel({ info, chat, team, general, target, onClose, address,
   }, [profileOpen]);
   /** The floating files overlay (web `useChatFiles`: belongs to ONE thread, so
    *  it closes itself whenever the panel switches conversation or resident). */
-  const [filesOpen, setFilesOpen] = useState(false);
   const [filesTab, setFilesTab] = useState<'workspace' | 'shared'>('workspace');
 
   const activeId = chat?.activeThreadId ?? null;
@@ -130,33 +131,33 @@ export function RoomPanel({ info, chat, team, general, target, onClose, address,
 
   const bot = target.kind === 'assistant' ? info.assistants.find((b) => b.id === target.id) : undefined;
   const canChatWithTarget = target.kind !== 'assistant' || bot?.canChat !== false;
+  const chatAssistants = chat?.assistants;
+  const chatThreads = chat?.threads;
+  const botCode = bot?.code;
   const asst: AssistantDto | undefined = useMemo(() => {
-    if (target.kind !== 'assistant' || !chat) return undefined;
+    if (target.kind !== 'assistant' || !chatAssistants) return undefined;
     return (
-      chat.assistants.find((a) => `a:${a.id}` === target.id) ??
-      chat.assistants.find((a) => a.code === (bot?.code ?? target.code)) ??
+      chatAssistants.find((a) => `a:${a.id}` === target.id) ??
+      chatAssistants.find((a) => a.code === (botCode ?? target.code)) ??
       undefined
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, chat?.assistants, bot?.code]);
+  }, [target, chatAssistants, botCode]);
   const person: UserDto | undefined =
     target.kind === 'user' && chat ? chat.users.find((u) => u.id === target.id) : undefined;
 
+  const asstCode = asst?.code;
   /** The caller's chats with the selected assistant (newest first). */
   const assistantThreads = useMemo(() => {
-    if (target.kind !== 'assistant' || !chat) return [] as ThreadDto[];
-    const code = asst?.code ?? bot?.code;
+    if (target.kind !== 'assistant' || !chatThreads) return [] as ThreadDto[];
+    const code = asstCode ?? botCode;
     if (!code) return [] as ThreadDto[];
-    const list = chat.threads.filter(
+    const list = chatThreads.filter(
       (t) => (t.settingsJson as Record<string, unknown> | undefined)?.assistantCode === code,
     );
-    return [...list].sort(
-      (a, b) =>
+    return sortedCopy(list, (a, b) =>
         new Date(b.lastMessageAt ?? b.createdAt).getTime() -
-        new Date(a.lastMessageAt ?? a.createdAt).getTime(),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, chat?.threads, asst?.code, bot?.code]);
+        new Date(a.lastMessageAt ?? a.createdAt).getTime());
+  }, [target, chatThreads, asstCode, botCode]);
   const threadsKey = assistantThreads.map((t) => t.id).join('|');
 
   /** Start a brand-new chat with an assistant right in the panel; an assistant
@@ -221,9 +222,7 @@ export function RoomPanel({ info, chat, team, general, target, onClose, address,
 
   // The files overlay belongs to ONE conversation: switching resident or thread
   // closes it (web `useChatFiles`).
-  useEffect(() => {
-    setFilesOpen(false);
-  }, [activeId, target.kind, target.kind === 'assistant' ? target.id : target.kind === 'user' ? target.id : '']);
+  const [filesOpen, setFilesOpen] = useKeyedState(JSON.stringify([activeId, target.kind, target.kind === 'assistant' || target.kind === 'user' ? target.id : null]), false);
 
   /* ── Header ──────────────────────────────────────────────────────────────── */
 

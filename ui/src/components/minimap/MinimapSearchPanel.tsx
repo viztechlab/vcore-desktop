@@ -1,3 +1,4 @@
+import { reversedCopy } from '../../lib/array-order';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
@@ -66,7 +67,7 @@ export function MinimapSearchPanel({
 
   // Display is newest-first with global turn numbers.
   const filteredItems = useMemo<TurnPreviewItem[]>(() => {
-    const ordered = [...turns].reverse();
+    const ordered = reversedCopy(turns);
     if (!normalizedKeyword) return ordered;
     return ordered.filter(
       (item) =>
@@ -81,10 +82,14 @@ export function MinimapSearchPanel({
   }, [keyword]);
 
   // Reset on thread switch.
-  useEffect(() => {
+  const [prevThreadId, setPrevThreadId] = useState(threadId);
+  if (prevThreadId !== threadId) {
+    setPrevThreadId(threadId);
     setKeyword('');
-    searchKeywordRef.current = '';
     setActiveIndex(-1);
+  }
+  useEffect(() => {
+    searchKeywordRef.current = '';
   }, [threadId]);
 
   const panelHeight = useMemo(() => {
@@ -120,11 +125,12 @@ export function MinimapSearchPanel({
 
   useLayoutEffect(() => {
     if (!open) return;
-    updatePanelLayout();
+    const raf = window.requestAnimationFrame(() => updatePanelLayout());
     const handleViewportChange = () => updatePanelLayout();
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('scroll', handleViewportChange, true);
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('scroll', handleViewportChange, true);
     };
@@ -191,13 +197,16 @@ export function MinimapSearchPanel({
   }, [open]);
 
   // Keep the active result valid as the keyword / list changes.
-  useEffect(() => {
+  const activeClampKey = `${open ? 1 : 0}|${filteredItems.length}`;
+  const [prevActiveClampKey, setPrevActiveClampKey] = useState(activeClampKey);
+  if (prevActiveClampKey !== activeClampKey) {
+    setPrevActiveClampKey(activeClampKey);
     if (!open || !filteredItems.length) {
-      setActiveIndex(-1);
-      return;
+      if (activeIndex !== -1) setActiveIndex(-1);
+    } else if (activeIndex < 0 || activeIndex >= filteredItems.length) {
+      setActiveIndex(0);
     }
-    setActiveIndex((prev) => (prev < 0 || prev >= filteredItems.length ? 0 : prev));
-  }, [filteredItems.length, open]);
+  }
 
   // Keep the active result scrolled into view.
   useEffect(() => {

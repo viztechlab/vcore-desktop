@@ -42,13 +42,14 @@ function buildGroups(
 
 const FILLER_PROMPT_RE = /^(ok|oke|okay|gas|ok gas|oke gas|lanjut|ya|iya|yes|no|sip|siap|mantap|done|thanks|thx)\b/i;
 
+const cleanPromptLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+
 function deriveGroupTitle(items: MessageAnchorItem[], fallback: string): string {
-  const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
   const substantive = items.find((it) => {
-    const q = clean(it.question || '');
+    const q = cleanPromptLine(it.question || '');
     return q.length >= 14 && !FILLER_PROMPT_RE.test(q);
   });
-  const chosen = clean((substantive ?? items[0])?.question || '');
+  const chosen = cleanPromptLine((substantive ?? items[0])?.question || '');
   if (!chosen) return fallback;
   return chosen.length > 72 ? `${chosen.slice(0, 72).trimEnd()}...` : chosen;
 }
@@ -123,16 +124,19 @@ export function MessageAnchorRail({
 
   const total = anchors.length;
 
+  const [prevTotal, setPrevTotal] = useState(total);
+  if (prevTotal !== total) {
+    setPrevTotal(total);
+    if (total === 0) setActiveIdx(-1);
+  }
+
   // Track which turn is currently in view (Antigravity-style active rail dot).
   useEffect(() => {
-    if (total === 0) {
-      setActiveIdx(-1);
-      return;
-    }
+    if (total === 0) return;
     const container = scrollContainerRef?.current;
     if (!container) {
-      setActiveIdx(total - 1);
-      return;
+      const rafFallback = window.requestAnimationFrame(() => setActiveIdx(total - 1));
+      return () => window.cancelAnimationFrame(rafFallback);
     }
     let raf = 0;
     const computeActive = () => {
@@ -164,7 +168,7 @@ export function MessageAnchorRail({
     const schedule = () => {
       if (!raf) raf = window.requestAnimationFrame(computeActive);
     };
-    computeActive();
+    schedule();
     container.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
     return () => {
@@ -175,25 +179,27 @@ export function MessageAnchorRail({
   }, [anchors, total, scrollContainerRef]);
 
   // Keep the active turn inside the visible dot window.
-  useEffect(() => {
+  const windowKey = `${total}|${activeIdx}`;
+  const [prevWindowKey, setPrevWindowKey] = useState(windowKey);
+  if (prevWindowKey !== windowKey) {
+    setPrevWindowKey(windowKey);
     if (total <= MAX_VISIBLE_DOTS) {
-      setWindowStart(0);
-      return;
-    }
-    if (activeIdx >= 0) {
-      setWindowStart((cur) => {
-        const maxStart = total - MAX_VISIBLE_DOTS;
-        const clamped = Math.max(0, Math.min(maxStart, cur));
-        if (activeIdx < clamped) return activeIdx;
-        if (activeIdx >= clamped + MAX_VISIBLE_DOTS) {
-          return Math.min(maxStart, activeIdx - MAX_VISIBLE_DOTS + 1);
-        }
-        return clamped;
-      });
+      if (windowStart !== 0) setWindowStart(0);
+    } else if (activeIdx >= 0) {
+      const maxStart = total - MAX_VISIBLE_DOTS;
+      const clamped = Math.max(0, Math.min(maxStart, windowStart));
+      const next =
+        activeIdx < clamped
+          ? activeIdx
+          : activeIdx >= clamped + MAX_VISIBLE_DOTS
+            ? Math.min(maxStart, activeIdx - MAX_VISIBLE_DOTS + 1)
+            : clamped;
+      if (next !== windowStart) setWindowStart(next);
     } else {
-      setWindowStart(Math.max(0, total - MAX_VISIBLE_DOTS));
+      const next = Math.max(0, total - MAX_VISIBLE_DOTS);
+      if (next !== windowStart) setWindowStart(next);
     }
-  }, [total, activeIdx]);
+  }
 
   const cancelClear = useCallback(() => {
     if (clearTimerRef.current) {

@@ -1,3 +1,6 @@
+import { useKeyedState } from '../lib/use-keyed-state';
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { forEachSerial } from '../lib/serial';
 import { lastPathSegment } from '../lib/path-segment';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -250,8 +253,8 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
     const storageKey = `cowork-explorer-state:${workspaceKey ?? apiBasePath}`;
 
-    const [showHidden, setShowHidden] = useState(() => readViewFlag(storageKey, 'hidden'));
-    const [showIgnored, setShowIgnored] = useState(() => readViewFlag(storageKey, 'ignored'));
+    const [showHidden, setShowHidden] = useKeyedState(storageKey, () => readViewFlag(storageKey, 'hidden'));
+    const [showIgnored, setShowIgnored] = useKeyedState(storageKey, () => readViewFlag(storageKey, 'ignored'));
     const showHiddenRef = useRef(showHidden);
     const showIgnoredRef = useRef(showIgnored);
     useEffect(() => {
@@ -264,22 +267,17 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
     }, [showIgnored, storageKey]);
 
     useEffect(() => {
-        setShowHidden(readViewFlag(storageKey, 'hidden'));
-        setShowIgnored(readViewFlag(storageKey, 'ignored'));
-    }, [storageKey]);
-
-    useEffect(() => {
         const onPrefs = () => {
             const prefHidden = readPreferences().showHiddenFiles;
             setShowHidden(prefHidden);
         };
         window.addEventListener('vcore:app-preferences-changed', onPrefs);
         return () => window.removeEventListener('vcore:app-preferences-changed', onPrefs);
-    }, []);
-    const storedInitial = useRef(readStoredExplorerState(storageKey)).current;
+    }, [setShowHidden]);
+    const [storedInitial] = useState(() => readStoredExplorerState(storageKey));
 
-    const onFocusChangeRef = useRef(onFocusChange);
-    useEffect(() => { onFocusChangeRef.current = onFocusChange; }, [onFocusChange]);
+    const onFocusChangeRef = useCommittedRef(onFocusChange);
+    const onRevealHandledRef = useCommittedRef(onRevealHandled);
 
     const [expanded, setExpanded] = useState<Set<string>>(() => new Set(storedInitial.expanded));
     const [childrenMap, setChildrenMap] = useState<Map<string, ExplorerEntry[]>>(new Map());
@@ -362,13 +360,13 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                 if (!showIgnoredRef.current && e.name === NODE_MODULES_NAME) return false;
                 return true;
             });
-            const sorted = visible.sort((a, b) => {
+            visible.sort((a, b) => {
                 if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
                 return a.name.localeCompare(b.name);
             });
             setChildrenMap((prev) => {
                 const next = new Map(prev);
-                next.set(dir, sorted);
+                next.set(dir, visible);
                 return next;
             });
         } catch (e: any) {
@@ -408,18 +406,23 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
     }, [apiBasePath, toast, notConnected]);
 
-    useEffect(() => {
+    const resetKey = `${apiBasePath}|${workspaceKey}|${storageKey}`;
+    const [prevResetKey, setPrevResetKey] = useState(resetKey);
+    if (prevResetKey !== resetKey) {
+        setPrevResetKey(resetKey);
         const stored = readStoredExplorerState(storageKey);
         setExpanded(new Set(stored.expanded));
         setChildrenMap(new Map());
         setSelectedPaths(stored.selected);
         setSearchQuery('');
         setSearchResults([]);
-
-        if (!notConnected) void loadDir('');
-
+    }
+    useEffect(() => {
+        const stored = readStoredExplorerState(storageKey);
+        const timer = !notConnected ? window.setTimeout(() => { void loadDir(''); }, 0) : undefined;
         onFocusChangeRef.current?.(stored.selected[0] ?? null);
-    }, [apiBasePath, workspaceKey, storageKey, loadDir, notConnected]);
+        return () => { if (timer !== undefined) window.clearTimeout(timer); };
+    }, [apiBasePath, workspaceKey, storageKey, loadDir, notConnected, onFocusChangeRef]);
 
     useEffect(() => {
         try {
@@ -431,20 +434,17 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
     }, [storageKey, expanded, selectedPaths]);
 
     const revealPendingRef = useRef<string | null>(null);
-    useEffect(() => {
-        if (!revealPath) return;
-        revealPendingRef.current = revealPath;
+    const revealKey = revealPath ? `${revealPath}|${revealNonce ?? 0}` : '';
+    const [prevRevealKey, setPrevRevealKey] = useState('');
+    if (revealKey && prevRevealKey !== revealKey) {
+        setPrevRevealKey(revealKey);
         setSearchQuery('');
         setSearchResults([]);
-        // A revealed file (e.g. "Go to File" from Source Control) can be a
-        // dotfile or sit under an ignored folder: show it instead of silently
-        // expanding to nothing.
-        const segments = revealPath.split('/');
+        const segments = revealPath!.split('/');
         if (segments.some((seg) => seg.startsWith('.'))) setShowHidden(true);
         if (segments.includes(NODE_MODULES_NAME)) setShowIgnored(true);
-
         const dirs: string[] = [];
-        let d = parentPath(revealPath);
+        let d = parentPath(revealPath!);
         while (d !== '') {
             dirs.push(d);
             const parent = parentPath(d);
@@ -456,13 +456,15 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
             for (const dir of dirs) next.add(dir);
             return next;
         });
-        setSelectedPaths([revealPath]);
-        onFocusChange?.(revealPath);
-        onRevealHandled?.();
+        setSelectedPaths([revealPath!]);
+    }
+    useEffect(() => {
+        if (!revealPath) return;
+        revealPendingRef.current = revealPath;
+        onFocusChangeRef.current?.(revealPath);
+        onRevealHandledRef.current?.();
+    }, [revealPath, revealNonce, onFocusChangeRef, onRevealHandledRef]);
 
-    }, [revealPath, revealNonce]);
-
-    const scrollToRevealRef = useRef<HTMLDivElement | null>(null);
     useEffect(() => {
         const target = revealPendingRef.current;
         if (!target) return;
@@ -472,10 +474,10 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
         revealPendingRef.current = null;
         requestAnimationFrame(() => {
-            const el = scrollToRevealRef.current;
+            const el = document.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(target)}"]`);
             if (el) el.scrollIntoView({ block: 'nearest' });
         });
-    }, [childrenMap, revealPendingRef]);
+    }, [childrenMap]);
 
     const toggleDir = (dir: string) => {
         setExpanded((prev) => {
@@ -544,16 +546,22 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
         void refreshAll();
     }, [showHidden, showIgnored, refreshAll]);
 
-    useEffect(() => {
+    const searchResetKey = `${searchQuery.trim()}|${contentMode ? 1 : 0}|${showHidden ? 1 : 0}|${showIgnored ? 1 : 0}|${threadId}|${notConnected ? 1 : 0}`;
+    const [prevSearchResetKey, setPrevSearchResetKey] = useState(searchResetKey);
+    if (prevSearchResetKey !== searchResetKey) {
+        setPrevSearchResetKey(searchResetKey);
         const q = searchQuery.trim();
         setSearchResults([]);
         setSearching(Boolean(q && !notConnected));
+    }
+    useEffect(() => {
+        const q = searchQuery.trim();
         if (!q || notConnected) return;
         let cancelled = false;
         const timer = setTimeout(async () => {
             try {
                 const hits = contentMode
-                    ? (await vcoreApi.fsSearch(threadId,q)).map(h => ({...h, name:h.path.split('/').pop()!, type:'file' as const}))
+                    ? (await vcoreApi.fsSearch(threadId, q)).map((h) => Object.assign({}, h, { name: h.path.split('/').pop()!, type: 'file' as const }))
                     : await api.get<typeof searchResults>(apiBasePath + '/search?' + new URLSearchParams({
                         q, hidden:String(showHidden), respectGitignore:String(!showIgnored)
                     }));
@@ -709,14 +717,14 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
         const failed: { path: string; error: string }[] = [];
         try {
-            for (const p of paths) {
+            await forEachSerial(paths, async p => {
                 try {
                     await api.post(`${apiBasePath}/delete`, { path: p });
                 } catch (err: any) {
                     failed.push({ path: p, error: err?.message ?? 'Delete failed.' });
                 }
                 setDeleteState((prev) => (prev ? { ...prev, pending: prev.pending.filter((x) => x !== p) } : prev));
-            }
+            });
         } finally {
             setDeleteState(null);
             deletingRef.current = false;
@@ -831,12 +839,12 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
         const total = files.reduce((n,f) => n + f.size, 0);
         let completed = 0;
         try {
-            for (const file of files) {
+            await forEachSerial(files, async file => {
                 const params = new URLSearchParams({path: joinPath(dir,file.name), mode});
                 await uploadFile(apiBasePath + '/upload?' + params, file, loaded =>
                     setUploadProgress({loaded:completed + loaded, total, files:files.length}));
                 completed += file.size;
-            }
+            });
         } finally {
             setUploadProgress(null);
         }
@@ -1065,13 +1073,13 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
         let done = 0;
         let skipped = 0;
         let selfSkipped = 0;
-        for (const from of paths) {
+        await forEachSerial(paths, async from => {
 
-            if (cut && parentPath(from) === dir) { skipped++; continue; }
+            if (cut && parentPath(from) === dir) { skipped++; return; }
 
-            if (dir === from || dir.startsWith(from + '/')) { skipped++; selfSkipped++; continue; }
+            if (dir === from || dir.startsWith(from + '/')) { skipped++; selfSkipped++; return; }
             const action = actions.get(from) ?? 'keep';
-            if (action === 'skip') { skipped++; continue; }
+            if (action === 'skip') { skipped++; return; }
             if (cut) {
 
                 await api.post(`${apiBasePath}/move`, { from, to: dir, overwrite: action === 'replace' });
@@ -1079,7 +1087,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                 await api.post(`${apiBasePath}/copy`, { from, to: dir, overwrite: action === 'replace' });
             }
             done++;
-        }
+        });
         if (done > 0) {
             toast.success(`${done} item(s) ${cut ? 'moved' : 'copied'}.`);
             if (cut) {
@@ -1183,6 +1191,16 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
         return () => document.removeEventListener('mousedown', onDown);
     }, []);
 
+    const keyHandlersRef = useCommittedRef({
+        selectOnly,
+        copyPaths,
+        pasteTarget,
+        pasteInto,
+        deleteSelected,
+        startRename,
+        readOnly,
+        onFocusChange,
+    });
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
 
@@ -1192,48 +1210,49 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
             if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
             if (confirmDelete || renaming || newFolderIn !== null || newFileIn !== null) return;
             const mod = e.ctrlKey || e.metaKey;
+            const h = keyHandlersRef.current;
             if (mod && e.key.toLowerCase() === 'a') {
 
                 e.preventDefault();
                 const entries = childrenMap.get('') ?? [];
-                selectOnly(entries.map((en) => joinPath('', en.name)));
+                h.selectOnly(entries.map((en) => joinPath('', en.name)));
             } else if (mod && e.key.toLowerCase() === 'c') {
                 if (!selectedPaths.length) return;
                 e.preventDefault();
-                copyPaths(selectedPaths, false);
+                h.copyPaths(selectedPaths, false);
 
                 const copyPathsForChat = selectedPaths;
                 setTimeout(() => {
                     writeOsClipboard(buildExplorerClipboardText(copyPathsForChat));
                 }, 0);
             } else if (mod && e.key.toLowerCase() === 'x') {
-                if (readOnly || !selectedPaths.length) return;
+                if (h.readOnly || !selectedPaths.length) return;
                 e.preventDefault();
-                copyPaths(selectedPaths, true);
+                h.copyPaths(selectedPaths, true);
             } else if (mod && e.key.toLowerCase() === 'v') {
-                if (readOnly || !clipboard) return;
+                if (h.readOnly || !clipboard) return;
                 e.preventDefault();
-                const pasteDir = pasteTarget();
-                if (pasteDir !== null) void pasteInto(pasteDir);
+                const pasteDir = h.pasteTarget();
+                if (pasteDir !== null) void h.pasteInto(pasteDir);
             } else if (e.key === 'Delete') {
-                if (readOnly || !selectedPaths.length) return;
+                if (h.readOnly || !selectedPaths.length) return;
                 e.preventDefault();
-                void deleteSelected();
+                void h.deleteSelected();
             } else if (e.key === 'F2') {
 
-                if (readOnly || selectedPaths.length !== 1) return;
+                if (h.readOnly || selectedPaths.length !== 1) return;
                 e.preventDefault();
                 const only = selectedPaths[0]!;
-                startRename(only, only.split('/').pop() ?? only);
+                h.startRename(only, only.split('/').pop() ?? only);
             } else if (e.key === 'Escape') {
                 if (clipboard) setClipboard(null);
-                else if (selectedPaths.length) { setSelectedPaths([]); onFocusChange?.(null); }
+                else if (selectedPaths.length) { setSelectedPaths([]); h.onFocusChange?.(null); }
             }
         };
         document.addEventListener('keydown', onKey);
         return () => document.removeEventListener('keydown', onKey);
 
-    }, [focused, selectedPaths, clipboard, confirmDelete, renaming, newFolderIn, newFileIn, childrenMap, apiBasePath, notConnected]);
+    }, [focused, selectedPaths, clipboard, confirmDelete, renaming, newFolderIn, newFileIn, childrenMap, apiBasePath, notConnected, keyHandlersRef]);
 
     const renderDir = (dir: string, depth: number): React.ReactNode => {
         const entries = childrenMap.get(dir);
@@ -1259,7 +1278,6 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                             key={rel}
                             data-tree-row={rel}
                             title={rel}
-                            ref={rel === revealPendingRef.current ? scrollToRevealRef : undefined}
                             {...(isDir
                                 ? {
                                     onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
@@ -1488,7 +1506,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                     {!readOnly && (
                     <>
                     <button
-                        onClick={triggerUpload.bind(null, '')}
+                        onClick={() => triggerUpload('')}
                         title={notConnected ? 'Connect to upload' : 'Upload files'}
                         disabled={notConnected}
                         className="flex items-center justify-center w-6 h-6 rounded-md bg-transparent border-0 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-[var(--text-muted)] disabled:hover:bg-transparent"
@@ -1786,6 +1804,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                     {/* Multi-select aware: when several items are selected and
                         the right-click hit one of them, act on the WHOLE
                         selection (File Manager parity). */}
+                    {/* oxlint-disable-next-line react/refs -- context menu items only access refs inside click handlers */}
                     {(() => {
                         const hitSelected = ctxMenu.path !== null && selectedSet.has(ctxMenu.path);
                         const multi = hitSelected && selectedPaths.length > 1;

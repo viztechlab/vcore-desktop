@@ -42,6 +42,7 @@ export function PilotOverlay() {
     };
 
     overlays.addEventListener('message', ({ data }: MessageEvent<PilotOverlayCommand | 'ping'>) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument.
       if (data === 'ping') { overlays.postMessage('ready'); return; }
       const cmd = data;
       if (!cmd) return;
@@ -91,6 +92,7 @@ export function PilotOverlay() {
         scheduleAutoClear(cmd.ttlMs || 7000);
       }
     });
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument.
     overlays.postMessage('ready');
 
     return () => {

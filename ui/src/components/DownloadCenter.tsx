@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { reversedCopy } from '../lib/array-order';
+import { useSyncExternalStore } from 'react';
 import { CheckCircle2, Download, Loader2, X, XCircle } from 'lucide-react';
 import {
   getDownloadJobs,
@@ -43,14 +44,8 @@ function activePercent(job: DownloadJob): number | null {
  * bottom-right container so it shares the app-wide notification position.
  */
 export function DownloadCenter() {
-  const [jobs, setJobs] = useState<DownloadJob[]>(() => getDownloadJobs());
-
-  useEffect(() => {
-    setJobs(getDownloadJobs());
-    return subscribeDownloadCenter(() => setJobs(getDownloadJobs()));
-  }, []);
-
-  const visible = [...jobs].reverse().slice(0, 4);
+  const jobs = useSyncExternalStore(subscribeDownloadCenter, getDownloadJobs, getDownloadJobs);
+  const visible = reversedCopy(jobs).slice(0, 4);
   if (!visible.length) return null;
 
   return (

@@ -198,7 +198,9 @@ const EMOJI_GROUPS: EmojiGroup[] = [
 
 // Clean any accidental placeholder text tokens from the list above.
 const CLEAN_GROUPS: EmojiGroup[] = EMOJI_GROUPS.map((g) => ({
-  ...g,
+  id: g.id,
+  label: g.label,
+  icon: g.icon,
   items: Array.from(new Set(g.items.filter((s) => s.trim().length > 0 && !/^[a-z\s]+$/i.test(s)))),
 }));
 

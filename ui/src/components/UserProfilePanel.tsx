@@ -53,25 +53,28 @@ export function UserProfilePanel({ serverOnline, user, onUserUpdated, openStudio
   const [avatars, setAvatars] = useState<AvatarDto[]>([]);
   const [scene, setScene] = useState(user?.sceneAvatarId || '');
   useEffect(()=>{if(serverOnline)void vcoreApi.listAvatars().then(setAvatars).catch(()=>{});},[serverOnline]);
-  useEffect(()=>setScene(user?.sceneAvatarId||''),[user?.id,user?.sceneAvatarId]);
   const [avatarUrl, setAvatarUrl] = useState<string>('');
   const [cropSrc, setCropSrc] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!user) return;
-    setDisplayName(user.displayName || '');
-    setNickname(user.nickname || '');
-    setEmail(user.email || '');
-    setPhone(user.phone || '');
-    setBio(user.bio || '');
-    setPresenceMessage(user.presenceMessage || '');
-    setAvatarUrl(user.avatarUrl || '');
-    setError(null);
-    setSavedMsg(null);
-  }, [user?.id, user?.displayName, user?.nickname, user?.email, user?.phone, user?.bio, user?.presenceMessage, user?.avatarUrl]);
+  const [prevUser, setPrevUser] = useState(user);
+  if (prevUser !== user) {
+    setPrevUser(user);
+    setScene(user?.sceneAvatarId || '');
+    if (user) {
+      setDisplayName(user.displayName || '');
+      setNickname(user.nickname || '');
+      setEmail(user.email || '');
+      setPhone(user.phone || '');
+      setBio(user.bio || '');
+      setPresenceMessage(user.presenceMessage || '');
+      setAvatarUrl(user.avatarUrl || '');
+      setError(null);
+      setSavedMsg(null);
+    }
+  }
 
   if (!user) {
     return (

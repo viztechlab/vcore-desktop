@@ -80,14 +80,11 @@ export function PreviewPopout({ initialPayload }: { initialPayload: PreviewPopou
     };
   }, []);
 
-  useEffect(() => {
-    const name = path.split('/').pop() || 'Preview';
-    document.title = `${name} - VCORE Cowork`;
+  const popoutKey = `${path}|${t.kind}|${reloadKey}`;
+  const [prevPopoutKey, setPrevPopoutKey] = useState(popoutKey);
+  if (prevPopoutKey !== popoutKey) {
+    setPrevPopoutKey(popoutKey);
     setMode(defaultMode(t));
-  }, [payload]);
-
-  useEffect(() => {
-    let live = true;
     setLoading(true);
     setFailed(false);
     setError('');
@@ -95,6 +92,15 @@ export function PreviewPopout({ initialPayload }: { initialPayload: PreviewPopou
     setMediaError(false);
     setUrl('');
     setText('');
+  }
+
+  useEffect(() => {
+    const name = path.split('/').pop() || 'Preview';
+    document.title = `${name} - VCORE Cowork`;
+  }, [path]);
+
+  useEffect(() => {
+    let live = true;
 
     async function load() {
       if (t.kind === 'tool-diff') return t.patch;
@@ -135,7 +141,7 @@ export function PreviewPopout({ initialPayload }: { initialPayload: PreviewPopou
     return () => {
       live = false;
     };
-  }, [payload, reloadKey]);
+  }, [t, path, threadId, office, media, html, reloadKey]);
 
   async function download() {
     try {
@@ -239,6 +245,7 @@ export function PreviewPopout({ initialPayload }: { initialPayload: PreviewPopou
       <audio src={url} controls onError={() => setMediaError(true)} className="w-full max-w-xl" />
     </div>
   ) : pdf ? (
+    // oxlint-disable-next-line react/iframe-missing-sandbox -- WebView2 built-in PDF viewer requires unsandboxed plugin rendering.
     <iframe title={path} src={url} className="flex-1 border-0 bg-white" />
   ) : (markdown || html) && mode === 'view' ? (
     rendered

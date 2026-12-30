@@ -1,3 +1,4 @@
+import { useClock } from '../lib/use-clock';
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Trash2, Users, X } from 'lucide-react';
 import type { MessageDto } from '../lib/api';
@@ -44,9 +45,9 @@ export function DeleteMessagesDialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
 
+  const now = useClock(isShared && messages.length > 0, 1000);
   const canDeleteForEveryone = useMemo(() => {
     if (!isShared || messages.length === 0) return false;
-    const now = Date.now();
     return messages.every((m) => {
       if (m.senderType !== 'user') return false;
       if (m.metadataJson?.teamPeer === true) return false;
@@ -56,7 +57,7 @@ export function DeleteMessagesDialog({
       if (Number.isNaN(ts) || now - ts > DELETE_EVERYONE_WINDOW_MS) return false;
       return true;
     });
-  }, [currentUserId, isShared, messages]);
+  }, [currentUserId, isShared, messages, now]);
 
   const count = messages.length;
   const noun = count === 1 ? 'message' : `${count} messages`;

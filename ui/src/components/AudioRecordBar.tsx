@@ -23,6 +23,11 @@ interface AudioRecordBarProps {
 
 const WAVE_BAR_COUNT = 44;
 
+function makeClipFile(clip: CapturedWavResult): File {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(11, 19);
+  return new File([clip.blob], `voice-recording-${stamp}.wav`, { type: 'audio/wav' });
+}
+
 /**
  * Antigravity-style inline composer audio recorder:
  * - Real-time scrolling amplitude waveform bars + tabular timer
@@ -187,11 +192,6 @@ export function AudioRecordBar({
     void playVoiceCue('stop');
     onClose();
   }, [cleanupStreams, onClose]);
-
-  const makeClipFile = (clip: CapturedWavResult): File => {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(11, 19);
-    return new File([clip.blob], `voice-recording-${stamp}.wav`, { type: 'audio/wav' });
-  };
 
   const handleAttachRaw = useCallback(async () => {
     if (!onAttachAudio) return;

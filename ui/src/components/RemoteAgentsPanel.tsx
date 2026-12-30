@@ -208,8 +208,10 @@ export function RemoteAgentsPanel({
       // Poll /test briefly so the updated version appears automatically once the EXE finishes restarting.
       let finishedProbe: RemoteProbeResult | null = null;
       for (let attempt = 0; attempt < 24; attempt++) {
+        // oxlint-disable-next-line no-await-in-loop -- Sequential polling waits for the remote EXE restart.
         await new Promise((r) => setTimeout(r, 3000));
         try {
+          // oxlint-disable-next-line no-await-in-loop -- Sequential probe per polling attempt.
           const probe = await vcoreApi.testRemoteWorkspace(ws.id);
           if (probe.ok) {
             setProbeMap((p) => ({ ...p, [ws.id]: probe }));

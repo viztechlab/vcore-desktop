@@ -3,6 +3,7 @@ import {
   Play, Plus, RefreshCw, Terminal, Trash2, UserRound, Workflow as WorkflowIcon, X, Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { sortedCopy } from '../lib/array-order';
 import { createPortal } from 'react-dom';
 import {
   AssistantDto, AutomationAction, AutomationDto, AutomationRunDto, AutomationTrigger,
@@ -418,6 +419,7 @@ export function AutomationModal({
   // Hydrate form whenever the modal opens or editing/initialThreadId changes
   useEffect(() => {
     if (!open) return;
+    const hydrateTimer = window.setTimeout(() => {
     if (editing) {
       setName(editing.name);
       const tt = triggerType(editing);
@@ -500,6 +502,8 @@ export function AutomationModal({
       setExpiresAt('');
       setTimeoutSecs('');
     }
+    }, 0);
+    return () => window.clearTimeout(hydrateTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, initialThreadId]);
 
@@ -610,7 +614,7 @@ export function AutomationModal({
         return prev.length > 1 ? prev.filter((d) => d !== cronNum) : prev;
       }
       const order = WEEKDAYS.map((w) => w.cron);
-      return [...prev, cronNum].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      return sortedCopy([...prev, cronNum], (a, b) => order.indexOf(a) - order.indexOf(b));
     });
   }
 

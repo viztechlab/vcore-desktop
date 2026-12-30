@@ -420,8 +420,10 @@ fn spawn_hidden_powershell(script_path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
-    std::process::Command::new("powershell.exe")
-        .args([
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let make_cmd = |flags: u32| {
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args([
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
@@ -430,8 +432,14 @@ fn spawn_hidden_powershell(script_path: &Path) -> Result<(), String> {
             "-File",
         ])
         .arg(script_path)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .creation_flags(flags);
+        cmd
+    };
+    // Break away from VCORE's `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job so the
+    // update helper is NOT killed the instant `vcore-cowork-desktop.exe` exits.
+    make_cmd(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
+        .or_else(|_| make_cmd(CREATE_NO_WINDOW | DETACHED_PROCESS).spawn())
         .map_err(|e| format!("Failed to launch update helper: {e}"))?;
     Ok(())
 }
@@ -444,21 +452,30 @@ fn spawn_installer_apply_helper(
     pid: u32,
 ) -> Result<(), String> {
     let script_path = work_dir.join("apply-installer-update.ps1");
+    let log_path = std::env::temp_dir().join("vcore-update.log");
     let script = format!(
-        "$ErrorActionPreference = 'SilentlyContinue'\r\n\
+        "$ErrorActionPreference = 'Continue'\r\n\
+         $log = '{log}'\r\n\
+         function Log($m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $m) -ErrorAction SilentlyContinue }}\r\n\
+         Log 'Installer update helper started (pid={pid})'\r\n\
          $oldPid = {pid}\r\n\
          for ($i = 0; $i -lt 60; $i++) {{\r\n\
            if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}\r\n\
            Start-Sleep -Milliseconds 500\r\n\
          }}\r\n\
-         $setup = '{setup}'\r\n\
-         $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru\r\n\
          Start-Sleep -Milliseconds 500\r\n\
+         $setup = '{setup}'\r\n\
+         Log ('Running silent installer: ' + $setup)\r\n\
+         $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru\r\n\
+         Log ('Installer exited with code ' + $p.ExitCode)\r\n\
+         Start-Sleep -Milliseconds 600\r\n\
          $exe = '{exe}'\r\n\
          if (Test-Path -LiteralPath $exe) {{\r\n\
+           Log ('Relaunching ' + $exe)\r\n\
            Start-Process -FilePath $exe\r\n\
          }}\r\n\
          Remove-Item -LiteralPath '{work}' -Recurse -Force -ErrorAction SilentlyContinue\r\n",
+        log = ps_single_quote(&log_path),
         pid = pid,
         setup = ps_single_quote(setup_exe),
         exe = ps_single_quote(current_exe),
@@ -481,45 +498,63 @@ fn spawn_portable_apply_helper(
         .ok_or_else(|| "Cannot determine portable app directory.".to_string())?;
     let extract_dir = work_dir.join("extract");
     let script_path = work_dir.join("apply-portable-update.ps1");
+    let log_path = std::env::temp_dir().join("vcore-update.log");
     let script = format!(
         "$ErrorActionPreference = 'Stop'\r\n\
-         $oldPid = {pid}\r\n\
-         for ($i = 0; $i -lt 60; $i++) {{\r\n\
-           if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}\r\n\
+         $log = '{log}'\r\n\
+         function Log($m) {{ Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $m) -ErrorAction SilentlyContinue }}\r\n\
+         try {{\r\n\
+           Log 'Portable update helper started (pid={pid})'\r\n\
+           $oldPid = {pid}\r\n\
+           for ($i = 0; $i -lt 60; $i++) {{\r\n\
+             if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}\r\n\
+             Start-Sleep -Milliseconds 500\r\n\
+           }}\r\n\
+           $appDir = '{app_dir}'\r\n\
+           Get-Process -Name 'opencode-cli','whisper-server' -ErrorAction SilentlyContinue |\r\n\
+             Where-Object {{ $_.Path -and $_.Path.ToLower().StartsWith($appDir.ToLower()) }} |\r\n\
+             Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
            Start-Sleep -Milliseconds 500\r\n\
-         }}\r\n\
-         $appDir = '{app_dir}'\r\n\
-         Get-Process -Name 'opencode-cli','whisper-server' -ErrorAction SilentlyContinue |\r\n\
-           Where-Object {{ $_.Path -and $_.Path.ToLower().StartsWith($appDir.ToLower()) }} |\r\n\
-           Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
-         Start-Sleep -Milliseconds 400\r\n\
-         $extractDir = '{extract_dir}'\r\n\
-         New-Item -ItemType Directory -Force -Path $extractDir | Out-Null\r\n\
-         & tar.exe -xf '{zip_path}' -C $extractDir\r\n\
-         if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}\r\n\
-         $srcRoot = $extractDir\r\n\
-         $exeDirect = Join-Path $extractDir 'vcore-cowork-desktop.exe'\r\n\
-         if (-not (Test-Path -LiteralPath $exeDirect)) {{\r\n\
-           $found = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1\r\n\
-           if ($found) {{ $srcRoot = $found.FullName }}\r\n\
-         }}\r\n\
-         foreach ($f in @('vcore-cowork-desktop.exe', 'WebView2Loader.dll', 'portable.flag')) {{\r\n\
-           $s = Join-Path $srcRoot $f\r\n\
-           if (Test-Path -LiteralPath $s) {{\r\n\
-             Copy-Item -LiteralPath $s -Destination (Join-Path $appDir $f) -Force\r\n\
+           $extractDir = '{extract_dir}'\r\n\
+           New-Item -ItemType Directory -Force -Path $extractDir | Out-Null\r\n\
+           Log 'Extracting portable archive...'\r\n\
+           & tar.exe -xf '{zip_path}' -C $extractDir\r\n\
+           if ($LASTEXITCODE -ne 0) {{ throw ('tar.exe failed with exit ' + $LASTEXITCODE) }}\r\n\
+           $srcRoot = $extractDir\r\n\
+           $exeDirect = Join-Path $extractDir 'vcore-cowork-desktop.exe'\r\n\
+           if (-not (Test-Path -LiteralPath $exeDirect)) {{\r\n\
+             $found = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1\r\n\
+             if ($found) {{ $srcRoot = $found.FullName }}\r\n\
            }}\r\n\
-         }}\r\n\
-         foreach ($d in @('artifact-node', 'opencode-cli', 'artifacts', 'agent-modules', 'remote-workspace-builder')) {{\r\n\
-           $s = Join-Path $srcRoot $d\r\n\
-           if (Test-Path -LiteralPath $s) {{\r\n\
-             & robocopy $s (Join-Path $appDir $d) /E /PURGE /NFL /NDL /NJH /NJS /NP /R:3 /W:1 | Out-Null\r\n\
+           Log ('Replacing files from ' + $srcRoot + ' into ' + $appDir)\r\n\
+           foreach ($f in @('vcore-cowork-desktop.exe', 'WebView2Loader.dll', 'portable.flag')) {{\r\n\
+             $s = Join-Path $srcRoot $f\r\n\
+             if (Test-Path -LiteralPath $s) {{\r\n\
+               $dst = Join-Path $appDir $f\r\n\
+               for ($try = 0; $try -lt 10; $try++) {{\r\n\
+                 try {{ Copy-Item -LiteralPath $s -Destination $dst -Force; break }}\r\n\
+                 catch {{ if ($try -eq 9) {{ throw }}; Start-Sleep -Milliseconds 500 }}\r\n\
+               }}\r\n\
+             }}\r\n\
            }}\r\n\
-         }}\r\n\
-         $exe = Join-Path $appDir 'vcore-cowork-desktop.exe'\r\n\
-         if (Test-Path -LiteralPath $exe) {{\r\n\
-           Start-Process -FilePath $exe -WorkingDirectory $appDir\r\n\
-         }}\r\n\
-         Remove-Item -LiteralPath '{work}' -Recurse -Force -ErrorAction SilentlyContinue\r\n",
+           foreach ($d in @('artifact-node', 'opencode-cli', 'artifacts', 'agent-modules', 'remote-workspace-builder')) {{\r\n\
+             $s = Join-Path $srcRoot $d\r\n\
+             if (Test-Path -LiteralPath $s) {{\r\n\
+               & robocopy $s (Join-Path $appDir $d) /E /PURGE /NFL /NDL /NJH /NJS /NP /R:3 /W:1 | Out-Null\r\n\
+               if ($LASTEXITCODE -ge 8) {{ throw ('robocopy failed for ' + $d + ' exit ' + $LASTEXITCODE) }}\r\n\
+             }}\r\n\
+           }}\r\n\
+           $exe = Join-Path $appDir 'vcore-cowork-desktop.exe'\r\n\
+           if (Test-Path -LiteralPath $exe) {{\r\n\
+             Log ('Relaunching ' + $exe)\r\n\
+             Start-Process -FilePath $exe -WorkingDirectory $appDir\r\n\
+           }}\r\n\
+           Remove-Item -LiteralPath '{work}' -Recurse -Force -ErrorAction SilentlyContinue\r\n\
+           Log 'Portable update completed successfully.'\r\n\
+         }} catch {{\r\n\
+           Log ('ERROR: ' + $_.Exception.Message)\r\n\
+         }}\r\n",
+        log = ps_single_quote(&log_path),
         pid = pid,
         app_dir = ps_single_quote(app_dir),
         extract_dir = ps_single_quote(&extract_dir),

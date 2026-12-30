@@ -67,6 +67,10 @@ const STARTER_PROMPTS = [
   'Open studio for 8 desks with cafe & lounge',
 ];
 
+function setThreadProvider(thread: Props['thread'], provider: string) {
+  thread.provider = provider;
+}
+
 export default function AreaDesignChat({ thread, base, plan, apply, close }: Props) {
   const [draft, setDraft] = useState<Preview>(() => preview(thread));
   const [error, setError] = useState('');
@@ -112,7 +116,7 @@ export default function AreaDesignChat({ thread, base, plan, apply, close }: Pro
     }
     const controller = new AbortController();
     abort.current = controller;
-    thread.provider = provider;
+    setThreadProvider(thread, provider);
     working(true);
     setError('');
     show('Planning');
@@ -290,8 +294,8 @@ export default function AreaDesignChat({ thread, base, plan, apply, close }: Pro
                     <strong>
                       {issueList.length} layout {issueList.length === 1 ? 'issue' : 'issues'}
                     </strong>
-                    {issueList.slice(0, 2).map((msg, i) => (
-                      <span key={i}>{msg}</span>
+                    {issueList.slice(0, 2).map((msg) => (
+                      <span key={msg}>{msg}</span>
                     ))}
                   </div>
                 </div>
@@ -349,17 +353,25 @@ export default function AreaDesignChat({ thread, base, plan, apply, close }: Pro
                   Describe your ideal workspace. Include the number of desks, layout and atmosphere.
                 </p>
               )}
-              {thread.messages.map((m, i) => (
-                <div
-                  key={i}
-                  className={
-                    'whitespace-pre-wrap break-words rounded-xl p-3 ' +
-                    (m.role === 'user' ? 'ml-6 bg-[var(--accent-soft)]' : 'mr-6 bg-[var(--surface-muted)]')
-                  }
-                >
-                  {m.content.split('\n![Reference](')[0]}
-                </div>
-              ))}
+              {(() => {
+                const seen = new Map<string, number>();
+                return thread.messages.map((m) => {
+                  const sig = `${m.role}:${m.content.slice(0, 64)}:${m.content.length}`;
+                  const count = (seen.get(sig) ?? 0) + 1;
+                  seen.set(sig, count);
+                  return (
+                    <div
+                      key={`${sig}:${count}`}
+                      className={
+                        'whitespace-pre-wrap break-words rounded-xl p-3 ' +
+                        (m.role === 'user' ? 'ml-6 bg-[var(--accent-soft)]' : 'mr-6 bg-[var(--surface-muted)]')
+                      }
+                    >
+                      {m.content.split('\n![Reference](')[0]}
+                    </div>
+                  );
+                });
+              })()}
               {busy && <div className="animate-pulse text-[var(--accent)]">{activity}...</div>}
               <div ref={bottom} />
             </div>

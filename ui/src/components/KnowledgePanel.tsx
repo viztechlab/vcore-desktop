@@ -97,7 +97,8 @@ export function KnowledgePanel({
   }, [threadId]);
 
   useEffect(() => {
-    void loadAll();
+    const t = window.setTimeout(() => { void loadAll(); }, 0);
+    return () => window.clearTimeout(t);
   }, [loadAll, refreshKey]);
 
   const q = search.trim().toLowerCase();
@@ -115,18 +116,22 @@ export function KnowledgePanel({
   );
 
   // Panel-wide search auto-jump (Cowork Web parity)
-  useEffect(() => {
-    if (!q) return;
-    const countMap: Record<TabId, number> = {
-      notes: filteredNotes.length,
-      todos: filteredTodos.length,
-      plans: filteredPlans.length,
-    };
-    if (countMap[tab] === 0) {
-      const firstHit = (['notes', 'todos', 'plans'] as TabId[]).find((t) => countMap[t] > 0);
-      if (firstHit) setTab(firstHit);
+  const autoJumpKey = `${q}|${tab}|${filteredNotes.length}|${filteredTodos.length}|${filteredPlans.length}`;
+  const [prevAutoJumpKey, setPrevAutoJumpKey] = useState(autoJumpKey);
+  if (prevAutoJumpKey !== autoJumpKey) {
+    setPrevAutoJumpKey(autoJumpKey);
+    if (q) {
+      const countMap: Record<TabId, number> = {
+        notes: filteredNotes.length,
+        todos: filteredTodos.length,
+        plans: filteredPlans.length,
+      };
+      if (countMap[tab] === 0) {
+        const firstHit = (['notes', 'todos', 'plans'] as TabId[]).find((t) => countMap[t] > 0);
+        if (firstHit) setTab(firstHit);
+      }
     }
-  }, [q, tab, filteredNotes.length, filteredTodos.length, filteredPlans.length]);
+  }
 
   const addNote = async () => {
     if (!threadId || !newNote.trim()) return;

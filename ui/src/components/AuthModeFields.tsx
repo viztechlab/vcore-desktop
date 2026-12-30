@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { LogIn, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import {
   AuthMode,
@@ -79,13 +79,15 @@ export function AuthModeFields({
   const [attemptAccount, setAttemptAccount] = useState<string | null>(null);
   const [attemptExpiry, setAttemptExpiry] = useState<string | null>(null);
 
-  useEffect(() => {
-    // A new provider or a cleared attempt resets the draft-only connected info.
+  const oauthResetKey = `${oauthAttemptId ?? ''}|${providerType}`;
+  const [prevOauthResetKey, setPrevOauthResetKey] = useState(oauthResetKey);
+  if (prevOauthResetKey !== oauthResetKey) {
+    setPrevOauthResetKey(oauthResetKey);
     if (!oauthAttemptId) {
       setAttemptAccount(null);
       setAttemptExpiry(null);
     }
-  }, [oauthAttemptId, providerType]);
+  }
 
   const connected = Boolean(oauthAttemptId || hasExistingOAuth);
   const accountLabel = attemptAccount || oauthAccount || null;

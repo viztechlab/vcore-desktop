@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { lastPathSegment } from '../lib/path-segment';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../lib/ui-state';
@@ -300,6 +301,14 @@ function kindOf(t: ThreadDto): ThreadKind {
   return 'ai';
 }
 
+const sidebarPlusBtn = (title: string, onClick: () => void) => (
+  <MiniActionButton title={title} onClick={onClick}>
+    <Plus className="w-3.5 h-3.5" />
+  </MiniActionButton>
+);
+
+const pathBaseName = (p: string) => p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || p;
+
 export function SessionSidebar({
   width,
   threads,
@@ -453,11 +462,13 @@ export function SessionSidebar({
   const footerRef = useRef<HTMLDivElement | null>(null);
   const profilePopupRef = useRef<HTMLDivElement | null>(null);
   const [profilePopupPos, setProfilePopupPos] = useState<{ left: number; bottom: number } | null>(null);
+  const [prevProfileOpen, setPrevProfileOpen] = useState(profileOpen);
+  if (prevProfileOpen !== profileOpen) {
+    setPrevProfileOpen(profileOpen);
+    if (!profileOpen) setProfilePopupPos(null);
+  }
   useLayoutEffect(() => {
-    if (!profileOpen) {
-      setProfilePopupPos(null);
-      return;
-    }
+    if (!profileOpen) return;
     const place = () => {
       const footer = footerRef.current;
       if (!footer) return;
@@ -469,9 +480,12 @@ export function SessionSidebar({
         prev && prev.left === left && prev.bottom === bottom ? prev : { left, bottom }
       );
     };
-    place();
+    const raf = window.requestAnimationFrame(place);
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', place);
+    };
   }, [profileOpen]);
   useEffect(() => {
     if (!profileOpen && !statusMenuOpen) return;
@@ -526,9 +540,11 @@ export function SessionSidebar({
   const [editingRoom, setEditingRoom] = useState<SidebarRoom | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
+  const [prevDialog, setPrevDialog] = useState(dialog);
+  if (prevDialog !== dialog) {
+    setPrevDialog(dialog);
     if (!dialog || dialog.kind !== 'project') setProjectFolderPicker(false);
-  }, [dialog]);
+  }
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
@@ -548,21 +564,18 @@ export function SessionSidebar({
     return hay.includes(q);
   }
 
-  function activityOf(t: ThreadDto): number {
-    const raw = sortBy === 'created' ? t.createdAt : (t.lastMessageAt ?? t.createdAt);
-    const ms = raw ? Date.parse(raw) : NaN;
-    return Number.isFinite(ms) ? ms : 0;
-  }
-
   const orderedThreads = useMemo(
-    () => [...threads].sort((a, b) => {
+    () => sortedCopy(threads, (a, b) => {
       if (sortBy === 'title') {
         return (a.title || '').localeCompare(b.title || '') || a.id.localeCompare(b.id);
       }
-      const diff = activityOf(b) - activityOf(a);
+      const rawA = sortBy === 'created' ? a.createdAt : (a.lastMessageAt ?? a.createdAt);
+      const rawB = sortBy === 'created' ? b.createdAt : (b.lastMessageAt ?? b.createdAt);
+      const msA = rawA ? Date.parse(rawA) : NaN;
+      const msB = rawB ? Date.parse(rawB) : NaN;
+      const diff = (Number.isFinite(msB) ? msB : 0) - (Number.isFinite(msA) ? msA : 0);
       return diff !== 0 ? diff : a.id.localeCompare(b.id);
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [threads, sortBy],
   );
 
@@ -1487,11 +1500,7 @@ export function SessionSidebar({
   }
 
   const sectionIcon = 'w-3.5 h-3.5 shrink-0';
-  const plusBtn = (title: string, onClick: () => void) => (
-    <MiniActionButton title={title} onClick={onClick}>
-      <Plus className="w-3.5 h-3.5" />
-    </MiniActionButton>
-  );
+  const plusBtn = sidebarPlusBtn;
 
   const currentUserInitial = (currentUser?.displayName || currentUser?.username || 'U')[0].toUpperCase();
 
@@ -1971,6 +1980,7 @@ export function SessionSidebar({
                       No projects yet.
                     </p>
                   ) : (
+                    // oxlint-disable-next-line react/refs -- dragHandle only writes projectSectionRefs inside ref/pointer callbacks
                     projects.map((p) => {
                       const pIcon = p.iconUrlOverride || p.iconUrl;
                       return renderThreadSection({
@@ -2662,6 +2672,7 @@ export function SessionSidebar({
         (() => {
           const r = roomMenu.room;
           const caps = roomMenuCapabilities(r);
+          // oxlint-disable-next-line unicorn/consistent-function-scoping -- Closes room menu state inside portal render.
           const close = () => setRoomMenu(null);
           return createPortal(
             <div
@@ -2823,7 +2834,7 @@ export function SessionSidebar({
               {dialog.kind === 'project' && (() => {
                 const folders = dialog.workspaceFolders ?? [];
                 const activeDefault = dialog.workspaceKey || folders[0] || '';
-                const baseName = (p: string) => p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || p;
+                const baseName = pathBaseName;
                 return (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">

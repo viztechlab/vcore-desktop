@@ -117,38 +117,42 @@ export function ProjectSettingsModal({
   }, [saving, folderPickerOpen, onClose]);
   const backdrop = useBackdropDismiss(closeSafe);
 
-  useEffect(() => {
-    if (!open) return;
-    if (project) {
-      const initialFolders = Array.from(
-        new Set(
-          [
-            ...(project.defaultWorkspaceKey ? [project.defaultWorkspaceKey] : []),
-            ...(project.workspaceFolders ?? []),
-          ].filter(Boolean),
-        ),
-      );
-      setName(project.name || '');
-      setColor(project.color || null);
-      setIconUrl(project.iconUrl || null);
-      setIconOverride(project.iconUrlOverride || null);
-      setPermMode(project.defaultPermissionMode || '');
-      setAssistantCode(project.defaultAssistantCode || '');
-      setFolders(initialFolders);
-      setDefaultWs(project.defaultWorkspaceKey || initialFolders[0] || '');
-    } else {
-      setName('');
-      setColor(null);
-      setIconUrl(null);
-      setIconOverride(null);
-      setPermMode('');
-      setAssistantCode('');
-      setFolders([]);
-      setDefaultWs('');
+  const modalKey = `${open ? 1 : 0}|${project?.id ?? ''}`;
+  const [prevModalKey, setPrevModalKey] = useState('');
+  if (prevModalKey !== modalKey) {
+    setPrevModalKey(modalKey);
+    if (open) {
+      if (project) {
+        const initialFolders = Array.from(
+          new Set(
+            [
+              ...(project.defaultWorkspaceKey ? [project.defaultWorkspaceKey] : []),
+              ...(project.workspaceFolders ?? []),
+            ].filter(Boolean),
+          ),
+        );
+        setName(project.name || '');
+        setColor(project.color || null);
+        setIconUrl(project.iconUrl || null);
+        setIconOverride(project.iconUrlOverride || null);
+        setPermMode(project.defaultPermissionMode || '');
+        setAssistantCode(project.defaultAssistantCode || '');
+        setFolders(initialFolders);
+        setDefaultWs(project.defaultWorkspaceKey || initialFolders[0] || '');
+      } else {
+        setName('');
+        setColor(null);
+        setIconUrl(null);
+        setIconOverride(null);
+        setPermMode('');
+        setAssistantCode('');
+        setFolders([]);
+        setDefaultWs('');
+      }
+      setError(null);
+      setDragOver(false);
     }
-    setError(null);
-    setDragOver(false);
-  }, [open, project]);
+  }
 
   useEffect(() => {
     if (!open) return;

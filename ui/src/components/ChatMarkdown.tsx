@@ -1,3 +1,4 @@
+import { escapedNames } from '../lib/escaped-names';
 import { lastPathSegment } from '../lib/path-segment';
 import { memo, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -108,10 +109,6 @@ const KNOWN_FILE_BASENAMES = new Set([
   '.npmrc', 'artisan', 'procfile',
 ]);
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function unescapeToken(value: string): string {
   // Windows drive paths like `D:\test-vcore.txt` or `C:\Projects\foo\bar.ts`
   // use `\` as a path separator, never as a markdown escape character.
@@ -212,10 +209,7 @@ function prepareMentions(text: string, mentions?: string[], channels?: string[])
   if (!hasIdTokens && (!mentions || mentions.length === 0) && !hasChannels && !hasSlash && !text.match(FILE_TOKEN_RE)) {
     return text;
   }
-  const sorted = [...new Set(mentions ?? [])]
-    .filter((n) => n && n.trim())
-    .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp);
+  const sorted = escapedNames(new Set((mentions ?? []).filter((name) => name?.trim())));
   const pattern =
     sorted.length > 0
       ? new RegExp(
@@ -223,10 +217,7 @@ function prepareMentions(text: string, mentions?: string[], channels?: string[])
           'gi'
         )
       : null;
-  const sortedChannels = [...new Set(channels ?? [])]
-    .filter((n) => n && n.trim())
-    .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp);
+  const sortedChannels = escapedNames(new Set((channels ?? []).filter((name) => name?.trim())));
   const channelPattern =
     sortedChannels.length > 0
       ? new RegExp(
@@ -405,12 +396,13 @@ function toTsv({ headers, rows }: { headers: string[]; rows: string[][] }): stri
   return [headers, ...rows].map((row) => row.map((v) => v.replace(/\t/g, ' ')).join('\t')).join('\n');
 }
 
+const escapeMdCell = (v: string) => v.replace(/\|/g, '\\|').replace(/\n/g, '<br>');
+
 function toMarkdown({ headers, rows }: { headers: string[]; rows: string[][] }): string {
   if (!headers.length) return '';
-  const esc = (v: string) => v.replace(/\|/g, '\\|').replace(/\n/g, '<br>');
-  const head = `| ${headers.map(esc).join(' | ')} |`;
+  const head = `| ${headers.map(escapeMdCell).join(' | ')} |`;
   const sep = `| ${headers.map(() => '---').join(' | ')} |`;
-  const body = rows.map((row) => `| ${row.map(esc).join(' | ')} |`).join('\n');
+  const body = rows.map((row) => `| ${row.map(escapeMdCell).join(' | ')} |`).join('\n');
   return `${head}\n${sep}\n${body}`;
 }
 
@@ -583,9 +575,18 @@ function fileContextProps(
   };
 }
 
-export const Markdown = memo(function Markdown({ content, onOpenFile, onOpenImage, onImageContextMenu, onFileContextMenu, rawBase, mentions, channels, onOpenChannel }: MarkdownProps) {
-  const components = useMemo(
-    () => ({
+function buildMarkdownComponents({
+  onOpenFile,
+  onOpenImage,
+  onImageContextMenu,
+  onFileContextMenu,
+  rawBase,
+  onOpenChannel,
+}: Pick<
+  MarkdownProps,
+  'onOpenFile' | 'onOpenImage' | 'onImageContextMenu' | 'onFileContextMenu' | 'rawBase' | 'onOpenChannel'
+>) {
+  return {
       code({ className, children, ...props }: any) {
         const raw = String(Array.isArray(children) ? children.join('') : children);
         if (!className && raw.length >= 4 && raw.startsWith(SLASH_MARK_START) && raw.endsWith(SLASH_MARK_END)) {
@@ -945,7 +946,20 @@ export const Markdown = memo(function Markdown({ content, onOpenFile, onOpenImag
           </td>
         );
       },
-    }),
+  };
+}
+
+export const Markdown = memo(function Markdown({ content, onOpenFile, onOpenImage, onImageContextMenu, onFileContextMenu, rawBase, mentions, channels, onOpenChannel }: MarkdownProps) {
+  const components = useMemo(
+    () =>
+      buildMarkdownComponents({
+        onOpenFile,
+        onOpenImage,
+        onImageContextMenu,
+        onFileContextMenu,
+        rawBase,
+        onOpenChannel,
+      }),
     [onOpenFile, onOpenImage, onImageContextMenu, onFileContextMenu, rawBase, onOpenChannel]
   );
 
@@ -965,17 +979,22 @@ export const Markdown = memo(function Markdown({ content, onOpenFile, onOpenImag
     );
   }
 
+  const seenBlocks = new Map<string, number>();
   return (
     <div className="prose-cowork text-[13px] leading-relaxed">
-      {blocks.map((block, index) => (
-        <MarkdownBlock
-          key={index}
-          block={block}
-          mentions={mentions}
-          channels={channels}
-          components={components}
-        />
-      ))}
+      {blocks.map((block) => {
+        const count = (seenBlocks.get(block) ?? 0) + 1;
+        seenBlocks.set(block, count);
+        return (
+          <MarkdownBlock
+            key={`${count}:${block.slice(0, 64)}:${block.length}`}
+            block={block}
+            mentions={mentions}
+            channels={channels}
+            components={components}
+          />
+        );
+      })}
     </div>
   );
 });

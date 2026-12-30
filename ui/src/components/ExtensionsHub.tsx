@@ -1,3 +1,5 @@
+import { useKeyedState } from '../lib/use-keyed-state';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import {
   ArrowLeft, Blocks, Bot, CalendarClock, Copy, FolderOpen, Github, Globe, KeyRound, Loader2, MessageSquare, Pencil,
@@ -134,20 +136,20 @@ export function ExtensionsHub({
   const [tab, setTab] = useState<StudioTab>(
     launch ? 'rooms' : tabRequest?.tab ?? 'assistants',
   );
-  const [enteredLaunch, setEnteredLaunch] = useState<Launch | undefined>(launch);
-  useEffect(() => {
-    setEnteredLaunch(launch);
-  }, [launch]);
+  const [enteredLaunch, setEnteredLaunch] = useKeyedState<Launch | undefined>(launch, launch);
   const [inRoom, setInRoom] = useState(false);
-  useEffect(() => {
-    if (!tabRequest) return;
+  const [prevTabRequest, setPrevTabRequest] = useState(tabRequest);
+  if (tabRequest && prevTabRequest !== tabRequest) {
+    setPrevTabRequest(tabRequest);
     setTab(tabRequest.tab);
     if (tabRequest.tab === 'rooms') {
       // Sidebar "Open rooms list": leave any open room and land on the list.
       setEnteredLaunch(undefined);
       setInRoom(false);
-      onRoomActive?.(null);
     }
+  }
+  useEffect(() => {
+    if (tabRequest?.tab === 'rooms') onRoomActive?.(null);
   }, [tabRequest, onRoomActive]);
   const handleRoomChange = useCallback(
     (room: RoomActive | null) => {
@@ -274,9 +276,10 @@ export function ExtensionsHub({
     setToolsCatalog(tcat);
   }
 
+  const refreshAllRef = useCommittedRef(refreshAll);
   useEffect(() => {
-    refreshAll().catch(() => undefined);
-  }, [serverOnline]);
+    refreshAllRef.current().catch(() => undefined);
+  }, [serverOnline, refreshAllRef]);
 
   const sharedSet = useMemo(() => {
     const m = new Set<string>();

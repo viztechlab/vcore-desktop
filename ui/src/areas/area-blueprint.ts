@@ -429,14 +429,15 @@ export function drawing(input: unknown, previous?: Blueprint): Blueprint {
                 if (typeof s.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(s.color)) {
                     throw new Error(id + '.shapes[' + idx + '].color must be #RRGGBB.');
                 }
-                return {
+                const rect: { x: number; y: number; w: number; h: number; color: string; border?: true } = {
                     x: integer(s.x, 0, 127, id + '.shapes[' + idx + '].x'),
                     y: integer(s.y, -6, 95, id + '.shapes[' + idx + '].y'),
                     w: integer(s.w, 1, 128, id + '.shapes[' + idx + '].w'),
                     h: integer(s.h, 1, 96, id + '.shapes[' + idx + '].h'),
                     color: s.color,
-                    ...(s.border ? { border: true } : {}),
                 };
+                if (s.border) rect.border = true;
+                return rect;
             });
         }
         itemsById.set(id, next);
@@ -1117,8 +1118,8 @@ function expandBlueprint(bp: Blueprint, opts: PresetConvertOptions): Blueprint {
 
     const shiftX = Math.min(west, cols - bp.cols);
     const shiftY = Math.min(north, rows - bp.rows);
-    const newZones: BlueprintZone[] = (bp.zones ?? []).map(z => ({ ...z, x: z.x + shiftX, y: z.y + shiftY }));
-    const newElements: BlueprintItem[] = bp.elements.map(el => ({ ...el, x: el.x + shiftX, y: el.y + shiftY }));
+    const newZones: BlueprintZone[] = (bp.zones ?? []).map(z => Object.assign({}, z, { x: z.x + shiftX, y: z.y + shiftY }));
+    const newElements: BlueprintItem[] = bp.elements.map(el => Object.assign({}, el, { x: el.x + shiftX, y: el.y + shiftY }));
 
     const isClearTile = (tx: number, ty: number) => {
         for (const el of newElements) {
@@ -1148,7 +1149,7 @@ function expandBlueprint(bp: Blueprint, opts: PresetConvertOptions): Blueprint {
             if (ok) candidates.push(y);
         }
         if (!candidates.length) return Math.max(minY, Math.min(maxY - len, mid));
-        return candidates.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+        return candidates.reduce((best, pos) => Math.abs(pos - mid) < Math.abs(best - mid) ? pos : best);
     };
 
     const pickHorizontalDoorX = (adjY: number, minX: number, maxX: number, len: number) => {
@@ -1162,7 +1163,7 @@ function expandBlueprint(bp: Blueprint, opts: PresetConvertOptions): Blueprint {
             if (ok) candidates.push(x);
         }
         if (!candidates.length) return Math.max(minX, Math.min(maxX - len, mid));
-        return candidates.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+        return candidates.reduce((best, pos) => Math.abs(pos - mid) < Math.abs(best - mid) ? pos : best);
     };
 
     // When expanding outward, replace the old outer boundary along the expanded edge

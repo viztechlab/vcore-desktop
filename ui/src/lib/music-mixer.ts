@@ -78,7 +78,7 @@ export function useVoiceLane(track: MediaStreamTrack | undefined, mic:boolean, l
   },[track,mic,local]);
 }
 
-type Deck = { el:HTMLAudioElement; gain?:GainNode; nodes:AudioNode[]; stop:()=>void };
+type Deck = { el:HTMLAudioElement; cancelFade:()=>void; gain?:GainNode; nodes:AudioNode[]; stop:()=>void };
 export class MusicOutput {
   active?:Deck;
   tail?:Deck;
@@ -97,7 +97,8 @@ export class MusicOutput {
     const ctx=enableAudio();
     const nodes:AudioNode[]=[];
     let timer:number|undefined;
-    const deck:Deck={el,nodes,stop:()=>{
+    const deck:Deck={el,nodes,cancelFade:()=>el.removeEventListener('playing', startFade),stop:()=>{
+      deck.cancelFade();
       clearInterval(timer);
       nodes.forEach(n=>n.disconnect());
       el.pause();
@@ -139,7 +140,7 @@ export class MusicOutput {
     }
     this.active=deck;
     this.volume(this.level,this.silent);
-    el.onplaying=()=>{
+    const startFade = () => {
       if(!this.tail || !ctx || !deck.gain || !this.tail.gain || !mix.fade) return;
       const now=ctx.currentTime;
       deck.gain.gain.setValueAtTime(0,now);
@@ -149,8 +150,9 @@ export class MusicOutput {
       this.tail.gain.gain.linearRampToValueAtTime(0,now+mix.fade);
       clearTimeout(this.timeout);
       this.timeout=window.setTimeout(()=>this.clearTail(),mix.fade*1000+30);
-      el.onplaying=null;
+      deck.cancelFade();
     };
+    el.addEventListener('playing', startFade);
   }
   clearTail() {
     clearTimeout(this.timeout);
@@ -160,7 +162,7 @@ export class MusicOutput {
   release(fade:boolean) {
     this.clearTail();
     if (this.active) {
-      this.active.el.onplaying=null;
+      this.active.cancelFade();
       if(fade && mix.fade && this.active.gain && !this.active.el.paused) {
         this.tail=this.active;
         this.timeout=window.setTimeout(()=>this.clearTail(),3500);

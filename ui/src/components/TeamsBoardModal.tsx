@@ -1,3 +1,6 @@
+import { useClock } from '../lib/use-clock';
+import { useKeyedState } from '../lib/use-keyed-state';
+import { sortedCopy } from '../lib/array-order';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { Voice } from './Voice';
 import { useEffect, useMemo, useState } from 'react';
@@ -32,10 +35,7 @@ function initials(name: string) {
   return name.trim().slice(0, 2).toUpperCase() || '?';
 }
 function PersonAvatar({ name, src }: { name: string; src?: string | null }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
+  const [failed, setFailed] = useKeyedState(src, false);
   return (
     <span className="vc-people-avatar">
       {initials(name)}
@@ -58,9 +58,11 @@ export function useChannels(enabled: boolean, active: string | null, refresh: ()
   const current = useCommittedRef({ active, refresh });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
-  useEffect(() => {
-    if (active) setUnread((p) => ({ ...p, [active]: 0 }));
-  }, [active]);
+  const [prevActive, setPrevActive] = useState(active);
+  if (prevActive !== active) {
+    setPrevActive(active);
+    if (active && unread[active]) setUnread((p) => ({ ...p, [active]: 0 }));
+  }
   useEffect(() => {
     if (!enabled) return;
     let stop = false,
@@ -228,22 +230,34 @@ export function TeamsBoardModal(p: Props) {
       lock(false);
     }
   }
-  useEffect(() => {
+  const loadRef = useCommittedRef(load);
+  const performRef = useCommittedRef(perform);
+  const onCloseRef = useCommittedRef(p.onClose);
+  const modalResetKey = `${p.open ? 1 : 0}|${p.initialTeam ?? ''}`;
+  const [prevModalResetKey, setPrevModalResetKey] = useState('');
+  if (prevModalResetKey !== modalResetKey) {
+    setPrevModalResetKey(modalResetKey);
     if (p.open) {
       code('');
       setQuery('');
       set(undefined);
-      void perform(() => load(p.initialTeam ?? ''));
     }
-  }, [p.open, p.initialTeam]);
+  }
+  useEffect(() => {
+    if (!p.open) return;
+    const t = window.setTimeout(() => {
+      void performRef.current(() => loadRef.current(p.initialTeam ?? ''));
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [p.open, p.initialTeam, loadRef, performRef]);
   useEffect(() => {
     if (!p.open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') p.onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [p.open, p.onClose]);
+  }, [p.open, onCloseRef]);
   useEffect(() => {
     if (!p.open || !id || busy) return;
     let live = true;
@@ -304,6 +318,7 @@ export function TeamsBoardModal(p: Props) {
 
   const q = query.trim().toLowerCase();
 
+  const now = useClock(!!info, 5000);
   const userRows = useMemo(() => {
     if (!info) return [];
     const meId = p.currentUser?.id;
@@ -346,19 +361,19 @@ export function TeamsBoardModal(p: Props) {
       });
     }
 
-    const sortedMembers = [...info.members].sort((a, b) => {
+    const sortedMembers = sortedCopy(info.members, (a, b) => {
       const aOwner = Number(ownerMemberId === a.id);
       const bOwner = Number(ownerMemberId === b.id);
       if (bOwner !== aOwner) return bOwner - aOwner;
-      const aOnline = Number(Boolean(a.joined) && Date.now() - Date.parse(a.seen) < 20000);
-      const bOnline = Number(Boolean(b.joined) && Date.now() - Date.parse(b.seen) < 20000);
+      const aOnline = Number(Boolean(a.joined) && now - Date.parse(a.seen) < 20000);
+      const bOnline = Number(Boolean(b.joined) && now - Date.parse(b.seen) < 20000);
       if (bOnline !== aOnline) return bOnline - aOnline;
       return a.name.localeCompare(b.name);
     });
 
     for (const m of sortedMembers) {
       const isOwnerMember = ownerMemberId === m.id;
-      const online = Boolean(m.joined) && Date.now() - Date.parse(m.seen) < 20000;
+      const online = Boolean(m.joined) && now - Date.parse(m.seen) < 20000;
       const presenceText = !m.joined ? 'Invited' : online ? 'Online' : 'Offline';
       const perm = accessLabel(m);
       const matched = (p.users ?? []).find((u) => u.id === m.id) ?? userByName.get(m.name.toLowerCase());
@@ -381,7 +396,7 @@ export function TeamsBoardModal(p: Props) {
         (r.roleBadge ?? '').toLowerCase().includes(q) ||
         r.statusText.toLowerCase().includes(q),
     );
-  }, [info, userByName, p.users, p.currentUser, q]);
+  }, [info, userByName, p.users, p.currentUser, q, now]);
 
   const filteredSlots = useMemo(() => {
     if (!q) return slots;

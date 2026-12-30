@@ -37,6 +37,7 @@ export async function design(
   const tools = buildAreaTools(thread);
   const messages: Message[] = [...thread.messages, { role: 'user', content: prompt }];
   for (let round = 0; round < 16; round++) {
+    // oxlint-disable-next-line no-await-in-loop -- Multi-turn design loop feeds each round's tool output into the next.
     const response = await req<{ content: string; toolCalls: Call[] }>('/api/agent-visual/design', {
       method: 'POST',
       signal,

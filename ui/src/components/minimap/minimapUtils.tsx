@@ -89,17 +89,20 @@ export const renderHighlightedText = (
   const parts = snippet.split(re);
   if (parts.length <= 1) return snippet;
   const lowerKeyword = keyword.toLowerCase();
+  let offset = 0;
   return (
     <>
-      {parts.map((part, idx) =>
-        part.toLowerCase() === lowerKeyword ? (
-          <strong key={`${part}-${idx}`} className="font-extrabold text-[var(--text)]">
+      {parts.map((part) => {
+        const start = offset;
+        offset += part.length;
+        return part.toLowerCase() === lowerKeyword ? (
+          <strong key={start} className="font-extrabold text-[var(--text)]">
             {part}
           </strong>
         ) : (
-          <span key={`${part}-${idx}`}>{part}</span>
-        )
-      )}
+          <span key={start}>{part}</span>
+        );
+      })}
     </>
   );
 };

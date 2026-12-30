@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { sortedCopy } from '../lib/array-order';
 import {
   AlertCircle,
   ArrowLeft,
@@ -159,6 +160,17 @@ function Chip({ name, state }: { name: string; state: string }) {
   );
 }
 
+function findArtifactScrollParent(): HTMLElement | null {
+  const el = document.querySelector('.art-panel');
+  let cur = el?.parentElement || null;
+  while (cur && cur !== document.body) {
+    const style = getComputedStyle(cur);
+    if (/(auto|scroll)/.test(style.overflowY)) return cur;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 export function ArtifactsPanel({
   share,
   thread,
@@ -171,7 +183,7 @@ export function ArtifactsPanel({
   const [error, setError] = useState('');
   const [remotes, setRemotes] = useState<string[][]>([]);
   const [remote, setRemote] = useState('');
-  const remoteArgs = remote ? { threadId: remote, remote: true } : {};
+  const remoteArgs = useMemo(() => remote ? { threadId: remote, remote: true } : {}, [remote]);
   useEffect(() => {
     void call<string[][]>('remotes')
       .then(setRemotes)
@@ -210,19 +222,8 @@ export function ArtifactsPanel({
   const item = items.find((i) => i.slug === selected);
   const info = detail?.slug === selected ? detail : undefined;
 
-  const findScrollParent = () => {
-    const el = document.querySelector('.art-panel');
-    let cur = el?.parentElement || null;
-    while (cur && cur !== document.body) {
-      const style = getComputedStyle(cur);
-      if (/(auto|scroll)/.test(style.overflowY)) return cur;
-      cur = cur.parentElement;
-    }
-    return null;
-  };
-
   const openDetail = (slug: string) => {
-    const scroller = findScrollParent();
+    const scroller = findArtifactScrollParent();
     if (scroller && !selected) galleryScrollY.current = scroller.scrollTop;
     select(slug);
   };
@@ -230,7 +231,7 @@ export function ArtifactsPanel({
   const backToGallery = () => {
     select('');
     requestAnimationFrame(() => {
-      const scroller = findScrollParent();
+      const scroller = findArtifactScrollParent();
       if (scroller) scroller.scrollTop = galleryScrollY.current;
     });
   };
@@ -251,7 +252,7 @@ export function ArtifactsPanel({
         setVersions(v);
       }
     }
-  }, [selected, tab, remote]);
+  }, [selected, tab, remoteArgs]);
 
   useEffect(() => {
     void req<{ isAdmin: boolean }>('/api/auth/me')
@@ -264,9 +265,10 @@ export function ArtifactsPanel({
   useEffect(() => {
     writeStorage(sessionStorage, 'vcore.artifactQuery', query);
   }, [query]);
-  useEffect(() => {
-    writeStorage(localStorage, 'vcore.artifact', remote ? '' : selected);
-    writeStorage(sessionStorage, 'vcore.artifact', remote ? '' : selected);
+  const artResetKey = `${selected}|${remote ? 1 : 0}`;
+  const [prevArtResetKey, setPrevArtResetKey] = useState(artResetKey);
+  if (prevArtResetKey !== artResetKey) {
+    setPrevArtResetKey(artResetKey);
     setPreview(undefined);
     setOutput(null);
     setShowRawOutput(false);
@@ -274,11 +276,16 @@ export function ArtifactsPanel({
     setVersions([]);
     setError('');
     setResult('');
+  }
+  useEffect(() => {
+    writeStorage(localStorage, 'vcore.artifact', remote ? '' : selected);
+    writeStorage(sessionStorage, 'vcore.artifact', remote ? '' : selected);
   }, [selected, remote]);
   useEffect(() => {
+    const epochRef = epoch;
     void refresh().catch((e) => setError(message(e)));
     return () => {
-      epoch.current++;
+      epochRef.current++;
     };
   }, [refresh]);
 
@@ -435,20 +442,20 @@ export function ArtifactsPanel({
     }
   };
 
-  const filtered = items
-    .filter(
+  const filtered = sortedCopy(
+    items.filter(
       (i) =>
         !!i.archivedAt === (tab === 'Archived') &&
         (tab !== 'Recent' || i.lastOpened) &&
         (tab !== 'My Artifacts' || i.owner) &&
         (tab !== 'Shared with me' || !i.owner) &&
         [i.title, i.slug, i.alias, i.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
-    )
-    .sort((a, b) =>
+    ),
+    (a, b) =>
       tab === 'Recent'
         ? (b.lastOpened || 0) - (a.lastOpened || 0)
         : Number(pins.has(b.id)) - Number(pins.has(a.id)),
-    );
+  );
 
   const diagnosticPayload =
     error ||
@@ -856,8 +863,8 @@ export function ArtifactsPanel({
                     ) : (
                       <div className="space-y-1.5 max-h-72 overflow-auto">
                         {output.diagnostics.length ? (
-                          output.diagnostics.map((d, idx) => (
-                            <div key={idx} className="art-diag-row">
+                          output.diagnostics.map((d) => (
+                            <div key={`${d.file}:${d.line}:${d.column}:${d.code ?? ''}:${d.message}`} className="art-diag-row">
                               <AlertCircle size={13} className="shrink-0 mt-0.5 text-red-500" />
                               <div className="min-w-0 flex-1">
                                 <div className="font-mono text-[11px] art-muted">
@@ -887,8 +894,8 @@ export function ArtifactsPanel({
                               </tr>
                             </thead>
                             <tbody>
-                              {output.rows.map((row, rIdx) => (
-                                <tr key={rIdx}>
+                              {output.rows.map((row) => (
+                                <tr key={JSON.stringify(row)}>
                                   {Object.keys(output.rows[0]).map((col) => (
                                     <td key={col}>
                                       {row[col] === null || row[col] === undefined

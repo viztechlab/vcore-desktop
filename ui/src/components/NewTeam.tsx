@@ -1,3 +1,4 @@
+import { forEachSerial } from '../lib/serial';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -64,6 +65,40 @@ type Props = {
 
 const send = <T,>(url: string, payload: unknown) =>
   req<T>(url, { method: 'POST', body: JSON.stringify(payload) });
+
+function renderTeamCardItem(
+  label: string,
+  sub: string,
+  img: string | undefined,
+  key: string,
+  click: () => void,
+  disabled = false,
+  countBadge?: number,
+) {
+  return (
+    <button key={key} className="nt-card" onClick={click} disabled={disabled}>
+      <span
+        className="nt-face"
+        style={{
+          background: 'hsl(' + ((label.charCodeAt(0) * 41 + label.length * 53) % 360) + ' 67% 47%)',
+        }}
+      >
+        {label
+          .split(' ')
+          .slice(0, 2)
+          .map((n) => n[0])
+          .join('')}
+        {img && <img src={img} alt="" onError={(e) => (e.currentTarget.hidden = true)} />}
+      </span>
+      <span>
+        <b>{label}</b>
+        <small>{sub}</small>
+      </span>
+      {countBadge && countBadge > 0 ? <span className="nt-count-badge">{countBadge}×</span> : null}
+      <Plus size={16} />
+    </button>
+  );
+}
 
 export function NewTeam({
   threads,
@@ -154,9 +189,15 @@ export function NewTeam({
     );
   };
 
+  const editKey = isEdit && editThreadId ? editThreadId : '';
+  const [prevEditKey, setPrevEditKey] = useState('');
+  if (prevEditKey !== editKey) {
+    setPrevEditKey(editKey);
+    if (editKey && editInfo) hydrateFromInfo(editInfo as TeamChannelInfo & { ownerName?: string; ownerMemberId?: string | null });
+  }
+
   useEffect(() => {
     if (!isEdit || !editThreadId) return;
-    if (editInfo) hydrateFromInfo(editInfo as TeamChannelInfo & { ownerName?: string; ownerMemberId?: string | null });
     let cancelled = false;
     void send<TeamChannelInfo & { ownerName?: string; ownerMemberId?: string | null }>(
       `/api/channels/${editThreadId}/action`,
@@ -374,7 +415,7 @@ export function NewTeam({
 
         const failures: string[] = [];
         const newCodes: { name: string; code: string }[] = [];
-        for (const g of guests) {
+        await forEachSerial(guests, async g => {
           try {
             const r = await send<{ code?: string }>(`/api/channels/${editThreadId}/action`, {
               op: 'invite',
@@ -389,7 +430,7 @@ export function NewTeam({
           } catch (e) {
             failures.push(g.name + ' · ' + String(e));
           }
-        }
+        });
         onSaved?.();
         if (newCodes.length) {
           save(newCodes);
@@ -435,7 +476,7 @@ export function NewTeam({
       }
       const failures: string[] = [];
       const newCodes: { name: string; code: string }[] = [];
-      for (const g of guests) {
+      await forEachSerial(guests, async g => {
         try {
           const r = await send<{ code?: string }>('/api/channels/' + team.id + '/action', {
             op: 'invite',
@@ -450,7 +491,7 @@ export function NewTeam({
         } catch (e) {
           failures.push(g.name + ' · ' + String(e));
         }
-      }
+      });
       if (newCodes.length) {
         save(newCodes);
         finish(team.id);
@@ -466,39 +507,7 @@ export function NewTeam({
     }
   }
 
-  function item(
-    label: string,
-    sub: string,
-    img: string | undefined,
-    key: string,
-    click: () => void,
-    disabled = false,
-    countBadge?: number,
-  ) {
-    return (
-      <button key={key} className="nt-card" onClick={click} disabled={disabled}>
-        <span
-          className="nt-face"
-          style={{
-            background: 'hsl(' + ((label.charCodeAt(0) * 41 + label.length * 53) % 360) + ' 67% 47%)',
-          }}
-        >
-          {label
-            .split(' ')
-            .slice(0, 2)
-            .map((n) => n[0])
-            .join('')}
-          {img && <img src={img} alt="" onError={(e) => (e.currentTarget.hidden = true)} />}
-        </span>
-        <span>
-          <b>{label}</b>
-          <small>{sub}</small>
-        </span>
-        {countBadge && countBadge > 0 ? <span className="nt-count-badge">{countBadge}×</span> : null}
-        <Plus size={16} />
-      </button>
-    );
-  }
+  const item = renderTeamCardItem;
 
   const totalUsersCount = (isEdit ? 1 + existingMembers.length : 0) + guests.length;
   const canSubmit =

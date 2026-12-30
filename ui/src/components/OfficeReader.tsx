@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { useEffect, useRef, useState } from 'react';
 import type { WorkBook } from '@e965/xlsx';
+import { sortedCopy } from '../lib/array-order';
 
 type Slide = { lines: string[]; images: string[] };
 
@@ -8,9 +9,10 @@ async function slides(file: File) {
   const zip = await (await import('jszip')).default.loadAsync(file);
   const xml = async (path: string) =>
     new DOMParser().parseFromString((await zip.file(path)?.async('string')) || '<empty/>', 'application/xml');
-  const items = Object.keys(zip.files)
-    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const items = sortedCopy(
+    Object.keys(zip.files).filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p)),
+    (a, b) => a.localeCompare(b, 'en', { numeric: true }),
+  );
   if (!items.length) throw Error('No slides found');
   return Promise.all(
     items.map(async (path) => {
@@ -20,13 +22,17 @@ async function slides(file: File) {
         doc.getElementsByTagNameNS('*', 'p'),
         (p) => p.textContent?.trim() || '',
       ).filter(Boolean);
-      const images: string[] = [];
-      for (const node of Array.from(rel.getElementsByTagName('Relationship'))) {
-        const target = node.getAttribute('Target') ?? '';
-        if (!/^\.\.\/media\/[^/]+\.(png|jpe?g|gif|webp)$/i.test(target)) continue;
-        const data = await zip.file(target.replace('../', 'ppt/'))?.async('base64');
-        if (data) images.push('data:image/' + target.split('.').pop() + ';base64,' + data);
-      }
+      const mediaTargets = Array.from(rel.getElementsByTagName('Relationship'))
+        .map((node) => node.getAttribute('Target') ?? '')
+        .filter((target) => /^\.\.\/media\/[^/]+\.(png|jpe?g|gif|webp)$/i.test(target));
+      const images = (
+        await Promise.all(
+          mediaTargets.map(async (target) => {
+            const data = await zip.file(target.replace('../', 'ppt/'))?.async('base64');
+            return data ? 'data:image/' + target.split('.').pop() + ';base64,' + data : null;
+          }),
+        )
+      ).filter((img): img is string => img !== null);
       return { lines, images };
     }),
   );
@@ -154,22 +160,27 @@ export default function OfficeReader({ file }: { file: File }) {
           <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg)]">
             <table className="text-xs border-separate border-spacing-0 whitespace-pre">
               <tbody>
-                {rows.map((values, i) => (
-                  <tr key={i}>
-                    <th className="sticky left-0 px-2 bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-                      {page * 200 + i + 1}
-                    </th>
-                    {values.map((v, j) => (
-                      <td
-                        key={j}
-                        title={v}
-                        className="px-2 py-1 border-r border-b max-w-80 truncate min-w-16"
-                      >
-                        {v}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {rows
+                  .map((values, i) => ({
+                    rowNum: page * 200 + i + 1,
+                    cells: values.map((v, j) => ({ col: j, v })),
+                  }))
+                  .map((row) => (
+                    <tr key={row.rowNum}>
+                      <th className="sticky left-0 px-2 bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                        {row.rowNum}
+                      </th>
+                      {row.cells.map((cell) => (
+                        <td
+                          key={cell.col}
+                          title={cell.v}
+                          className="px-2 py-1 border-r border-b max-w-80 truncate min-w-16"
+                        >
+                          {cell.v}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -198,23 +209,29 @@ export default function OfficeReader({ file }: { file: File }) {
       )}
       {deck && (
         <div className="overflow-auto p-3 space-y-4 bg-[var(--bg)]">
-          {deck.map((s, i) => (
-            <article key={i}>
-              <div className="mb-1 text-xs text-[var(--text-muted)]">
-                Slide {i + 1} / {deck.length}
-              </div>
-              <div className="rounded-lg p-6 min-h-44 bg-white text-zinc-800 space-y-2 text-sm break-words">
-                {s.lines.map((line, j) => (
-                  <p key={j} className={j === 0 ? 'font-semibold text-lg' : ''}>
-                    {line}
-                  </p>
-                ))}
-                {s.images.map((url, j) => (
-                  <img key={j} className="max-w-full max-h-72 object-contain" src={url} />
-                ))}
-              </div>
-            </article>
-          ))}
+          {deck
+            .map((s, i) => ({
+              slideNum: i + 1,
+              lines: s.lines.map((line, j) => ({ id: j, line })),
+              images: s.images.map((url, j) => ({ id: j, url })),
+            }))
+            .map((s) => (
+              <article key={s.slideNum}>
+                <div className="mb-1 text-xs text-[var(--text-muted)]">
+                  Slide {s.slideNum} / {deck.length}
+                </div>
+                <div className="rounded-lg p-6 min-h-44 bg-white text-zinc-800 space-y-2 text-sm break-words">
+                  {s.lines.map((entry) => (
+                    <p key={entry.id} className={entry.id === 0 ? 'font-semibold text-lg' : ''}>
+                      {entry.line}
+                    </p>
+                  ))}
+                  {s.images.map((img) => (
+                    <img key={img.id} className="max-w-full max-h-72 object-contain" src={img.url} />
+                  ))}
+                </div>
+              </article>
+            ))}
         </div>
       )}
     </>

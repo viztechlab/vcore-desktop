@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { VoiceIdleSetting } from '../components/VoiceIdle';
 import { VoiceIOSettings } from '../components/VoiceIOSettings';
@@ -87,7 +88,7 @@ export function QuickVoiceSettings({ settings, update, active, native, belowBack
             options={['Low', 'Medium', 'High'].map(label => ({ label, value: label.toLowerCase() }))}
             onChange={v => setVoicePrefs({ vadSensitivity: v as VadSensitivity })} />
           <Choice label="Send after silence" value={String(prefs.vadSilenceMs)}
-            options={[...new Set([600, 900, 1300, 1800, 2500, prefs.vadSilenceMs])].sort((a,b) => a-b)
+            options={sortedCopy(new Set([600, 900, 1300, 1800, 2500, prefs.vadSilenceMs]), (a,b) => a-b)
               .map(ms => ({ label: ms / 1000 + ' s', value: String(ms) }))}
             onChange={v => setVoicePrefs({ vadSilenceMs: Number(v) })} />
           <div className="flex gap-2 justify-between items-center pt-4">

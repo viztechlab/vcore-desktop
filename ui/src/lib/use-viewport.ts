@@ -1,27 +1,20 @@
-import { useEffect, useState } from 'react';
-
-function readMatch(query: string): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia(query).matches;
-}
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState<boolean>(() => readMatch(query));
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(query);
-    const onChange = () => setMatches(mql.matches);
-    setMatches(mql.matches);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', onChange);
-      return () => mql.removeEventListener('change', onChange);
+  const media = useMemo(
+    () => typeof window === 'undefined' ? undefined : window.matchMedia?.(query),
+    [query],
+  );
+  const subscribe = useCallback((notify: () => void) => {
+    if (!media) return () => {};
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', notify);
+      return () => media.removeEventListener('change', notify);
     }
-    mql.addListener(onChange);
-    return () => mql.removeListener(onChange);
-  }, [query]);
-
-  return matches;
+    media.addListener(notify);
+    return () => media.removeListener(notify);
+  }, [media]);
+  return useSyncExternalStore(subscribe, () => media?.matches ?? false, () => false);
 }
 
 /** Phone / narrow viewport (240px..767px): drawers & overlay sheets replace inline panels.

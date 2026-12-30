@@ -1,4 +1,5 @@
 import { useCommittedRef } from '../lib/use-committed-ref';
+import { sortedCopy } from '../lib/array-order';
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -142,24 +143,29 @@ function LayoutPicker({
     next.splice(index + by, 0, ...next.splice(index, 1));
     select(next);
   }
+  const seenFloorIds = new Map<string, number>();
   return (
     <div className="rs-stack">
-      {ids.map((id, i) => (
-        <div className="rs-line" key={i}>
-          <span className="rs-grow">
-            {i + 1} · {areas.find((a) => a.id === id)?.name ?? 'Saved floor'}
-          </span>
-          <button title="Move floor up" disabled={!i} onClick={() => move(i, -1)}>
-            <ChevronUp />
-          </button>
-          <button title="Move floor down" disabled={i === ids.length - 1} onClick={() => move(i, 1)}>
-            <ChevronDown />
-          </button>
-          <button title="Remove floor" onClick={() => select(ids.filter((_, n) => n !== i))}>
-            <X />
-          </button>
-        </div>
-      ))}
+      {ids.map((id, i) => {
+        const count = (seenFloorIds.get(id) ?? 0) + 1;
+        seenFloorIds.set(id, count);
+        return (
+          <div className="rs-line" key={`${id}::${count}`}>
+            <span className="rs-grow">
+              {i + 1} · {areas.find((a) => a.id === id)?.name ?? 'Saved floor'}
+            </span>
+            <button title="Move floor up" disabled={!i} onClick={() => move(i, -1)}>
+              <ChevronUp />
+            </button>
+            <button title="Move floor down" disabled={i === ids.length - 1} onClick={() => move(i, 1)}>
+              <ChevronDown />
+            </button>
+            <button title="Remove floor" onClick={() => select(ids.filter((_, n) => n !== i))}>
+              <X />
+            </button>
+          </div>
+        );
+      })}
       <Combobox
         className="w-full"
         size="sm"
@@ -338,7 +344,7 @@ export function Rooms({
       busySet(false);
     }
   }
-  function dialog(next?: typeof modal) {
+  const dialog = useCallback((next?: typeof modal) => {
     show(next);
     pass('');
     code('');
@@ -351,17 +357,17 @@ export function Rooms({
       setStartWithSeats(true);
       enable(false);
     }
-  }
+  }, [launch?.team]);
   const closeModal = useCallback(() => {
     if (!busy) dialog();
-  }, [busy]);
+  }, [busy, dialog]);
   const modalBackdrop = useBackdropDismiss(closeModal);
   useEffect(() => {
     if (!modal) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) dialog(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeModal(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modal, busy]);
+  }, [modal, closeModal]);
   function open(row: Listing) {
     if (row.joined) enter(row);
     else {
@@ -432,17 +438,18 @@ export function Rooms({
       fail(String(e));
     }
   }
+  const loadRef = useCommittedRef(load);
   useEffect(() => {
-    void load(true);
+    void loadRef.current(true);
     void req<Area[]>('/api/agent-visual/working-areas')
       .then(areasSet)
       .catch((e) => fail(String(e)));
-  }, []);
+  }, [loadRef]);
   useEffect(() => {
     if (active || modal) return;
-    const timer = setInterval(() => void load(), 20000);
+    const timer = setInterval(() => void loadRef.current(), 20000);
     return () => clearInterval(timer);
-  }, [active, modal]);
+  }, [active, modal, loadRef]);
   useEffect(() => {
     onRoomChange?.(
       active ? { id: active.id, kind: active.kind, source: active.source, name: active.name } : null,
@@ -471,6 +478,7 @@ export function Rooms({
   const team = bound ? !!launch?.team : roomType === 'TEAM';
   const teamThreads = threads.filter((t) => t.threadType === 'team');
   const privateAreas = areas.filter((a) => a.type === 'PRIVATE');
+  const listRef = useCommittedRef(list);
   useEffect(() => {
     if (modal === 'create' && !bound)
       void vcoreApi
@@ -482,12 +490,12 @@ export function Rooms({
                 ['ai', 'team', 'space'].includes(t.threadType) &&
                 !t.settingsJson?.liveGuest &&
                 !t.settingsJson?.desktopAgent &&
-                !list.some((r) => r.source === t.id),
+                !listRef.current.some((r) => r.source === t.id),
             ),
           ),
         )
         .catch((e) => fail(String(e)));
-  }, [modal, bound]);
+  }, [modal, bound, listRef]);
   async function submit() {
     busySet(true);
     fail('');
@@ -1054,6 +1062,7 @@ export function Rooms({
         />
       )}
       {menu &&
+        // oxlint-disable-next-line react/refs -- menu actions only access refs inside click handlers
         (() => {
           const r = menu.room;
           const itemStyle: import('react').CSSProperties = {
@@ -1167,20 +1176,29 @@ function Room({
   const zoom = Math.min(maxCinemaZoom, Math.max(fit, scale ?? fit));
   const [quote, setQuote] = useState<Record<string,string>>({});
   const last = useRef<string>('');
+  const lastPostTimestamp = info?.posts.at(-1)?.[2];
+  const infoSnapshotRef = useCommittedRef(info);
   useEffect(() => {
-    const post = info?.posts.at(-1);
-    const key = JSON.stringify([info?.lastPost, post]);
+    const currentInfo = infoSnapshotRef.current;
+    const post = currentInfo?.posts.at(-1);
+    const key = JSON.stringify([currentInfo?.lastPost, post]);
     const fresh = last.current && last.current !== key;
     last.current = key;
-    setQuote({});
-    if (!fresh || !info || !post || (tab !== 'Cinema' && tab!=='Gaming Room')) return;
-    const speaker = Object.keys(info.users).find(id => info.users[id] === post[0]);
-    const bubble = chatBubble(post[1].replace(/\[Team file:[^\]]*\]/g, '').trim());
-    if (!speaker || !bubble) return;
-    setQuote({[speaker]: bubble.text});
-    const timeout = setTimeout(() => setQuote({}), bubble.ms);
-    return () => clearTimeout(timeout);
-  }, [tab, info?.lastPost, info?.posts.at(-1)?.[2]]);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const initTimer = window.setTimeout(() => {
+      setQuote({});
+      if (!fresh || !currentInfo || !post || (tab !== 'Cinema' && tab !== 'Gaming Room')) return;
+      const speaker = Object.keys(currentInfo.users).find(id => currentInfo.users[id] === post[0]);
+      const bubble = chatBubble(post[1].replace(/\[Team file:[^\]]*\]/g, '').trim());
+      if (!speaker || !bubble) return;
+      setQuote({ [speaker]: bubble.text });
+      timeout = setTimeout(() => setQuote({}), bubble.ms);
+    }, 0);
+    return () => {
+      window.clearTimeout(initTimer);
+      if (timeout) clearTimeout(timeout);
+    };
+  }, [tab, info?.lastPost, lastPostTimestamp, infoSnapshotRef]);
   const resizeRef = useRef<{ startX: number; startW: number } | null>(null),
     panelWidthRef = useCommittedRef(panelWidth);
   // Keep the last opened panel mounted while the spring collapses the pane so
@@ -1219,6 +1237,7 @@ function Room({
     }
   }, [latest, addr]);
   useEffect(() => {
+    const seqRef = seq;
     let live = true,
       timer: number;
     async function tick() {
@@ -1232,7 +1251,7 @@ function Room({
     void tick();
     return () => {
       live = false;
-      seq.current++;
+      seqRef.current++;
       clearTimeout(timer);
       void call('exit', addr).catch(() => {});
     };
@@ -1360,6 +1379,7 @@ function Room({
   ];
   const seatedSet = new Set(Object.values(info.state.desks).filter(Boolean));
   const feed = chat?.renderRoomFeed
+    // oxlint-disable-next-line react/refs -- onSend only accesses refs when the user submits a message
     ? chat.renderRoomFeed({
         posts: info.posts,
         placeholder: 'Message room…',
@@ -1379,15 +1399,15 @@ function Room({
           // user's own message in studio_posts).
           if (!team && info.owner === 'owner') {
             const lower = text.toLowerCase();
-            const mentionedBots = info.assistants
-              .filter(
+            const mentionedBots = sortedCopy(
+              info.assistants.filter(
                 (a) =>
                   a.canChat !== false &&
                   seatedSet.has(a.id) &&
                   (lower.includes(`@${a.name.toLowerCase()}`) ||
                     lower.includes(`@${a.code.toLowerCase()}`)),
-              )
-              .sort((a, b) => {
+              ),
+              (a, b) => {
                 const ia = Math.min(
                   ...[lower.indexOf(`@${a.name.toLowerCase()}`), lower.indexOf(`@${a.code.toLowerCase()}`)].filter((n) => n >= 0),
                 );
@@ -1395,7 +1415,8 @@ function Room({
                   ...[lower.indexOf(`@${b.name.toLowerCase()}`), lower.indexOf(`@${b.code.toLowerCase()}`)].filter((n) => n >= 0),
                 );
                 return ia - ib;
-              });
+              },
+            );
             if (mentionedBots.length > 0) {
               const results = await Promise.all(
                 mentionedBots.map((mentionedBot, idx) =>
@@ -1769,8 +1790,8 @@ function Chat({
             <MessageSquare /> Start the conversation
           </div>
         )}
-        {info.posts.map(([author, postText, at], i) => (
-          <div key={at + i} className="rs-post">
+        {info.posts.map(([author, postText, at]) => (
+          <div key={`${at}:${author}:${postText.slice(0, 48)}`} className="rs-post">
             <strong>{author}</strong>{' '}
             <small>{new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
             <p>{postText}</p>
@@ -1889,6 +1910,7 @@ function Seats({ info, act }: { info: Info; act: Act }) {
     fail('');
     try {
       for (const row of writes) {
+        // oxlint-disable-next-line no-await-in-loop -- Desk assignments must run sequentially to preserve seat ordering.
         const ok = await act('desks', { target: row.value, index: row.i });
         if (!ok) return;
       }
@@ -2026,25 +2048,26 @@ function People({
 
   const memberIds = useMemo(
     () =>
-      Object.keys(s.members)
-        .filter((id) => {
+      sortedCopy(
+        Object.keys(s.members).filter((id) => {
           const userName = info.users[id];
           if (!userName) return false;
           if (!q) return true;
           return userName.toLowerCase().includes(q) || s.members[id].toLowerCase().includes(q);
-        })
-        .sort((a, b) => Number(!!info.online[b]) - Number(!!info.online[a])),
+        }),
+        (a, b) => Number(!!info.online[b]) - Number(!!info.online[a]),
+      ),
     [s.members, info.users, info.online, q],
   );
 
   const assistants = useMemo(
     () =>
-      info.assistants
-        .filter((a) => {
+      sortedCopy(
+        info.assistants.filter((a) => {
           if (!q) return true;
           return a.name.toLowerCase().includes(q) || a.code.toLowerCase().includes(q);
-        })
-        .sort((a, b) => {
+        }),
+        (a, b) => {
           const ab = Number(busySet.has(a.code) || busySet.has(a.id));
           const bb = Number(busySet.has(b.code) || busySet.has(b.id));
           if (bb !== ab) return bb - ab;
@@ -2052,7 +2075,8 @@ function People({
           const bs = Number(deskInfoById.has(b.id));
           if (bs !== as) return bs - as;
           return a.name.localeCompare(b.name);
-        }),
+        },
+      ),
     [info.assistants, busySet, deskInfoById, q],
   );
 

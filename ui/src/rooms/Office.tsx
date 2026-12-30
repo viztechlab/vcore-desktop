@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import {req as musicRequest} from '../lib/api';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -222,7 +223,7 @@ function takenRestSpots(bodies: Iterable<Body>, exceptId: string): Set<string> {
 function nearestRestZone(scene: SceneDescriptor, x: number, y: number, taken: Set<string>) {
   const zones = scene.restZones ?? [];
   const distance = (z: { x: number; y: number }) => Math.abs(z.x - x) + Math.abs(z.y - y);
-  const sorted = [...zones].sort((a, b) => distance(a) - distance(b));
+  const sorted = sortedCopy(zones, (a, b) => distance(a) - distance(b));
   return sorted.find((z) => !taken.has(`${z.x},${z.y}`)) ?? sorted[0] ?? null;
 }
 
@@ -270,7 +271,6 @@ type Sim = {
   bodies: Map<string, Body>;
   rosterKey: string;
   last: number;
-  raf: number;
   lastPublished: string;
 };
 
@@ -640,7 +640,7 @@ function drawCustomWorld(
   const H = layout.rows * T;
   ctx.fillStyle = '#1e1e2e';
   ctx.fillRect(0, 0, W, H);
-  const sorted = [...(layout.layers ?? [])].sort((a, b) => a.order - b.order);
+  const sorted = sortedCopy((layout.layers ?? []), (a, b) => a.order - b.order);
   let drewResidents = false;
   for (const layer of sorted) {
     if (!drewResidents && layer.order >= (layout.avatarLayerOrder ?? 2)) {
@@ -757,9 +757,13 @@ export function Office({
   const [song,playing]=useState('');
   const jukeboxOn = useCommittedRef(!!song);
   const listeners=useRef(new Set<string>());
+  const [prevAddress, setPrevAddress] = useState(address);
+  if (prevAddress !== address) {
+    setPrevAddress(address);
+    playing('');
+  }
   useEffect(()=>{
     listeners.current.clear();
-    playing('');
     if(!address)return;
     let active=true, handle:number;
     async function poll(){
@@ -822,28 +826,41 @@ export function Office({
     if (on) followHoldRef.current = false;
   }
 
+  const manualViewRef = useRef(false);
   const infoRef = useCommittedRef(info);
   const floorsRef = useCommittedRef(floors);
+  const focusReqKey = focusRequest?.id ? `${focusRequest.id}|${focusRequest.nonce ?? 0}` : '';
+  const [prevFocusReqKey, setPrevFocusReqKey] = useState('');
+  if (focusReqKey && prevFocusReqKey !== focusReqKey) {
+    setPrevFocusReqKey(focusReqKey);
+    const targetId = focusRequest!.id;
+    setSelectedId(targetId);
+    const onlineFloor = info.online[targetId]?.floor;
+    if (typeof onlineFloor === 'number' && onlineFloor >= 0 && onlineFloor < floors.length) {
+      setFloor(onlineFloor);
+    } else {
+      const deskMap = info.state.desks;
+      const deskKey = Object.keys(deskMap).find((k) => deskMap[k] === targetId);
+      if (deskKey !== undefined) {
+        const home = Number(deskKey);
+        let n = 0;
+        let targetFloor = -1;
+        for (let i = 0; i < floors.length; i++) {
+          n += floors[i].agentSlots.length;
+          if (n > home) {
+            targetFloor = i;
+            break;
+          }
+        }
+        if (targetFloor >= 0) setFloor(targetFloor);
+      }
+    }
+  }
   useEffect(() => {
     if (!focusRequest?.id) return;
-    const targetId = focusRequest.id;
-    setSelectedId(targetId);
     followHoldRef.current = false;
     manualViewRef.current = true;
-    const onlineFloor = infoRef.current.online[targetId]?.floor;
-    if (typeof onlineFloor === 'number' && onlineFloor >= 0 && onlineFloor < floorsRef.current.length) {
-      setFloor(onlineFloor);
-      return;
-    }
-    const deskMap = infoRef.current.state.desks;
-    const deskKey = Object.keys(deskMap).find((k) => deskMap[k] === targetId);
-    if (deskKey !== undefined) {
-      const home = Number(deskKey);
-      let n = 0;
-      const targetFloor = floorsRef.current.findIndex((f) => (n += f.agentSlots.length) > home);
-      if (targetFloor >= 0) setFloor(targetFloor);
-    }
-  }, [focusRequest?.id, focusRequest?.nonce, floorsRef, infoRef]);
+  }, [focusRequest?.id, focusRequest?.nonce]);
 
   const lastPostRef = useRef<number | null>(null);
   const lastPostAtRef = useRef<string | null>(null);
@@ -883,7 +900,7 @@ export function Office({
     if (target) {
       target.bubble = bubble;
     }
-  }, [info.lastPost, info.posts]);
+  }, [info.lastPost, info.posts, info.users, info.assistants]);
   const floorRef = useCommittedRef(floor);
   const selectedRef = useCommittedRef(selectedId);
   const meRef = useCommittedRef(info.me);
@@ -895,7 +912,6 @@ export function Office({
   const painter = useMemo(() => createOfficePainter(), []);
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
-  const manualViewRef = useRef(false);
   const viewRestoredRef = useRef(false);
   const roomIdRef = useCommittedRef(info.id);
   const keysRef = useRef<Set<string>>(new Set());
@@ -906,7 +922,6 @@ export function Office({
     bodies: new Map(),
     rosterKey: '',
     last: 0,
-    raf: 0,
     lastPublished: '',
   });
   const homeRef = useRef(false);
@@ -1255,13 +1270,15 @@ export function Office({
   /* ── Render loop ─────────────────────────────────────────────────────────── */
 
   useEffect(() => {
+    const keys = keysRef.current;
+    let frame: number;
     const loop = (ts: number) => {
       const sim = simRef.current;
       const list = floorsRef.current;
       const floorNow = floorRef.current;
       const scene = list[Math.min(floorNow, list.length - 1)];
       if (!scene) {
-        sim.raf = requestAnimationFrame(loop);
+        frame = requestAnimationFrame(loop);
         return;
       }
       if (sim.scene !== scene) {
@@ -1343,7 +1360,7 @@ export function Office({
       if (!document.documentElement.hasAttribute('data-visual-idle')) render(sim, scene, ts);
       publish(sim, floorNow);
 
-      sim.raf = requestAnimationFrame(loop);
+      frame = requestAnimationFrame(loop);
     };
 
     const render = (sim: Sim, scene: SceneDescriptor, ts: number) => {
@@ -1497,10 +1514,10 @@ export function Office({
       move(payload);
     };
 
-    simRef.current.raf = requestAnimationFrame(loop);
+    frame = requestAnimationFrame(loop);
     return () => {
-      cancelAnimationFrame(simRef.current.raf);
-      keysRef.current.clear();
+      cancelAnimationFrame(frame);
+      keys.clear();
       move({});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1942,8 +1959,9 @@ export function Office({
   }, [chatOpen]);
   const base = baseOf(floors, floor);
   const scene = floors[floor];
-  const selectedBodyNow = selectedId ? simRef.current.bodies.get(selectedId) : undefined;
-  const canDriveSelected = Boolean(selectedBodyNow && drivable(selectedBodyNow));
+  const canDriveSelected = Boolean(
+    selectedId && (selectedId === me || selectedId.startsWith('a:') || selectedId.startsWith('g:')),
+  );
   const selectedName = canDriveSelected ? (info.users[selectedId] ?? '') : '';
   const returnTargetId = canDriveSelected ? selectedId : me;
 

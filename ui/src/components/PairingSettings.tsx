@@ -82,7 +82,8 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
   }, [serverOnline]);
 
   useEffect(() => {
-    void load();
+    const t = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(t);
   }, [load]);
 
   useEffect(() => {
@@ -118,11 +119,15 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
       ? status?.pairUrl ?? null
       : status?.lanPairUrl || status?.pairUrl || null;
 
+  const qrKey = pairModalOpen && activeQrUrl ? activeQrUrl : '';
+  const [prevQrKey, setPrevQrKey] = useState(qrKey);
+  if (prevQrKey !== qrKey) {
+    setPrevQrKey(qrKey);
+    if (!qrKey) setQrDataUrl(null);
+  }
+
   useEffect(() => {
-    if (!pairModalOpen || !activeQrUrl) {
-      setQrDataUrl(null);
-      return;
-    }
+    if (!pairModalOpen || !activeQrUrl) return;
     let cancelled = false;
     void QRCode.toDataURL(activeQrUrl, {
       width: 210,

@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronRight, Loader2, MessageSquare, Search, Send, X } from 'lucide-react';
@@ -38,6 +39,8 @@ function kindLabel(threadType: string): string {
  * origin (`forwardedFrom`), so a forwarded bubble renders its "Forwarded"
  * label from its own row alone.
  */
+const threadForwardLabel = (t: ThreadDto) => t.title?.trim() || 'Untitled conversation';
+
 export function ForwardMessageDialog({
   sourceThreadId,
   messages,
@@ -54,9 +57,13 @@ export function ForwardMessageDialog({
   const [sent, setSent] = useState<ThreadDto[] | null>(null);
   const single = messages.length === 1;
 
+  const [prevSourceThreadId, setPrevSourceThreadId] = useState(sourceThreadId);
+  if (prevSourceThreadId !== sourceThreadId) {
+    setPrevSourceThreadId(sourceThreadId);
+    setLoading(true);
+  }
   useEffect(() => {
     let alive = true;
-    setLoading(true);
     vcoreApi
       .listThreads()
       .then((rows) => {
@@ -83,7 +90,7 @@ export function ForwardMessageDialog({
     return () => document.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
 
-  const label = (t: ThreadDto) => t.title?.trim() || 'Untitled conversation';
+  const label = threadForwardLabel;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -91,9 +98,8 @@ export function ForwardMessageDialog({
       ? threads.filter((t) => (t.title || '').toLowerCase().includes(q))
       : threads;
     // Most recently active first: that is where a forward usually goes.
-    return [...list].sort((a, b) =>
-      (b.lastMessageAt ?? b.createdAt ?? '').localeCompare(a.lastMessageAt ?? a.createdAt ?? '')
-    );
+    return sortedCopy(list, (a, b) =>
+      (b.lastMessageAt ?? b.createdAt ?? '').localeCompare(a.lastMessageAt ?? a.createdAt ?? ''));
   }, [threads, query]);
 
   const toggle = (id: string) =>

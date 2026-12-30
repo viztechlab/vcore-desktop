@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 /** Warm, architectural office. Runtime imports deliberately avoided (scene owns dispatch). */
 import type { SceneDescriptor, Prop, PropType } from './pixel-scene';
 import { OFFICE_ZONE_PRESETS } from './pixel-office-zones';
@@ -966,7 +967,7 @@ export function renderOfficeScene(ctx: CanvasRenderingContext2D, scene: SceneDes
     // Room metadata is retained for layout/IO, but no nameplates are painted.
     // Tile-defined walls alone determine every partition at every capacity.
     // Props are depth-sorted, retaining authored order on a shared baseline.
-    for (const p of [...scene.props].sort((a, b) => (a.y + (a.height ?? 1)) - (b.y + (b.height ?? 1)))) {
+    for (const p of sortedCopy(scene.props, (a, b) => (a.y + (a.height ?? 1)) - (b.y + (b.height ?? 1)))) {
         const x = p.x * 16, y = p.y * 16, w = (p.width ?? 1) * 16, h = (p.height ?? 1) * 16;
         if (libraryKitchen && p.role === 'pantry' && p.facing === 'back' && p.type === 'fridge') {
             // Far-side double doors with projecting pulls into the clear aisle.

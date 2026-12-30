@@ -1,3 +1,5 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { sortedCopy } from '../lib/array-order';
 import {vcoreApi} from '../lib/api';
 import {useStudio, useToast, AppDialog, api,sceneUsers} from './StudioContext';
 
@@ -115,7 +117,8 @@ function stableStringify(value: unknown): string {
     if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
     if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
     const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj).filter((key) => obj[key] !== undefined).sort();
+    const keys = Object.keys(obj).filter((key) => obj[key] !== undefined);
+    keys.sort();
     return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(',')}}`;
 }
 
@@ -139,7 +142,8 @@ function slotSignature(assignments: Record<number, string | null>) {
         const occupant = parseOccupant(value);
         return { index: Number(index), kind: occupant?.kind ?? null, id: occupant?.id ?? null };
     });
-    return stableStringify(rows.sort((a, b) => a.index - b.index));
+    rows.sort((a, b) => a.index - b.index);
+    return stableStringify(rows);
 }
 
 function composeSignature(
@@ -407,7 +411,11 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
 
     useEffect(() => { avatarMapRef.current = avatarMap; }, [avatarMap]);
 
-    useEffect(() => {  loadAssistants(); loadUsers(); loadAreas(); loadAvatars(); }, []);
+    const initLoadersRef = useCommittedRef({ loadAssistants, loadUsers, loadAreas, loadAvatars });
+    useEffect(() => {
+        const { loadAssistants: la, loadUsers: lu, loadAreas: lar, loadAvatars: lav } = initLoadersRef.current;
+        la(); lu(); lar(); lav();
+    }, [initLoadersRef]);
 
     // -- Unsaved changes ------------------------------------------------------
     //
@@ -433,6 +441,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
             || (area.ownerName ?? '').toLowerCase().includes(q));
     }, [areas, pickerQuery]);
 
+    const blankBaselineRef = useCommittedRef({ areaCode, areaName, isDefault, areaType, behaviorConfigs });
     // Re-generate scene whenever agent count changes.
     // If editLoadRef has data (from loadAreaIntoEditor), use that instead of resetting.
     useEffect(() => {
@@ -452,13 +461,14 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
         // still blank: regenerating for the capacity slider must not silently
         // bless a half-typed new area. A loaded area sets its own baseline in
         // loadAreaIntoEditor, from the row it came from.
-        if (!areaCode.trim() && !areaName.trim()) {
+        const meta = blankBaselineRef.current;
+        if (!meta.areaCode.trim() && !meta.areaName.trim()) {
             setBaselineSig(composeSignature(
-                areaCode, areaName, isDefault, areaType,
-                sceneSignature(s, behaviorConfigs), slotSignature(initial),
+                meta.areaCode, meta.areaName, meta.isDefault, meta.areaType,
+                sceneSignature(s, meta.behaviorConfigs), slotSignature(initial),
             ));
         }
-    }, [agentCount, sceneToken]);
+    }, [agentCount, sceneToken, blankBaselineRef]);
 
     // -- Leave guard ----------------------------------------------------------
     //
@@ -499,6 +509,9 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
         };
     }, [dirty, confirmAsync, router]);
 
+    const loadAreaIntoEditorRef = useCommittedRef(loadAreaIntoEditor);
+    const toastRef = useCommittedRef(toast);
+    const routerRef = useCommittedRef(router);
     // -- Area id from /setup/working-areas/<id>/edit --------------------------
     //
     // The area list is the authority: an id that is gone (deleted elsewhere, or
@@ -509,6 +522,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
         const wanted = decodeURIComponent(areaId);
         if (appliedAreaIdRef.current === wanted) return;
         appliedAreaIdRef.current = wanted;
+        const loadIntoRef = loadAreaIntoEditorRef;
         const match = areas.find((area) => area.id === wanted);
         if (!match) {
             // Not in the current scope is NOT the same as gone: the list opens
@@ -519,16 +533,16 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                 try {
                     const row = (await api.get(`/agent-visual/working-areas/${wanted}`)) as WorkingAreaRow;
                     if (!row?.sceneJson) throw new Error('not found');
-                    void loadAreaIntoEditor(row, { navigate: false });
+                    void loadIntoRef.current(row, { navigate: false });
                 } catch {
-                    toast.error('The working area in this link no longer exists.');
-                    router.replace('/setup/working-areas');
+                    toastRef.current.error('The working area in this link no longer exists.');
+                    routerRef.current.replace('/setup/working-areas');
                 }
             })();
             return;
         }
-        void loadAreaIntoEditor(match, { navigate: false });
-    }, [areaId, areas, areasLoaded]);
+        void loadIntoRef.current(match, { navigate: false });
+    }, [areaId, areas, areasLoaded, loadAreaIntoEditorRef, toastRef, routerRef]);
 
     // image cache refs for sprite sheets (used in custom mode preview)
     const spriteImgCache = useRef<Record<string, HTMLImageElement | null>>({});
@@ -745,7 +759,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                         .forEach((r) => drawResidentSprite(ctx, r, null, 'custom'));
 
                     // Tile layers (sorted by order)
-                    const sortedLayers = [...(layout.layers ?? [])].sort((a, b) => a.order - b.order);
+                    const sortedLayers = sortedCopy((layout.layers ?? []), (a, b) => a.order - b.order);
                     let agentsDrawn = false;
 
                     for (const layer of sortedLayers) {
@@ -864,7 +878,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
         };
         rafRef.current = requestAnimationFrame(loop);
         return () => cancelAnimationFrame(rafRef.current);
-    }, [scene, offset, slotAssignments, agents, assistants, resolveSlotOccupant, highlightSlot, layoutMode, editingLayout, activeZoneTab]);
+    }, [scene, offset, slotAssignments, agents, assistants, resolveSlotOccupant, highlightSlot, layoutMode, editingLayout, activeZoneTab, officePainter]);
 
     // -- Canvas zoom / pan helpers --------------------------------------------
     const getClampedPan = useCallback((pan: { x: number; y: number }, zoom: number) => {
@@ -1230,7 +1244,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
 
     async function loadAvatars() {
         try {
-            const res = ((await vcoreApi.listAvatars()).map(a=>({...a,paletteJson:JSON.stringify(a.paletteJson)}))) as AvatarStoredRow[];
+            const res = ((await vcoreApi.listAvatars()).map(a => Object.assign({}, a, { paletteJson: JSON.stringify(a.paletteJson) }))) as AvatarStoredRow[];
             const map = new Map<string, AvatarStoredRow>();
             (Array.isArray(res) ? res : []).forEach(av => map.set(av.id, av));
             setAvatarMap(map);
@@ -1962,17 +1976,19 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                                                     <span className="tabular-nums text-[11px] text-[var(--text-muted)]">{capacity(building!)} seats total</span>
                                                 </div>
                                                 <div className="grid gap-1.5">
-                                                    {floors.map((f, i) => (
+                                                    {floors
+                                                        .map((f, i) => ({ f, floorNum: i + 1, idx: i }))
+                                                        .map(({ f, floorNum, idx }) => (
                                                         <button
-                                                            key={i}
+                                                            key={`floor-${floorNum}`}
                                                             type="button"
-                                                            aria-pressed={active === i}
-                                                            onClick={() => setFloorIndex(i)}
-                                                            className={`flex cursor-pointer items-center justify-between rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${active === i
+                                                            aria-pressed={active === idx}
+                                                            onClick={() => setFloorIndex(idx)}
+                                                            className={`flex cursor-pointer items-center justify-between rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${active === idx
                                                                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--text)]'
                                                                 : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-muted)]'}`}
                                                         >
-                                                            <span className="truncate">{i + 1}F · {f.sourceArea?.name ?? f.studio?.name ?? 'Floor'}</span>
+                                                            <span className="truncate">{floorNum}F · {f.sourceArea?.name ?? f.studio?.name ?? 'Floor'}</span>
                                                             <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-muted)]">{f.agentSlots.length} seats</span>
                                                         </button>
                                                     ))}
@@ -2243,18 +2259,20 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                                 <div className="flex min-w-0 items-center gap-2">
                                     {layoutMode === 'auto' && floors.length > 1 ? (
                                         <div className="flex flex-wrap items-center gap-1">
-                                            {floors.map((f, i) => (
+                                            {floors
+                                                .map((f, i) => ({ f, floorNum: i + 1, idx: i }))
+                                                .map(({ f, floorNum, idx }) => (
                                                 <button
-                                                    key={i}
+                                                    key={`floor-${floorNum}`}
                                                     type="button"
-                                                    onClick={() => setFloorIndex(i)}
-                                                    aria-pressed={i === active}
+                                                    onClick={() => setFloorIndex(idx)}
+                                                    aria-pressed={idx === active}
                                                     title={f.sourceArea?.name ?? f.studio?.name}
-                                                    className={`h-7 cursor-pointer rounded-md border px-2 text-xs transition-colors ${i === active
+                                                    className={`h-7 cursor-pointer rounded-md border px-2 text-xs transition-colors ${idx === active
                                                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
                                                         : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]'}`}
                                                 >
-                                                    {i + 1}F{i === active ? ` · ${f.sourceArea?.name ?? f.studio?.name ?? 'Floor'}` : ''}
+                                                    {floorNum}F{idx === active ? ` · ${f.sourceArea?.name ?? f.studio?.name ?? 'Floor'}` : ''}
                                                 </button>
                                             ))}
                                         </div>

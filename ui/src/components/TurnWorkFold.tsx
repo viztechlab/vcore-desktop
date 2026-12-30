@@ -1,3 +1,5 @@
+import { useClock } from '../lib/use-clock';
+import { useKeyedState } from '../lib/use-keyed-state';
 import { ActivityHeadline } from './ActivityHeadline';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, ChevronRight, FileCode2, FileSearch, Loader2, SendToBack } from 'lucide-react';
@@ -112,19 +114,11 @@ function useSteadyLiveActivity(live: boolean, raw: LiveActivityState): LiveActiv
   const shownAtRef = useRef(mountedAt);
   const rawKey = `${raw.kind}|${raw.label}|${raw.heading ?? ''}|${raw.shellSessionId ?? ''}`;
 
-  useEffect(() => {
-    if (!live) {
-      setShown(null);
-      return;
-    }
-    setShown((cur) => {
-      if (cur) return cur;
-      shownAtRef.current = Date.now();
-      return raw;
-    });
-    // Only on live transitions; raw updates are handled below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live]);
+  const [prevLive, setPrevLive] = useState(live);
+  if (prevLive !== live) {
+    setPrevLive(live);
+    setShown(live ? raw : null);
+  }
 
   useEffect(() => {
     if (!live) return;
@@ -137,13 +131,7 @@ function useSteadyLiveActivity(live: boolean, raw: LiveActivityState): LiveActiv
       (cur.shellSessionId ?? '') === (raw.shellSessionId ?? '');
     if (same) return;
     const urgent = raw.kind === 'waiting-answer' || raw.kind === 'waiting-approval';
-    if (!cur || urgent) {
-      shownAtRef.current = Date.now();
-      setShown(raw);
-      return;
-    }
-    const elapsed = Date.now() - shownAtRef.current;
-    const delay = Math.max(STATUS_SETTLE_MS, STATUS_DWELL_MS - elapsed);
+    const delay = !cur || urgent ? 0 : Math.max(STATUS_SETTLE_MS, STATUS_DWELL_MS - (Date.now() - shownAtRef.current));
     const timer = window.setTimeout(() => {
       shownAtRef.current = Date.now();
       setShown(raw);
@@ -433,9 +421,9 @@ export function TurnWorkFold({
     [tools, thinkingActive, latestThinking],
   );
   const liveActivity = useSteadyLiveActivity(live, rawActivity);
+  const now = useClock(live, 1000);
   const headline = activityHeadline(tools, liveFocus, prefs.showThinkingBlocks ? extractReasoningHeading(latestThinking) : null);
   const [movingBg, setMovingBg] = useState(false);
-  const [bgError, setBgError] = useState<string | null>(null);
   const runningImageGens = useMemo(
     () => (live ? tools.filter(isImageGenRunning) : []),
     [live, tools],
@@ -447,9 +435,7 @@ export function TurnWorkFold({
   const activeShellSessionId =
     live && liveActivity?.kind === 'waiting-shell' ? liveActivity.shellSessionId : undefined;
 
-  useEffect(() => {
-    setBgError(null);
-  }, [activeShellSessionId]);
+  const [bgError, setBgError] = useKeyedState<string | null>(activeShellSessionId, null);
 
   async function moveShellToBackground(sessionId: string) {
     if (movingBg) return;
@@ -485,7 +471,7 @@ export function TurnWorkFold({
     ? [`Stopped after ${timeText}`, summary].filter(Boolean).join(' · ')
     : [`Worked ${timeText}`, summary].filter(Boolean).join(' · ');
   const elapsedTitle = live
-    ? `${liveActivity?.label ?? 'Working'} for ${formatDuration(Math.max(0, Date.now() - startedAtMs))}`
+    ? `${liveActivity?.label ?? 'Working'} for ${formatDuration(Math.max(0, now - startedAtMs))}`
     : undefined;
 
   const toggle = () => {

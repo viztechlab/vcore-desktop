@@ -56,6 +56,20 @@ export function OAuthSignInDialog({
     onCloseRef.current();
   }, [onCloseRef]);
 
+  const oauthKey = `${open ? 1 : 0}|${providerType}`;
+  const [prevOauthKey, setPrevOauthKey] = useState('');
+  if (prevOauthKey !== oauthKey) {
+    setPrevOauthKey(oauthKey);
+    if (open) {
+      setStart(null);
+      setStarting(true);
+      setComplete(false);
+      setError(null);
+      setCodeInput('');
+      setCopied(false);
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
     let disposed = false;
@@ -63,12 +77,6 @@ export function OAuthSignInDialog({
     let polling = false;
     attemptIdRef.current = null;
     completedRef.current = false;
-    setStart(null);
-    setStarting(true);
-    setComplete(false);
-    setError(null);
-    setCodeInput('');
-    setCopied(false);
 
     const finish = (attemptId: string, account?: string | null, expiresAt?: string | null) => {
       if (completedRef.current || disposed) return;

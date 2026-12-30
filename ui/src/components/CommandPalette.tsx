@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useKeyedState } from '../lib/use-keyed-state';
+import { useMemo } from 'react';
 import { BookOpen, ChartPie, Cpu, Folder, GitBranch, Globe, MessageSquare, Plus, Search, Settings, Terminal } from 'lucide-react';
 import { ProviderDto, ThreadDto } from '../lib/api';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
@@ -37,15 +38,8 @@ export function CommandPalette({
   onSetRightTab,
 }: Props) {
   const backdrop = useBackdropDismiss(onClose);
-  const [query, setQuery] = useState('');
-  const [index, setIndex] = useState(0);
-
-  useEffect(() => {
-    if (open) {
-      setQuery('');
-      setIndex(0);
-    }
-  }, [open]);
+  const [query, setQuery] = useKeyedState(open, '');
+  const [index, setIndex] = useKeyedState(open, 0);
 
   const actions = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [];

@@ -113,6 +113,8 @@ const DOT_BY_STATUS: Record<string, string> = {
  * The preview is LIVE: it renders the draft, not the saved value, so the user
  * sees what the status will look like on their avatar before saving.
  */
+const padTwo = (n: number) => String(n).padStart(2, '0');
+
 export function StatusEditorModal({
     open,
     onClose,
@@ -150,13 +152,17 @@ export function StatusEditorModal({
     const backdrop = useBackdropDismiss(onClose);
 
     // Re-seed on every open so a cancelled edit never leaks into the next one.
-    useEffect(() => {
-        if (!open) return;
-        setDraft(message ?? '');
-        setExpiryChoice(0);
-        setCustomExpiry('');
-        setExpiryOpen(false);
-    }, [open, message]);
+    const statusOpenKey = `${open ? 1 : 0}|${message ?? ''}`;
+    const [prevStatusOpenKey, setPrevStatusOpenKey] = useState('');
+    if (prevStatusOpenKey !== statusOpenKey) {
+        setPrevStatusOpenKey(statusOpenKey);
+        if (open) {
+            setDraft(message ?? '');
+            setExpiryChoice(0);
+            setCustomExpiry('');
+            setExpiryOpen(false);
+        }
+    }
 
     useEffect(() => {
         if (!open) return;
@@ -418,9 +424,8 @@ export function StatusEditorModal({
                                                         const seed = new Date();
                                                         seed.setSeconds(0, 0);
                                                         seed.setMinutes(Math.ceil(seed.getMinutes() / 5) * 5 + 60);
-                                                        const pad = (n: number) => String(n).padStart(2, '0');
                                                         setCustomExpiry(
-                                                            `${seed.getFullYear()}-${pad(seed.getMonth() + 1)}-${pad(seed.getDate())}T${pad(seed.getHours())}:${pad(seed.getMinutes())}`,
+                                                            `${seed.getFullYear()}-${padTwo(seed.getMonth() + 1)}-${padTwo(seed.getDate())}T${padTwo(seed.getHours())}:${padTwo(seed.getMinutes())}`,
                                                         );
                                                     }
                                                 }}

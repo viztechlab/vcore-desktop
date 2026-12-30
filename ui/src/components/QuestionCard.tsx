@@ -200,7 +200,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
             const answered = hasAnswer(idx);
             return (
               <button
-                key={idx}
+                key={`${q.header ?? ''}:${q.question}`}
                 type="button"
                 onClick={() => setStep(idx)}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors"
@@ -230,11 +230,11 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
         </div>
 
         <div className="space-y-1.5">
-          {options.map((opt, idx) => {
+          {options.map((opt) => {
             const active = curSelected.includes(opt.label);
             return (
               <button
-                key={`${opt.label}-${idx}`}
+                key={opt.label}
                 type="button"
                 disabled={opt.disabled}
                 onClick={() => toggleOption(opt.label)}

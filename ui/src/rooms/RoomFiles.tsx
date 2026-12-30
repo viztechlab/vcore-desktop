@@ -12,6 +12,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { getApiBase, req, vcoreApi } from '../lib/api';
 import { saveUrlDownload } from '../lib/downloads';
+import { useCommittedRef } from '../lib/use-committed-ref';
 
 /** One shared room file (`channel_assets` row, op `asset`). */
 export type RoomFile = {
@@ -79,22 +80,23 @@ export function RoomFiles({
   const [busy, setBusy] = useState('');
   const [confirmRemove, setConfirmRemove] = useState<RoomFile | null>(null);
 
+  const onCountRef = useCommittedRef(onCount);
   const load = useCallback(async () => {
     try {
-      setError('');
       const res = await assetAction<{ files?: RoomFile[] }>(address, { cmd: 'list' });
       const list = res?.files ?? [];
+      setError('');
       setFiles(list);
-      onCount?.(list.length);
+      onCountRef.current?.(list.length);
     } catch (e) {
       setError(String(e));
       setFiles([]);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address]);
+  }, [address, onCountRef]);
 
   useEffect(() => {
-    void load();
+    const t = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(t);
   }, [load]);
 
   // One preview token per address: every file URL on the list shares it

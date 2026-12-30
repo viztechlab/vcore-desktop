@@ -195,6 +195,7 @@ export const pilotApi = {
       ? await pilotSystem<{ settings: PilotSettingsDto }>({ op: 'access', allow: settings.allowVcoreSystem })
       : await pilotApi.saveSettings(settings);
     const channel = new BroadcastChannel('vcore-pilot-access');
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument.
     channel.postMessage(saved.settings.allowVcoreSystem);
     channel.close();
     return saved;

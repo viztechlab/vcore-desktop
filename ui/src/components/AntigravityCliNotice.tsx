@@ -64,7 +64,9 @@ export function AntigravityCliNotice({ active = true, className }: AntigravityCl
   }, []);
 
   useEffect(() => {
-    if (active) void checkAgyStatus();
+    if (!active) return;
+    const t = window.setTimeout(() => { void checkAgyStatus(); }, 0);
+    return () => window.clearTimeout(t);
   }, [active, checkAgyStatus]);
 
   // Poll progress while the background download is running.

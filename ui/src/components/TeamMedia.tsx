@@ -1,3 +1,5 @@
+import { useKeyedState } from '../lib/use-keyed-state';
+import { chunkOffsets, forEachSerial } from '../lib/serial';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { useRealtimeWork } from '../lib/performance-mode';
 import {createContext,useCallback,useContext,type ReactNode} from 'react';
@@ -27,7 +29,7 @@ export async function uploadAsset(team: string, file: File, music = false, globa
   const { id } = await call<{ id: string }>(team, op, 'begin', { name, mime: file.type, global, ...(music ? await inspectMusic(file) : {}) });
   try {
     const partSize = 1024 * 1024;
-    for (let offset = 0; offset < file.size; offset += partSize) {
+    await forEachSerial(chunkOffsets(file.size, partSize), async offset => {
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.addEventListener('error', () => reject(reader.error));
@@ -35,7 +37,7 @@ export async function uploadAsset(team: string, file: File, music = false, globa
         reader.readAsDataURL(file.slice(offset, offset + partSize));
       });
       await call(team, op, 'append', { id, offset, data });
-    }
+    });
     await call(team, op, 'finish', { id, offset: file.size });
   } catch (e) {
     await call(team, op, 'abort', { id }).catch(() => {});
@@ -140,11 +142,10 @@ type MusicProps = {team:string; member:string; owner:boolean; rail?:boolean};
 type Host={user?:string; notify?:(p:PresenceSnapshot)=>void};
 const MusicContext=createContext<((props:MusicProps)=>void)|null>(null);
 export function MusicProvider({children,user,notify}:Host & {children:ReactNode}) {
-  const [session,set]=useState<(MusicProps & {user?:string;nonce:number})>();
-  useEffect(()=>set(undefined),[user]);
+  const [session,set]=useKeyedState<(MusicProps & {user?:string;nonce:number}) | undefined>(user, undefined);
   const launch = useCallback((props: MusicProps) => {
     set(prev => ({ ...props, user, nonce: (prev?.nonce ?? 0) + 1 }));
-  }, [user]);
+  }, [user, set]);
   return <MusicContext.Provider value={launch}>
     {children}
     {session && session.user===user && <MusicPlayer key={JSON.stringify([user,session.team,session.member])} {...session} notify={notify}/>}
@@ -214,21 +215,33 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
     output.volume(volume/100,muted);
     localStorage.setItem(pref+'.volume', String(volume));
     localStorage.setItem(pref+'.mute', String(muted));
-  }, [volume, muted, pref]);
-  useEffect(()=>show(true),[nonce]);
-  useEffect(()=>{localStorage.setItem(personalKey+'.liked',JSON.stringify(liked));},[liked]);
-  useEffect(()=>{
-    const id=state?.id;
-    if(joined && id && state.playing) record(prev=>[id,...prev.filter(k=>k!==id)].slice(0,40));
-  },[state?.id,state?.playing,joined]);
-  useEffect(()=>{localStorage.setItem(personalKey+'.recent',JSON.stringify(recent));},[recent]);
+  }, [volume, muted, pref, output]);
+  const [prevNonce, setPrevNonce] = useState(nonce);
+  if (prevNonce !== nonce) {
+    setPrevNonce(nonce);
+    show(true);
+  }
+  useEffect(()=>{localStorage.setItem(personalKey+'.liked',JSON.stringify(liked));},[liked, personalKey]);
+  const recentKey = `${state?.id ?? ''}|${state?.playing ? 1 : 0}|${joined ? 1 : 0}`;
+  const [prevRecentKey, setPrevRecentKey] = useState(recentKey);
+  if (prevRecentKey !== recentKey) {
+    setPrevRecentKey(recentKey);
+    const id = state?.id;
+    if (joined && id && state?.playing) record(prev => [id, ...prev.filter(k => k !== id)].slice(0, 40));
+  }
+  useEffect(()=>{localStorage.setItem(personalKey+'.recent',JSON.stringify(recent));},[recent, personalKey]);
+  const coverId = state?.id && state.metadata?.[state.id]?.cover ? state.id : null;
+  const [prevCoverId, setPrevCoverId] = useState(coverId);
+  if (prevCoverId !== coverId) {
+    setPrevCoverId(coverId);
+    art('');
+  }
   useEffect(()=>{
     let active=true;
-    art('');
-    const id=state?.id;
-    if(id && state.metadata?.[id]?.cover) void call<{image:string}>(team,'music','cover',{id}).then(v=>{if(active)art(v.image);}).catch(()=>{});
+    const id = coverId;
+    if(id) void call<{image:string}>(team,'music','cover',{id}).then(v=>{if(active)art(v.image);}).catch(()=>{});
     return ()=>{active=false;};
-  },[state?.id]);
+  },[coverId, team]);
   const ids = new Set(state?.globalIds);
   const custom = team.startsWith('studio~') ? 'Room' : 'Team';
   const titleOf = (id: string, name: string) => state?.metadata?.[id]?.title || (ids.has(id) && defaultTrack(name)?.title) || name;
@@ -261,10 +274,16 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
     (view==='All tracks'||(view==='Liked'?liked:recent).includes(id)) &&
     [name,titleOf(id,name),...Object.values(state?.metadata?.[id]||{})].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   if(view==='Recent')tracks.sort(([a],[b])=>recent.indexOf(a)-recent.indexOf(b));
-  useEffect(()=>{select(null);ask(false);filterBy('All tracks');},[global]);
+  const [prevGlobal, setPrevGlobal] = useState(global);
+  if (prevGlobal !== global) {
+    setPrevGlobal(global);
+    select(null);
+    ask(false);
+    filterBy('All tracks');
+  }
   async function applyBulk(cmd:string,mood=''){
     lock(true);
-    try {for(const id of bulk||[])await refresh(cmd,{id,mood});}
+    try { await forEachSerial(bulk ?? [], async id => { await refresh(cmd, { id, mood }); }); }
     finally {select(null);ask(false);lock(false);}
   }
   async function downloadDefaults() {
@@ -290,23 +309,32 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
     if (!d) return;
     if (d.running) {
       defaultsStarted.current = true;
-      report(
+      const msg =
         `Downloading default songs ${Math.min(d.done + 1, d.total)}/${d.total}` +
-          (d.current ? ` - ${d.current}` : '') +
-          '...',
-      );
+        (d.current ? ` - ${d.current}` : '') +
+        '...';
+      const t = window.setTimeout(() => report(msg), 0);
+      return () => window.clearTimeout(t);
     } else if (defaultsStarted.current) {
       defaultsStarted.current = false;
-      if (d.failed > 0) {
-        fail(d.error || 'Some default songs could not be downloaded.');
-        report(`Downloaded ${d.imported}, skipped ${d.skipped}, failed ${d.failed}.`);
-      } else {
-        report(`Downloaded ${d.imported} default songs${d.skipped ? ` (${d.skipped} already present)` : ''}.`);
-      }
+      const t = window.setTimeout(() => {
+        if (d.failed > 0) {
+          fail(d.error || 'Some default songs could not be downloaded.');
+          report(`Downloaded ${d.imported}, skipped ${d.skipped}, failed ${d.failed}.`);
+        } else {
+          report(`Downloaded ${d.imported} default songs${d.skipped ? ` (${d.skipped} already present)` : ''}.`);
+        }
+      }, 0);
+      return () => window.clearTimeout(t);
     }
-  }, [state?.defaults?.running, state?.defaults?.done, state?.defaults?.current]);
+  }, [state?.defaults]);
   const current = state?.tracks.find((t) => t[0] === state.id);
-  useEffect(() => {setSeek(null);clock(state?.position||0);}, [state?.id]);
+  const [prevTrackId, setPrevTrackId] = useState(state?.id);
+  if (prevTrackId !== state?.id) {
+    setPrevTrackId(state?.id);
+    setSeek(null);
+    clock(state?.position || 0);
+  }
   const writing=useRef(0);
   const listening = useCommittedRef(joined);
   async function refresh(cmd = 'state', data = {}) {
@@ -334,12 +362,13 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
     if(!joined)return;
     return ()=>{void call(team,'music','state',{listening:false}).catch(()=>{});};
   },[joined,team]);
+  const refreshRef = useCommittedRef(refresh);
   useEffect(() => {
     if (!open && !joined && !timer.opted) return;
     let active = true,
       pollId: number;
     async function poll() {
-      await refresh();
+      await refreshRef.current();
       if (active) pollId = window.setTimeout(poll, 1600);
     }
     void poll();
@@ -347,7 +376,7 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
       active = false;
       clearTimeout(pollId);
     };
-  }, [team, open, joined,timer.opted]);
+  }, [team, open, joined, timer.opted, refreshRef]);
   function sync() {
     const el = audio.current,
       t = target.current;
@@ -358,16 +387,22 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
     if (!t.play) el.pause();
     else if (el.paused && !el.ended) void el.play().catch(() => fail('Click Listen to enable playback.'));
   }
+  const currentId = current?.[0];
+  const audioTrackKey = `${joined ? 1 : 0}|${currentId ?? ''}`;
+  const [prevAudioTrackKey, setPrevAudioTrackKey] = useState(audioTrackKey);
+  if (prevAudioTrackKey !== audioTrackKey) {
+    setPrevAudioTrackKey(audioTrackKey);
+    if (joined && currentId) length(0);
+  }
   useEffect(() => {
-    if (!joined || !current) {output.clearTail();return;}
+    if (!joined || !currentId) {output.clearTail();return;}
     const el=new Audio();
     const events = new AbortController();
     el.dataset.music='true';
     el.crossOrigin='anonymous';
     const unbindOutput = bindAudioOutput(el);
     let live=true;
-    length(0);
-    void load(team,current[0],true).then(f=>{
+    void load(team,currentId,true).then(f=>{
       if(!live)return;
       audio.current=el;
       mount.current?.append(el);
@@ -386,7 +421,7 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
       events.abort();
       output.release(true);
     };
-  }, [joined, state?.id, team]);
+  }, [joined, currentId, team, output]);
   useEffect(()=>()=>output.release(false),[output]);
   useEffect(() => {
     if(!state?.playing)output.clearTail();
@@ -394,19 +429,22 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
       sync();
       if(audio.current?.ended && state?.playing)advance.current(false);
     }
-  }, [state, joined]);
+  }, [state, joined, output]);
   function setTrack(id: string, playing: boolean, position = 0, playlist = state?.playlist ?? "all") {
     fail('');
     void refresh('set', { id, playing, position, playlist, anchor: state?.anchor ?? 0 });
   }
+  const setTrackRef = useCommittedRef(setTrack);
+  const canSeek = state?.control !== false;
+  const playing = !!state?.playing;
   useEffect(() => {
-    if (seek === null || !current || state?.control===false) return;
+    if (seek === null || !currentId || !canSeek) return;
     const loadTimer = setTimeout(() => {
-      setTrack(current[0], !!state?.playing, seek);
+      setTrackRef.current(currentId, playing, seek);
       setSeek(null);
     }, 220);
     return () => clearTimeout(loadTimer);
-  }, [seek, state?.id]);
+  }, [seek, currentId, playing, canSeek, setTrackRef]);
   function dequeue(id:string){join(true);void refresh('dequeue',{id,anchor:state?.anchor});}
   function next(delta = 1, ended = false,early=false) {
     if (!state?.control || !current) return;
@@ -522,10 +560,13 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
             {social && joined && state?.playing && <button disabled={social.voted} onClick={()=>refresh('vote',{anchor:state.anchor})}>Vote to skip · {social.votes}/{social.threshold}</button>}
           </section>
           {error && <div role="alert" className="vc-row"><span className="flex-1">{error}</span><button title="Dismiss error" onClick={()=>fail('')}><X size={14}/></button></div>}
+          {/* oxlint-disable-next-line react/refs -- actions callbacks only touch refs inside user event handlers */}
           {actions && <nav className="vm-tabs">{['Library','Queue','Playlists','Mixer','Focus'].map(t=>
             <button key={t} aria-label={t==="Focus"?"Focus timer":t} aria-pressed={page===t} onClick={()=>tab(t)}>{t}{t==='Queue' && !!social?.queue.length && ' '+social.queue.length}</button>)}</nav>}
           {timer.label && page!=='Focus' && <button onClick={()=>tab('Focus')}>{timer.label}</button>}
+          {/* oxlint-disable-next-line react/refs -- actions callbacks only touch refs inside user event handlers */}
           {actions && page==='Queue' && <Queue {...actions}/>}
+          {/* oxlint-disable-next-line react/refs -- actions callbacks only touch refs inside user event handlers */}
           {actions && page==='Playlists' && <Playlists {...actions} all={state?.tracks.map(t=>t[0])||[]}/>}
           {page==='Mixer' && <Mixer/>}
           {social && page==='Focus' && <FocusPanel s={social} send={refresh} timer={timer} listen={()=>join(true)}/>}
@@ -668,10 +709,10 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
               try {
                 chooseFilter('all');
                 search('');
-                for (const [index, file] of files.entries()) {
+                await forEachSerial(files.entries(), async ([index, file]) => {
                   if (files.length > 1) report('Uploading ' + (index+1) + ' of ' + files.length);
                   try {await uploadAsset(team,file,true,global);}catch(err){fail(file.name+': '+String(err));}
-                }
+                });
               } catch(loadError) {fail(String(loadError));}
               finally {
                 report('');

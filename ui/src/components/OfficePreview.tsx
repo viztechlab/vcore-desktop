@@ -365,6 +365,7 @@ export function OfficePreview({
       {!file ? (
         <p className="p-3 text-xs">{!error && 'Loading…'}</p>
       ) : edit ? (
+        // oxlint-disable-next-line react/iframe-missing-sandbox -- Isolated loopback ONLYOFFICE editor needs full SDK/WASM execution.
         <iframe
           className="flex-1 w-full border-0"
           title={name}

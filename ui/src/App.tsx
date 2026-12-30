@@ -1,4 +1,6 @@
+import { findLastMatching, sortedCopy } from './lib/array-order';
 import { useCommittedRef } from './lib/use-committed-ref';
+import { useKeyedState } from './lib/use-keyed-state';
 import { useRealtimeWork } from './lib/performance-mode';
 import { badgeTimer } from './lib/performance-mode';
 import { TeamMusic, MusicProvider } from './components/TeamMedia';
@@ -108,11 +110,10 @@ import { openFileOnComputer, revealFileOnComputer } from './lib/local-files';
 import { toast } from './lib/toast';
 import { PilotBar } from './pilot/PilotBar';
 import { pilotWindows } from './lib/pilot-api';
-import { useIsMobile } from './lib/use-viewport';
+import { useIsMobile, useMediaQuery } from './lib/use-viewport';
 import { useBackdropDismiss } from './lib/use-backdrop-dismiss';
 import {
   applyPreferencesToDocument,
-  resolveEffectiveTheme,
   updatePreferences,
   usePreferences,
 } from './lib/preferences';
@@ -134,7 +135,10 @@ function draftPermission(project: ProjectDto | null, fallback: PermMode, workspa
 
 export function App() {
   const [appPrefs] = usePreferences();
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => resolveEffectiveTheme(appPrefs.themeMode));
+  const lightSystemTheme = useMediaQuery('(prefers-color-scheme: light)');
+  const theme = appPrefs.themeMode === 'dark' || appPrefs.themeMode === 'light'
+    ? appPrefs.themeMode
+    : lightSystemTheme ? 'light' : 'dark';
   const [modeStatus, setModeStatus] = useState<ModeStatus>({
     mode: 'local', port: 8788, bindAddr: '127.0.0.1:8788', hostInitialized: false, mdnsEnabled: true, lanAddresses: ['127.0.0.1'],
   });
@@ -186,27 +190,28 @@ export function App() {
       })
         .then((res) => {
           if (!alive) return;
-          const joined: SidebarRoom[] = (res.rooms ?? [])
-            .filter((r) => r.joined && !r.archived)
-            .map((r) => ({
-              id: r.id,
-              name: r.name,
-              kind: r.kind,
-              source: r.source,
-              via: r.via || 'local',
-              admin: Boolean(r.admin),
-              manage: Boolean(r.manage),
-              access: r.access || 'INVITE_ONLY',
-              audio: Boolean(r.audio),
-              archived: Boolean(r.archived),
-            }))
-            .sort((a, b) =>
+          const joined: SidebarRoom[] = sortedCopy(
+            (res.rooms ?? [])
+              .filter((r) => r.joined && !r.archived)
+              .map((r) => ({
+                id: r.id,
+                name: r.name,
+                kind: r.kind,
+                source: r.source,
+                via: r.via || 'local',
+                admin: Boolean(r.admin),
+                manage: Boolean(r.manage),
+                access: r.access || 'INVITE_ONLY',
+                audio: Boolean(r.audio),
+                archived: Boolean(r.archived),
+              })),
+            (a, b) =>
               a.kind === 'GENERAL'
                 ? -1
                 : b.kind === 'GENERAL'
                   ? 1
                   : a.name.localeCompare(b.name),
-            );
+          );
           setSidebarRooms(joined);
         })
         .catch(() => {});
@@ -264,13 +269,13 @@ export function App() {
   const [newTeam,showNewTeam]=useState(false)
   const [dmCreateOpen, setDmCreateOpen] = useState(false);
   const [embeddedPilotOpen, setEmbeddedPilotOpen] = useState(false);
-  const handleOpenPilot = useCallback(() => {
+  function handleOpenPilot() {
     if (pilotWindows.isNativeAvailable()) {
       void pilotWindows.openBar();
     } else {
       setEmbeddedPilotOpen((prev) => !prev);
     }
-  }, []);
+  }
   const [profilesSnapshot, setProfilesSnapshot] = useState<ProfilesSnapshot | null>(null);
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const [manageProfilesOpen, setManageProfilesOpen] = useState(false);
@@ -335,10 +340,10 @@ export function App() {
 
   useEffect(() => {
     if (!isTauriDesktop()) return;
-    // Silent auto-check on startup (8s delay so boot stays snappy) + every 6 hours.
+    // Silent async auto-check on startup (3s delay so boot stays snappy) + every 6 hours.
     const initialTimer = window.setTimeout(() => {
       void handleCheckForUpdates({ silent: true });
-    }, 8_000);
+    }, 3_000);
     const periodicTimer = window.setInterval(() => {
       void handleCheckForUpdates({ silent: true });
     }, 6 * 60 * 60 * 1000);
@@ -382,10 +387,13 @@ export function App() {
   }, []);
   useEffect(() => {
     if (!serverOnline) return;
-    void refreshScheduledThreads();
+    const initTimer = window.setTimeout(() => { void refreshScheduledThreads(); }, 0);
     const onChanged = () => { void refreshScheduledThreads(); };
     window.addEventListener('vcore-automations-changed', onChanged);
-    return () => window.removeEventListener('vcore-automations-changed', onChanged);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener('vcore-automations-changed', onChanged);
+    };
   }, [serverOnline, refreshScheduledThreads]);
   const [teamsOpen, setTeamsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -404,7 +412,7 @@ export function App() {
   };
   const activeKey = activeThreadId ?? '__new__';
   const [commandQueueByThread, setCommandQueueByThread] = useState<Record<string, QueueItem[]>>({});
-  const commandQueue = commandQueueByThread[activeKey] ?? [];
+  const commandQueue = useMemo(() => commandQueueByThread[activeKey] ?? [], [commandQueueByThread, activeKey]);
   const setCommandQueue = (upd: QueueItem[] | ((prev: QueueItem[]) => QueueItem[])) => {
     setCommandQueueByThread((prev) => {
       const cur = prev[activeKey] ?? [];
@@ -412,14 +420,10 @@ export function App() {
       return { ...prev, [activeKey]: next };
     });
   };
-  const [replyTargetByThread, setReplyTargetByThread] = useState<Record<string, MessageDto | null>>({});
-  const replyTarget = replyTargetByThread[activeKey] ?? null;
-  const setReplyTarget = (val: MessageDto | null) => {
-    setReplyTargetByThread((prev) => ({ ...prev, [activeKey]: val }));
-  };
+  const [replyTarget, setReplyTarget] = useKeyedState<MessageDto | null>(activeKey, null);
   const [redoItem, setRedoItem] = useState<{ threadId: string; text: string } | null>(null);
-  const [gitChangeCount, setGitChangeCount] = useState(0);
-  const [bgRunningCount, setBgRunningCount] = useState(0);
+  const [gitChangeCount, setGitChangeCount] = useKeyedState<number>(activeThreadId && serverOnline ? activeThreadId : null, 0);
+  const [bgRunningCount, setBgRunningCount] = useKeyedState<number>(activeThreadId && serverOnline ? activeThreadId : null, 0);
   const [selectedSubagentId, setSelectedSubagentId] = useState<string | null>(null);
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const [focusComposerSignal, setFocusComposerSignal] = useState(0);
@@ -430,7 +434,7 @@ export function App() {
   const setPendingQuestion = (val: PendingQuestionPayload | null) => {
     setPendingQuestionByThread((prev) => ({ ...prev, [activeKey]: val }));
   };
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [isStreaming, setIsStreaming] = useKeyedState(activeThreadId, false);
   const [runningTeamSlotByThread, setRunningTeamSlotByThread] = useState<Record<string, string | null>>({});
   const [streamingThreads, setStreamingThreads] = useState<Record<string, boolean>>({});
   useRealtimeWork(Object.values(streamingThreads).some(Boolean));
@@ -441,10 +445,6 @@ export function App() {
     () => extractSubagents(messages, liveTools, activeStreaming).filter((s) => s.status === 'running').length,
     [messages, liveTools, activeStreaming],
   );
-  useEffect(() => {
-    setIsStreaming(activeThreadId ? Boolean(streamingThreads[activeThreadId]) : false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeThreadId]);
 
   // Knowledge state
   const [knowledgeTab] = useState<KnowledgeTab>(() => readKnowledgeTab());
@@ -552,7 +552,7 @@ export function App() {
       if (!Number.isFinite(lastMs)) continue;
       const readAt = threadReadAt[t.id];
       if (!readAt) {
-        if (readBaselineRef.current) ids.add(t.id);
+        if (Object.keys(threadReadAt).length > 0) ids.add(t.id);
         continue;
       }
       const readMs = Date.parse(readAt);
@@ -567,10 +567,9 @@ export function App() {
     markThreadRead(activeThreadId, true);
   }, [activeThreadId, viewMode, markThreadRead]);
 
-  const activeThreadLastMessageAt = useMemo(
-    () => (activeThreadId ? threads.find((t) => t.id === activeThreadId)?.lastMessageAt ?? null : null),
-    [threads, activeThreadId],
-  );
+  const activeThreadLastMessageAt = activeThreadId
+    ? threads.find((t) => t.id === activeThreadId)?.lastMessageAt ?? null
+    : null;
 
   // Incoming messages in the open, visible thread count as read unless the
   // user explicitly marked that thread unread.
@@ -629,8 +628,8 @@ export function App() {
     window.addEventListener('vcore:inspect-subagent', onInspect);
     return () => window.removeEventListener('vcore:inspect-subagent', onInspect);
   }, []);
-  const [revealRequest, setRevealRequest] = useState<{ path: string; nonce: number } | null>(null);
-  const [localFileMenu, setLocalFileMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const [revealRequest, setRevealRequest] = useKeyedState<{ path: string; nonce: number } | null>(activeThreadId, null);
+  const [localFileMenu, setLocalFileMenu] = useKeyedState<{ x: number; y: number; path: string } | null>(activeThreadId, null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.innerWidth >= 240 && window.innerWidth < 768 ? false : readSidebarOpen(),
   );
@@ -639,13 +638,18 @@ export function App() {
 
   // When crossing into a mobile viewport, collapse inline side panels so content stays full-width.
   // Ignore minimized / hidden desktop windows (Windows WebView2 shrinks innerWidth on minimize).
-  useEffect(() => {
-    if (!isMobile) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
-    if (typeof window !== 'undefined' && window.innerWidth < 240) return;
-    setSidebarOpen(false);
-    setRightOpen(false);
-  }, [isMobile]);
+  const [prevIsMobile, setPrevIsMobile] = useState(isMobile);
+  if (prevIsMobile !== isMobile) {
+    setPrevIsMobile(isMobile);
+    if (
+      isMobile &&
+      !(typeof document !== 'undefined' && document.hidden) &&
+      !(typeof window !== 'undefined' && window.innerWidth < 240)
+    ) {
+      setSidebarOpen(false);
+      setRightOpen(false);
+    }
+  }
 
   useEffect(() => {
     if (!isMobile || !sidebarOpen) return;
@@ -795,18 +799,20 @@ export function App() {
   );
   const panelPersistThreadRef = useRef<string | null>(null);
   const initialThreadRestoredRef = useRef(false);
-  const appliedThreadSettingsRef = useRef<string | null>(null);
 
   useEffect(() => {
     applyPreferencesToDocument(appPrefs);
-    setTheme(resolveEffectiveTheme(appPrefs.themeMode));
   }, [appPrefs]);
 
-  useEffect(() => {
-    if (activeThreadId || pendingProjectId) return;
-    setExecMode(appPrefs.defaultExecMode);
-    setPermMode(appPrefs.defaultPermMode);
-  }, [appPrefs.defaultExecMode, appPrefs.defaultPermMode, activeThreadId, pendingProjectId]);
+  const defaultModeKey = !activeThreadId && !pendingProjectId ? `${appPrefs.defaultExecMode}|${appPrefs.defaultPermMode}` : null;
+  const [prevDefaultModeKey, setPrevDefaultModeKey] = useState(defaultModeKey);
+  if (prevDefaultModeKey !== defaultModeKey) {
+    setPrevDefaultModeKey(defaultModeKey);
+    if (defaultModeKey) {
+      setExecMode(appPrefs.defaultExecMode);
+      setPermMode(appPrefs.defaultPermMode);
+    }
+  }
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : '');
@@ -837,26 +843,21 @@ export function App() {
   // Restore per-thread right panel (Explorer / Git / Browser / Terminal / Context / Knowledge)
   // before persisting changes, mirroring DPCORE's `cowork:panel-rail:active-thread:<id>`.
   // Skipped when the user enabled "Keep right panel state across chats" in Preferences.
-  useEffect(() => {
-    if (!activeThreadId) {
-      panelPersistThreadRef.current = null;
-      return;
-    }
-    if (!appPrefs.sharedRightPanel) {
+  const panelRestoreKey = `${activeThreadId ?? ''}|${appPrefs.sharedRightPanel ? 1 : 0}`;
+  const [prevPanelRestoreKey, setPrevPanelRestoreKey] = useState(panelRestoreKey);
+  if (prevPanelRestoreKey !== panelRestoreKey) {
+    setPrevPanelRestoreKey(panelRestoreKey);
+    if (activeThreadId && !appPrefs.sharedRightPanel) {
       const remembered = readThreadPanel(activeThreadId);
       if (remembered) {
         setRightTab(remembered.tab);
         setRightOpen(remembered.open);
       }
     }
-    panelPersistThreadRef.current = activeThreadId;
-  }, [activeThreadId, appPrefs.sharedRightPanel]);
-
-  // Reveal request and chat file menu belong to one thread only.
+  }
   useEffect(() => {
-    setRevealRequest(null);
-    setLocalFileMenu(null);
-  }, [activeThreadId]);
+    panelPersistThreadRef.current = activeThreadId ?? null;
+  }, [activeThreadId, appPrefs.sharedRightPanel]);
 
   useEffect(() => {
     if (!activeThreadId || panelPersistThreadRef.current !== activeThreadId) return;
@@ -1093,7 +1094,7 @@ export function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, []);
+  }, [setIsStreaming]);
 
   // Discord-style presence (web cowork parity): load my snapshot and write the
   // manual status / custom status message back through the presence endpoint.
@@ -1152,61 +1153,58 @@ export function App() {
     }
   }, [efforts]);
 
-  useEffect(() => {
-    setReplyTarget(null);
-  }, [activeThreadId]);
-
   // Per-thread model / thinking effort / mode / permission / assistant memory
   // (DPCORE thread.settings parity): switching chats restores what THAT chat
   // last used instead of leaving the previous thread's pick on screen. New
   // chats keep the global last-used values already held in state.
-  useEffect(() => {
-    if (!activeThreadId) {
-      appliedThreadSettingsRef.current = null;
-      return;
-    }
-    if (appliedThreadSettingsRef.current === activeThreadId) return;
-    if (providers.length === 0) return;
+  const [appliedSettingsThread, setAppliedSettingsThread] = useState<string | null>(null);
+  if (!activeThreadId) {
+    if (appliedSettingsThread !== null) setAppliedSettingsThread(null);
+  } else if (appliedSettingsThread !== activeThreadId && providers.length > 0) {
     const thread = threads.find((t) => t.id === activeThreadId);
-    if (!thread) return;
-    appliedThreadSettingsRef.current = activeThreadId;
-    const s = (thread.settingsJson ?? {}) as Record<string, unknown>;
-    const savedModelId = typeof s.modelId === 'string' ? s.modelId.trim() : '';
-    const provider = savedModelId ? providers.find((p) => p.id === savedModelId) : undefined;
-    if (provider) {
-      setSelectedProviderId(provider.id);
-      const savedThinking = typeof s.thinking === 'string' ? s.thinking.trim().toLowerCase() : '';
-      setEfforts((prev) => {
-        const key = modelKey(provider);
-        if ((prev[key] ?? '') === savedThinking) return prev;
-        return { ...prev, [key]: savedThinking };
-      });
+    if (thread) {
+      setAppliedSettingsThread(activeThreadId);
+      const s = (thread.settingsJson ?? {}) as Record<string, unknown>;
+      const savedModelId = typeof s.modelId === 'string' ? s.modelId.trim() : '';
+      const provider = savedModelId ? providers.find((p) => p.id === savedModelId) : undefined;
+      if (provider) {
+        setSelectedProviderId(provider.id);
+        const savedThinking = typeof s.thinking === 'string' ? s.thinking.trim().toLowerCase() : '';
+        setEfforts((prev) => {
+          const key = modelKey(provider);
+          if ((prev[key] ?? '') === savedThinking) return prev;
+          return { ...prev, [key]: savedThinking };
+        });
+      }
+      if (s.mode === 'agent' || s.mode === 'plan' || s.mode === 'ask') setExecMode(s.mode);
+      if (
+        s.permissionMode === 'auto' ||
+        s.permissionMode === 'ask' ||
+        s.permissionMode === 'allow' ||
+        s.permissionMode === 'deny-readonly'
+      ) {
+        setPermMode(s.permissionMode);
+      }
+      if (
+        typeof s.assistantCode === 'string' &&
+        s.assistantCode &&
+        assistants.some((a) => a.code === s.assistantCode)
+      ) {
+        setSelectedAssistant(s.assistantCode);
+      }
     }
-    if (s.mode === 'agent' || s.mode === 'plan' || s.mode === 'ask') setExecMode(s.mode);
-    if (
-      s.permissionMode === 'auto' ||
-      s.permissionMode === 'ask' ||
-      s.permissionMode === 'allow' ||
-      s.permissionMode === 'deny-readonly'
-    ) {
-      setPermMode(s.permissionMode);
-    }
-    if (
-      typeof s.assistantCode === 'string' &&
-      s.assistantCode &&
-      assistants.some((a) => a.code === s.assistantCode)
-    ) {
-      setSelectedAssistant(s.assistantCode);
-    }
-  }, [activeThreadId, threads, providers, assistants]);
+  }
 
   const activeThreadWsKey = threads.find((t) => t.id === activeThreadId)?.workspaceKey ?? null;
 
+  const [prevWsThreadKey, setPrevWsThreadKey] = useState<string | null>(activeThreadId && serverOnline ? activeThreadId : null);
+  const wsThreadKey = activeThreadId && serverOnline ? activeThreadId : null;
+  if (prevWsThreadKey !== wsThreadKey) {
+    setPrevWsThreadKey(wsThreadKey);
+    if (!wsThreadKey) setThreadWorkspace(null);
+  }
   useEffect(() => {
-    if (!activeThreadId || !serverOnline) {
-      setThreadWorkspace(null);
-      return;
-    }
+    if (!activeThreadId || !serverOnline) return;
     let cancelled = false;
     vcoreApi.getThreadWorkspace(activeThreadId)
       .then((info) => {
@@ -1220,21 +1218,16 @@ export function App() {
     };
   }, [activeThreadId, serverOnline, activeThreadWsKey, projects]);
 
-  useEffect(() => {
-    if (!activeThreadId || !serverOnline) {
-      if (!activeThreadId) {
-        setTodos([]);
-        setNotes([]);
-        setPlans([]);
-        setThreadContext(null);
-      }
-      return;
-    }
-    // Reset per-thread tasks/notes/plans immediately when switching threads so
-    // the previous thread's Tasks card never flashes or leaks onto another chat.
+  const [prevKnowledgeThreadKey, setPrevKnowledgeThreadKey] = useState<string | null>(activeThreadId);
+  if (prevKnowledgeThreadKey !== activeThreadId) {
+    setPrevKnowledgeThreadKey(activeThreadId);
     setTodos([]);
     setNotes([]);
     setPlans([]);
+    if (!activeThreadId) setThreadContext(null);
+  }
+  useEffect(() => {
+    if (!activeThreadId || !serverOnline) return;
     // Live tool state is keyed by message id and survives thread switches:
     // clearing it here restarted a running generate_image card from 0% when
     // the user came back (the server's persisted row only holds the original
@@ -1812,6 +1805,7 @@ export function App() {
       sock.emit('thread:leave', activeThreadId);
       sock.disconnect();
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- thread socket reconnects only when activeThreadId or serverOnline changes
   }, [activeThreadId, serverOnline]);
 
   // Global background socket: tracks streaming / waiting-for-answer status across
@@ -1936,7 +1930,7 @@ export function App() {
       bgSock.disconnect();
       bgSocketRef.current = null;
     };
-  }, [threadRef, serverOnline]);
+  }, [threadRef, serverOnline, mergeFetchedMessages]);
 
   useEffect(() => {
     const bgSock = bgSocketRef.current;
@@ -1953,10 +1947,7 @@ export function App() {
 
   // Keep the Source Control badge on the slim right rail live.
   useEffect(() => {
-    if (!activeThreadId || !serverOnline) {
-      setGitChangeCount(0);
-      return;
-    }
+    if (!activeThreadId || !serverOnline) return;
     let active = true;
     const poll = () => {
       vcoreApi
@@ -1985,14 +1976,11 @@ export function App() {
       clearTimeout(refreshTimer);
       window.removeEventListener('vcore:git-refresh',refresh);
     };
-  }, [activeThreadId, serverOnline, activeThreadWsKey]);
+  }, [activeThreadId, serverOnline, activeThreadWsKey, setGitChangeCount]);
 
   // Terminal rail badge: number of running background tasks in this chat.
   useEffect(() => {
-    if (!activeThreadId || !serverOnline) {
-      setBgRunningCount(0);
-      return;
-    }
+    if (!activeThreadId || !serverOnline) return;
     let active = true;
     const poll = () => {
       vcoreApi
@@ -2016,16 +2004,20 @@ export function App() {
       window.removeEventListener('vcore:bg-refresh', refresh);
       window.removeEventListener('vcore:bg-done', refresh);
     };
-  }, [activeThreadId, serverOnline]);
+  }, [activeThreadId, serverOnline, setBgRunningCount]);
 
+  const handleSendRef = useCommittedRef(handleSend);
   useEffect(() => {
     const threadBusy = activeStreaming;
     if (!threadBusy && commandQueue.length > 0) {
       const [next, ...rest] = commandQueue;
-      setCommandQueue(rest);
-      void handleSend(next.text, next.model, { bypassQueue: true });
+      const timer = window.setTimeout(() => {
+        setCommandQueueByThread((prev) => ({ ...prev, [activeKey]: rest }));
+        void handleSendRef.current(next.text, next.model, { bypassQueue: true });
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
-  }, [activeStreaming, commandQueue]);
+  }, [activeStreaming, commandQueue, activeKey, handleSendRef]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -2152,19 +2144,22 @@ export function App() {
   );
 
   // Restore saved team layout mode per thread and reset slot to Team aggregate on thread switch.
-  useEffect(() => {
+  const teamViewKey = `${activeThreadId ?? ''}|${activeIsTeam ? 1 : 0}`;
+  const [prevTeamViewKey, setPrevTeamViewKey] = useState(teamViewKey);
+  if (prevTeamViewKey !== teamViewKey) {
+    setPrevTeamViewKey(teamViewKey);
     setTeamSlot(TEAM_AGG_SLOT);
     if (!activeThreadId || !activeIsTeam) {
       setTeamViewMode('single');
-      return;
+    } else {
+      try {
+        const saved = window.localStorage.getItem(`vcore.teamView.${activeThreadId}`);
+        setTeamViewMode(saved === 'parallel' || saved === 'board' ? saved : 'single');
+      } catch {
+        setTeamViewMode('single');
+      }
     }
-    try {
-      const saved = window.localStorage.getItem(`vcore.teamView.${activeThreadId}`);
-      setTeamViewMode(saved === 'parallel' || saved === 'board' ? saved : 'single');
-    } catch {
-      setTeamViewMode('single');
-    }
-  }, [activeThreadId, activeIsTeam]);
+  }
 
   const changeTeamViewMode = (mode: TeamViewMode) => {
     setTeamViewMode(mode);
@@ -2495,13 +2490,12 @@ export function App() {
       // drift): remember what this run actually uses so the next visit to the
       // thread restores it.
       const cur = (threads.find((t) => t.id === tid)?.settingsJson ?? {}) as Record<string, unknown>;
-      const saved = (v: unknown) => (typeof v === 'string' ? v : '');
       const moved =
-        saved(cur.modelId) !== (runModel.providerId ?? '') ||
-        saved(cur.thinking) !== (runModel.thinkingLevel ?? '') ||
-        saved(cur.mode) !== execMode ||
-        saved(cur.permissionMode) !== permMode ||
-        saved(cur.assistantCode) !== runModel.assistantCode;
+        (typeof cur.modelId === 'string' ? cur.modelId : '') !== (runModel.providerId ?? '') ||
+        (typeof cur.thinking === 'string' ? cur.thinking : '') !== (runModel.thinkingLevel ?? '') ||
+        (typeof cur.mode === 'string' ? cur.mode : '') !== execMode ||
+        (typeof cur.permissionMode === 'string' ? cur.permissionMode : '') !== permMode ||
+        (typeof cur.assistantCode === 'string' ? cur.assistantCode : '') !== runModel.assistantCode;
       if (moved) {
         void saveThreadSettings(tid, {
           modelId: runModel.providerId ?? null,
@@ -2599,14 +2593,13 @@ export function App() {
           .filter((m) => !removedSet.has(m.id))
           .map((m) =>
             softSet.has(m.id)
-              ? {
-                  ...m,
+              ? Object.assign({}, m, {
                   content: 'This message was deleted.',
                   contentType: 'text',
                   deletedAt: deletedTs,
                   toolCallsJson: null,
                   metadataJson: null,
-                }
+                })
               : m,
           ),
       );
@@ -2644,9 +2637,7 @@ export function App() {
         const pending = persisted.filter((m) => !known.has(m.id));
         const match =
           pending.find((m) => m.senderType === 'user' && m.content === targetText) ||
-          [...persisted]
-            .reverse()
-            .find((m) => m.senderType === 'user' && m.content === targetText);
+          findLastMatching(persisted, (m) => m.senderType === 'user' && m.content === targetText);
         if (match) targetId = match.id;
       } catch {
         // fall through: the API will report if the id is unknown
@@ -2783,7 +2774,7 @@ export function App() {
         return;
       }
       case 'undo': {
-        const lastUser = [...messages].reverse().find((m) => m.senderType === 'user');
+        const lastUser = findLastMatching(messages, (m) => m.senderType === 'user');
         if (lastUser) await handleUndoMessage(lastUser.id);
         return;
       }
@@ -2869,14 +2860,15 @@ export function App() {
     globalShortcutActionsRef.current = {
       openAutomations,
       selectAdjacentThread: (delta) => {
-        const visible = threads
-          .filter((t) => !(t.settingsJson as Record<string, unknown> | undefined)?.archived)
-          .sort((a, b) => {
+        const visible = sortedCopy(
+          threads.filter((t) => !(t.settingsJson as Record<string, unknown> | undefined)?.archived),
+          (a, b) => {
             const ap = (a.settingsJson as Record<string, unknown> | undefined)?.pinned ? 1 : 0;
             const bp = (b.settingsJson as Record<string, unknown> | undefined)?.pinned ? 1 : 0;
             if (ap !== bp) return bp - ap;
             return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
-          });
+          },
+        );
         if (visible.length === 0) return;
         const idx = visible.findIndex((t) => t.id === activeThreadId);
         const nextIdx =
@@ -3013,6 +3005,8 @@ export function App() {
     });
   }
 
+  const navigateToRef = useCommittedRef(navigateTo);
+  const setStatusErrorRef = useCommittedRef(setStatusError);
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__ || !profile?.id) return;
     const key = 'vcore.pilot.visible.' + profile.id;
@@ -3025,8 +3019,8 @@ export function App() {
         setThreads(rows);
         setPendingProjectId(null);
         setPendingWorkspaceKey(null);
-        navigateTo('chat', id);
-      }).catch(() => setStatusError('Could not open the thread.'));
+        navigateToRef.current('chat', id);
+      }).catch(() => setStatusErrorRef.current('Could not open the thread.'));
     };
     window.addEventListener('pilot-open-thread', open);
     const clear = () => localStorage.removeItem(key);
@@ -3036,7 +3030,7 @@ export function App() {
       window.removeEventListener('pagehide', clear);
       localStorage.removeItem(key);
     };
-  }, [profile?.id, viewMode, activeThreadId, navIndex]);
+  }, [profile?.id, viewMode, activeThreadId, navIndex, navigateToRef, setStatusErrorRef]);
 
   function handleGoBack() {
     if (!canGoBack) return;
@@ -3394,31 +3388,27 @@ export function App() {
     return out;
   }, [sidebarRooms, threads]);
 
-  const handleOpenMentionedChannel = useCallback(
-    (ch: ChannelMentionTarget) => {
-      if (ch.kind === 'room') {
-        if (ch.roomKind === 'GENERAL') {
-          openRooms({ general: true });
-        } else {
-          openRooms({
-            id: ch.id,
-            name: ch.name,
-            via: ch.via,
-            team: ch.roomKind === 'TEAM',
-            source: ch.source,
-          });
-        }
-        return;
+  const handleOpenMentionedChannel = (ch: ChannelMentionTarget) => {
+    if (ch.kind === 'room') {
+      if (ch.roomKind === 'GENERAL') {
+        openRooms({ general: true });
+      } else {
+        openRooms({
+          id: ch.id,
+          name: ch.name,
+          via: ch.via,
+          team: ch.roomKind === 'TEAM',
+          source: ch.source,
+        });
       }
-      if (ch.threadId) {
-        setPendingProjectId(null);
-        setPendingWorkspaceKey(null);
-        navigateTo('chat', ch.threadId);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+      return;
+    }
+    if (ch.threadId) {
+      setPendingProjectId(null);
+      setPendingWorkspaceKey(null);
+      navigateTo('chat', ch.threadId);
+    }
+  };
 
   function renderChatStage(compact: boolean) {
     return (
@@ -3437,7 +3427,7 @@ export function App() {
                 const dupCount = slots.filter((s) => s.code === slot.code).length;
                 return filterMessagesForSlot(messages, slot, dupCount).map((m) =>
                   m.senderType === 'user' && m.content?.startsWith('[slot:')
-                    ? { ...m, content: m.content.replace(/^\[slot:[^\]]+\]\s*/i, '') }
+                    ? Object.assign({}, m, { content: m.content.replace(/^\[slot:[^\]]+\]\s*/i, '') })
                     : m,
                 );
               })()}
@@ -4066,7 +4056,7 @@ export function App() {
               for (const p of prev) {
                 if (byId.has(p.id)) ordered.push(p);
               }
-              return ordered.map((p, i) => ({ ...p, sortOrder: i + 1 }));
+              return ordered.map((p, i) => Object.assign({}, p, { sortOrder: i + 1 }));
             });
             void vcoreApi.reorderProjects(ids).catch(() => {
               void vcoreApi.listProjects().then(setProjects).catch(() => {});

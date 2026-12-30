@@ -24,8 +24,12 @@ interface ImageLightboxProps {
 export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
   const backdrop = useBackdropDismiss(onClose);
   const [menu, setMenu] = useState<ImageMenuState | null>(null);
-  useEffect(() => {
+  const [prevImage, setPrevImage] = useState(image);
+  if (prevImage !== image) {
+    setPrevImage(image);
     setMenu(null);
+  }
+  useEffect(() => {
     if (!image) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();

@@ -189,7 +189,7 @@ export function ShortcutsSettings() {
                             <span>Press keys…</span>
                           ) : parts.length > 0 ? (
                             parts.map((p, idx) => (
-                              <span key={idx} className="inline-flex items-center gap-1">
+                              <span key={`${p}-${parts.slice(0, idx).join('+')}`} className="inline-flex items-center gap-1">
                                 {idx > 0 && <span style={{ color: 'var(--text-dim)' }}>+</span>}
                                 <span>{p}</span>
                               </span>

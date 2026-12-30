@@ -251,6 +251,7 @@ export const fetchArcadeVideoBlobUrl = async (
   let mime = 'video/mp4';
   for (;;) {
     if (signal?.aborted) return null;
+    // oxlint-disable-next-line no-await-in-loop -- Chunked video download advances offset sequentially.
     const r = await arcade<{ size: number; mime?: string; data: string }>(addr, 'videoPart', {
       id,
       version,

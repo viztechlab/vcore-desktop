@@ -1,3 +1,4 @@
+import { sortedCopy } from './array-order';
 import { getApiBase, vcoreApi, type VoiceCapabilitiesDto } from './api';
 import { applyContextOutput, applyOutputDevice, openMicrophone } from './audio-devices';
 
@@ -592,7 +593,7 @@ interface SpeechRecLike {
   interimResults: boolean;
   lang: string;
   onresult: ((ev: SpeechRecEventLike) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
+  addEventListener(type: 'error', listener: (ev: { error?: string }) => void): void;
   onend: (() => void) | null;
   start(): void;
   stop(): void;
@@ -663,13 +664,13 @@ export class BrowserSpeechSession {
         opts.onUpdate?.(this.getFullTranscript(), nextInterim);
       };
 
-      rec.onerror = (ev) => {
+      rec.addEventListener('error', (ev) => {
         const code = ev?.error || 'unknown';
         if (code !== 'no-speech' && code !== 'aborted') {
           this.failed = true;
           opts.onError?.(code);
         }
-      };
+      });
 
       rec.onend = () => {
         if (!this.stopped && !this.failed) {
@@ -965,14 +966,15 @@ export class StreamingSpeechChunker {
 // System / Neural + Backend AI Speech Player
 // ---------------------------------------------------------------------------
 
+const scoreSystemVoice = (v: SpeechSynthesisVoice) =>
+  (/natural|neural|online/i.test(v.name) ? 0 : 1) * 10 + (v.default ? 0 : 1);
+
 export function listSystemVoices(): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const voices = window.speechSynthesis.getVoices() || [];
   // Sort Natural / Online neural voices first so Windows Edge voices shine
-  return [...voices].sort((a, b) => {
-    const score = (v: SpeechSynthesisVoice) =>
-      (/natural|neural|online/i.test(v.name) ? 0 : 1) * 10 + (v.default ? 0 : 1);
-    const diff = score(a) - score(b);
+  return sortedCopy(voices, (a, b) => {
+    const diff = scoreSystemVoice(a) - scoreSystemVoice(b);
     if (diff !== 0) return diff;
     return a.name.localeCompare(b.name);
   });
@@ -1111,8 +1113,6 @@ export class VoiceSpeechPlayer {
     this.prefetchCtrl = null;
     if (this.activeAudio) {
       try {
-        this.activeAudio.onended = null;
-        this.activeAudio.onerror = null;
         this.activeAudio.pause();
         this.activeAudio.currentTime = 0;
         this.activeAudio.src = '';
@@ -1302,8 +1302,10 @@ export class VoiceSpeechPlayer {
             prefs.ttsEngine === 'edge_neural' && !next.prefetched && this.canStreamMpeg();
           try {
             if (useStreamingEdge) {
+              // oxlint-disable-next-line no-await-in-loop -- Speech queue must play utterances strictly in order.
               await this.speakViaBackendStream(next.text, prefs, gen);
             } else {
+              // oxlint-disable-next-line no-await-in-loop -- Speech queue must play utterances strictly in order.
               await this.speakViaBackend(next.text, prefs, gen, next.prefetched);
             }
             continue;
@@ -1311,6 +1313,7 @@ export class VoiceSpeechPlayer {
             if (gen !== this.generation || (err as { name?: string })?.name === 'AbortError') break;
             // Retry once with a fresh request before falling back (handles transient WS/network hiccups)
             try {
+              // oxlint-disable-next-line no-await-in-loop -- Retry current utterance before advancing queue.
               await this.speakViaBackend(next.text, prefs, gen, undefined);
               continue;
             } catch (retryErr) {
@@ -1321,6 +1324,7 @@ export class VoiceSpeechPlayer {
               const hasLocalTts = (this.capabilities?.localTts?.installedCount ?? 0) > 0;
               if (prefs.ttsEngine !== 'local_piper' && hasLocalTts) {
                 try {
+                  // oxlint-disable-next-line no-await-in-loop -- Fallback TTS runs serially for the current utterance.
                   await this.speakViaBackend(next.text, prefs, gen, undefined, 'local_piper');
                   if (gen === this.generation) {
                     this.onTtsFallback?.(`Neural TTS fallback to Offline Voice (${reason})`);
@@ -1333,12 +1337,14 @@ export class VoiceSpeechPlayer {
               }
               if (gen !== this.generation) break;
               this.onTtsFallback?.(`TTS fallback to System Voice (${reason})`);
+              // oxlint-disable-next-line no-await-in-loop -- System voice fallback plays before next queued utterance.
               await this.speakViaSystem(next.text, prefs, gen);
               continue;
             }
           }
         }
         if (gen !== this.generation) break;
+        // oxlint-disable-next-line no-await-in-loop -- Speech queue must play utterances strictly in order.
         await this.speakViaSystem(next.text, prefs, gen);
       }
     } finally {
@@ -1399,8 +1405,9 @@ export class VoiceSpeechPlayer {
       const finish = (err?: unknown) => {
         if (settled) return;
         settled = true;
-        audio.onended = null;
-        audio.onerror = null;
+        audio.removeEventListener('ended', onEnded);
+        audio.removeEventListener('error', onError);
+        ctrl.signal.removeEventListener('abort', onAbort);
         void reader.cancel().catch(() => undefined);
         this.cleanupAudio(audio, url);
         if (err && gen === this.generation && !ctrl.signal.aborted) {
@@ -1411,10 +1418,13 @@ export class VoiceSpeechPlayer {
       };
 
       const onAbort = () => finish();
+      const onEnded = () => finish();
+      const onError = () => finish(startedPlay ? undefined : new Error('Streaming audio playback error'));
       ctrl.signal.addEventListener('abort', onAbort, { once: true });
-      audio.onended = () => finish();
-      audio.onerror = () => finish(startedPlay ? undefined : new Error('Streaming audio playback error'));
+      audio.addEventListener('ended', onEnded);
+      audio.addEventListener('error', onError);
 
+      // oxlint-disable-next-line unicorn/consistent-function-scoping -- Local SourceBuffer helper for this streaming session.
       const appendChunk = (sb: SourceBuffer, chunk: Uint8Array): Promise<void> =>
         new Promise<void>((resAppend, rejAppend) => {
           const onEnd = () => {
@@ -1449,17 +1459,20 @@ export class VoiceSpeechPlayer {
               finish();
               return;
             }
+            // oxlint-disable-next-line no-await-in-loop -- ReadableStream chunks must be read sequentially.
             const { done, value } = await reader.read();
             if (done) break;
             if (!value || value.byteLength === 0) continue;
             gotBytes = true;
             if (sb.updating) {
+              // oxlint-disable-next-line no-await-in-loop -- MediaSource SourceBuffer accepts one append at a time.
               await new Promise<void>((r) => sb.addEventListener('updateend', () => r(), { once: true }));
             }
             if (gen !== this.generation || ctrl.signal.aborted || this.muted || settled) {
               finish();
               return;
             }
+            // oxlint-disable-next-line no-await-in-loop -- Audio chunks must be appended in stream order.
             await appendChunk(sb, value);
             if (!startedPlay) {
               startedPlay = true;
@@ -1571,13 +1584,14 @@ export class VoiceSpeechPlayer {
       const finish = () => {
         if (settled) return;
         settled = true;
-        audio.onended = null;
-        audio.onerror = null;
+        audio.removeEventListener('ended', finish);
+        audio.removeEventListener('error', finish);
+        ctrl.signal.removeEventListener('abort', finish);
         this.cleanupAudio(audio, url);
         resolve();
       };
-      audio.onended = finish;
-      audio.onerror = finish;
+      audio.addEventListener('ended', finish);
+      audio.addEventListener('error', finish);
       if (gen !== this.generation || ctrl.signal.aborted || this.muted) {
         finish();
         return;
@@ -1623,25 +1637,16 @@ export class VoiceSpeechPlayer {
         utter.rate = prefs.ttsSpeed;
         utter.pitch = 1.0;
 
-        let settled = false;
+        // Chromium can stall on long utterances. Whichever path finishes first cleans up both listeners.
         const done = () => {
-          if (settled) return;
-          settled = true;
+          window.clearTimeout(timer);
+          utter.removeEventListener('end', done);
+          utter.removeEventListener('error', done);
           resolve();
         };
-        utter.onend = done;
-        utter.onerror = done;
-        // Safety guard against Chromium speechSynthesis stall bugs on long utterances
-        const safetyMs = Math.max(8000, text.length * 140);
-        const timer = window.setTimeout(done, safetyMs);
-        utter.onend = () => {
-          window.clearTimeout(timer);
-          done();
-        };
-        utter.onerror = () => {
-          window.clearTimeout(timer);
-          done();
-        };
+        const timer = window.setTimeout(done, Math.max(8000, text.length * 140));
+        utter.addEventListener('end', done);
+        utter.addEventListener('error', done);
         window.speechSynthesis.speak(utter);
       } catch {
         resolve();

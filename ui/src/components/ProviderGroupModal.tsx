@@ -69,6 +69,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
 
   useEffect(() => {
     if (!open) return;
+    const t = window.setTimeout(() => {
     const currentGroup = groupRef.current;
     const currentModels = existingModelsRef.current;
     setError(null);
@@ -114,6 +115,8 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
       setDiscovered([]);
       setSelectedIds(new Set());
     }
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [existingModelsRef, groupRef, open, groupId]);
 
   const catEntry = useMemo(

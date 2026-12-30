@@ -190,9 +190,10 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+
 function rgbToHex(r: number, g: number, b: number): string {
-  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  return `#${[clamp(r), clamp(g), clamp(b)].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+  return `#${[clampByte(r), clampByte(g), clampByte(b)].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function mixHex(a: string, b: string, weightB: number): string {

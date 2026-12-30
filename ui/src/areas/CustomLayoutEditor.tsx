@@ -1,4 +1,7 @@
 "use client";
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { forEachSerial } from '../lib/serial';
+import { sortedCopy } from '../lib/array-order';
 
 /**
  * CustomLayoutEditor
@@ -135,7 +138,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
     const img = new Image();
     img.addEventListener('load', () => { if (!finalSrc.startsWith("data:")) imgCache[finalSrc] = img; res(img); });
-    img.onerror = rej;
+    img.addEventListener('error', rej);
     img.src = finalSrc;
   });
 }
@@ -472,11 +475,11 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         : s));
       // If the replacement has fewer tiles, drop painted tiles that now fall
       // outside the sheet instead of leaving dangling sprite coordinates.
+      const isTileOutOfRange = (t: LayoutTile | null) =>
+        Boolean(t && t.spriteSrc === target && (t.spriteCol >= fresh.cols || t.spriteRow >= fresh.rows));
       setLayers(prev => prev.map(layer => {
-        const outOfRange = (t: LayoutTile | null) =>
-          Boolean(t && t.spriteSrc === target && (t.spriteCol >= fresh.cols || t.spriteRow >= fresh.rows));
-        if (!layer.tiles.some(row => row.some(outOfRange))) return layer;
-        return { ...layer, tiles: layer.tiles.map(row => row.map(t => outOfRange(t) ? null : t)) };
+        if (!layer.tiles.some(row => row.some(isTileOutOfRange))) return layer;
+        return { ...layer, tiles: layer.tiles.map(row => row.map(t => isTileOutOfRange(t) ? null : t)) };
       }));
       setSelectedTiles({});
       setSpriteSelRect(null);
@@ -539,11 +542,11 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     setReading(true);
     try {
       const incoming: EmbeddedSheet[] = [];
-      for (const file of files) {
+      await forEachSerial(files, async file => {
         if (!["image/png", "image/webp"].includes(file.type)) throw Error("Choose PNG or WebP sprite sheets.");
         const sheet = await readSheet(file);
         if (![...sheets, ...incoming].some(s => s.png === sheet.png)) incoming.push(sheet);
-      }
+      });
       if (!incoming.length) throw Error("These sheets are already in this layout.");
       pushHistory();
       setSheets(prev => [...prev, ...incoming]);
@@ -832,7 +835,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     ctx.fillStyle = themeColor("--bg-code", "#101113");
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const sorted = [...layers].sort((a, b) => a.order - b.order);
+    const sorted = sortedCopy(layers, (a, b) => a.order - b.order);
     let avatarDrawn = false;
 
     for (const layer of sorted) {
@@ -1046,7 +1049,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
       ctx.lineWidth = 1;
     }
-  }, [cols, rows, layers, zoneTiles, avatarLayerOrder, step, activeLayerId, msVisual, spriteSelRect, pasteGhost]);
+  }, [cols, rows, layers, zoneTiles, avatarLayerOrder, step, activeLayerId, msVisual]);
 
   useEffect(() => {
     const srcs = new Set<string>();
@@ -1112,15 +1115,16 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
   const paintingRef = useRef(false);
   const activeButtonsRef = useRef(0);
 
-  function getTileFromEvent(e: React.MouseEvent<HTMLCanvasElement> | MouseEvent) {
+  const getTileFromEvent = useCallback((e: React.MouseEvent<HTMLCanvasElement> | MouseEvent) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return {
       c: Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / DISPLAY_TILE),
       r: Math.floor((e.clientY - rect.top) * (canvas.height / rect.height) / DISPLAY_TILE),
     };
-  }
+  }, []);
 
+  const doPasteRef = useCommittedRef(doPaste);
   // Stable ref-based paint handler - no stale closure issues
   const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
@@ -1132,12 +1136,10 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     const gridStepSize = stepRef.current;
 
     // Paste mode: left-click anywhere on canvas pastes at that cell
-    if (!isRight && gridStepSize === "paint" && (copiedSpriteRef.current || hasCopied)) {
+    if (!isRight && gridStepSize === "paint" && copiedSpriteRef.current) {
       const copied = copiedSpriteRef.current;
-      if (copied) {
-        doPaste({ r, c }, copied);
-        return;
-      }
+      doPasteRef.current({ r, c }, copied);
+      return;
     }
 
     if (gridStepSize === "paint") {
@@ -1169,8 +1171,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         setZoneTiles(prev => [...prev.filter(z => !(z.x === c && z.y === r)), { x: c, y: r, zone, ...(facing ? { facing } : {}), ...(anim ? { animType: anim } : {}) }]);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [getTileFromEvent, doPasteRef]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     // If a picker-to-canvas stamp drag is in progress, ignore canvas mousedown
@@ -1180,7 +1181,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     const currentLayerId = activeLayerIdRef.current;
 
     // Paste mode priority: if something is copied, click to paste even in multi-select mode
-    if (e.button === 0 && stepRef.current === "paint" && (copiedSpriteRef.current || hasCopied)) {
+    if (e.button === 0 && stepRef.current === "paint" && copiedSpriteRef.current) {
       handleCanvasClick(e);
       return;
     }
@@ -1231,8 +1232,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     activeButtonsRef.current = e.buttons;
     pushHistory();
     handleCanvasClick(e);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleCanvasClick, pushHistory]);
+  }, [getTileFromEvent, handleCanvasClick, pushHistory]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     // Always track hover cell for paste ghost
@@ -1273,8 +1273,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       preventDefault: () => e.preventDefault(),
       button: (e.buttons & 2) ? 2 : 0,
     } as unknown as React.MouseEvent<HTMLCanvasElement>);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleCanvasClick]);
+  }, [getTileFromEvent, handleCanvasClick]);
 
   const handleMouseUp = useCallback((_e: React.MouseEvent<HTMLCanvasElement>) => {
     // Stamp drop is handled by doc-level mouseup - skip canvas handler for it
@@ -1381,7 +1380,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
   const currentStep = STEPS[stepIndex];
   const activeLayer = layers.find(l => l.id === activeLayerId) ?? null;
   const activeSel = activeLayerId ? (selectedTiles[activeLayerId] ?? null) : null;
-  const sortedLayers = [...layers].sort((a, b) => a.order - b.order);
+  const sortedLayers = sortedCopy(layers, (a, b) => a.order - b.order);
 
   return (
     <div className="flex flex-col gap-4">

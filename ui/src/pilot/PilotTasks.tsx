@@ -67,14 +67,20 @@ export function usePilotTaskActivity(
   const owner = useRef('');
   const voice = useCommittedRef(announce);
   const lastTurn = useRef(-1);
-  useEffect(() => {
+  const [prevEnabled, setPrevEnabled] = useState(enabled);
+  if (prevEnabled !== enabled) {
+    setPrevEnabled(enabled);
     if (!enabled) {
-      owner.current = '';
       setActiveCount(0);
       setActiveTitle(undefined);
       setActiveThread(undefined);
       setCompleted(undefined);
       setSignal('');
+    }
+  }
+  useEffect(() => {
+    if (!enabled) {
+      owner.current = '';
       return;
     }
     let disposed = false;
@@ -220,16 +226,18 @@ export function PilotTasks({ review, draft, epoch, onClose, onSent }: {
     return () => { disposed = true; };
   }, [review, draft]);
 
+  const onCloseRef = useCommittedRef(onClose);
+  const refreshRef = useCommittedRef(refresh);
   useEffect(() => {
     if (!catalog.owner) return;
     const accountChanged = (event: StorageEvent) => {
-      if (!event.key || event.key === 'vcore.accessToken') onClose();
+      if (!event.key || event.key === 'vcore.accessToken') onCloseRef.current();
     };
     window.addEventListener('storage', accountChanged);
     let stopped = false;
     let timer = 0;
     const tick = async () => {
-      try { await refresh(); } catch (e) { if (!stopped) setError(String(e)); }
+      try { await refreshRef.current(); } catch (e) { if (!stopped) setError(String(e)); }
       if (!stopped) timer = window.setTimeout(tick, previous.current.some(t => !terminal(t)) ? 1800 : 12000);
     };
     void tick();
@@ -237,7 +245,7 @@ export function PilotTasks({ review, draft, epoch, onClose, onSent }: {
       window.removeEventListener('storage', accountChanged);
       stopped = true; clearTimeout(timer);
     };
-  }, [catalog.owner, notify]);
+  }, [catalog.owner, notify, onCloseRef, refreshRef]);
 
   const send = async () => {
     if (!proposal || pending.current) return;
@@ -370,7 +378,7 @@ export function PilotTasks({ review, draft, epoch, onClose, onSent }: {
       <Combobox size="sm" searchable value={context || 'auto'} options={[
         { value: 'auto', label: 'Independent', sublabel: 'Let Pilot choose when to use a helper' },
         { value: 'follow', label: 'Follow Active Thread' },
-        ...options(catalog.targets).map(t => ({ ...t, group: 'Pin a thread' })),
+        ...options(catalog.targets).map((t) => Object.assign({}, t, { group: 'Pin a thread' })),
       ]} onChange={id => {
         const mode = id === 'auto' ? '' : id;
         localStorage.setItem(contextKey(catalog.owner), mode);

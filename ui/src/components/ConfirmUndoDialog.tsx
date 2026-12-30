@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, CornerDownLeft, FileCode2, Loader2, X } from 'lucide-react';
 import { vcoreApi } from '../lib/api';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
+import { useCommittedRef } from '../lib/use-committed-ref';
 
 interface ConfirmUndoDialogProps {
   threadId?: string | null;
@@ -31,13 +32,16 @@ export function ConfirmUndoDialog({
     if (!busy) onClose();
   });
 
+  const undoKey = `${threadId ?? ''}|${messageId}`;
+  const [prevUndoKey, setPrevUndoKey] = useState(undoKey);
+  if (prevUndoKey !== undoKey) {
+    setPrevUndoKey(undoKey);
+    setLoading(Boolean(threadId));
+  }
+
   useEffect(() => {
-    if (!threadId) {
-      setLoading(false);
-      return;
-    }
+    if (!threadId) return;
     let active = true;
-    setLoading(true);
     vcoreApi
       .previewUndo(threadId, messageId)
       .then((res) => {
@@ -66,19 +70,21 @@ export function ConfirmUndoDialog({
     }
   };
 
+  const handleConfirmRef = useCommittedRef(handleConfirm);
+  const onCloseRef = useCommittedRef(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       } else if (e.key === 'Enter' && !busy) {
         e.preventDefault();
-        void handleConfirm();
+        void handleConfirmRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [busy, revertFiles]);
+  }, [busy, handleConfirmRef, onCloseRef]);
 
   const willRevertFiles = revertFiles && changedFiles.length > 0;
 

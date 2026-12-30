@@ -1,3 +1,4 @@
+import { useKeyedState } from '../lib/use-keyed-state';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { usePerformance } from '../lib/performance-mode';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -73,15 +74,15 @@ type Props = {
 // an Office session, embedded web content or potentially playing media.
 function IdlePreview({active,tab,children}:{active:boolean;tab:Tab;children:React.ReactNode}){
   const prefs=usePerformance();
-  const [released,setReleased]=useState(false);
   const safe=!active && !tab.dirty && (tab.target.kind!=='file' || /\.(png|jpe?g|webp|bmp|gif|pdf|txt|log|json|csv|ts|tsx|rs|py|css)$/i.test(tab.target.path));
+  const [released,setReleased]=useKeyedState(safe, false);
   useEffect(()=>{
-    if(!safe){setReleased(false);return}
+    if(!safe)return;
     const release=()=>setReleased(true);
     window.addEventListener('vcore:release-caches',release);
     const timer=prefs.previews && prefs.mode!=='Performance' ? window.setTimeout(release,prefs.mode==='Memory Saver'?30000:180000):undefined;
     return ()=>{clearTimeout(timer);window.removeEventListener('vcore:release-caches',release)};
-  },[safe,prefs]);
+  },[safe,prefs,setReleased]);
   return released && safe?null:children;
 }
 
@@ -91,7 +92,6 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
   const [large, setLarge] = useState(false);
   const [discard, setDiscard] = useState<{ tab: Tab; reload: boolean }>();
   const bar = useRef<HTMLDivElement>(null);
-  const previous = useRef(refreshKey);
   function open(t: Target) {
     const id = keyOf(t);
     setTabs((old) =>
@@ -116,12 +116,14 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
     );
     cb(paths);
   }, [onOpenPathsRef, tabs]);
-  useEffect(() => {
+  const [prevTarget, setPrevTarget] = useState<Target | null>(null);
+  if (prevTarget !== target) {
+    setPrevTarget(target);
     if (target) open(target);
-  }, [target]);
-  useEffect(() => {
-    if (previous.current === refreshKey) return;
-    previous.current = refreshKey;
+  }
+  const [prevRefreshKey, setPrevRefreshKey] = useState(refreshKey);
+  if (prevRefreshKey !== refreshKey) {
+    setPrevRefreshKey(refreshKey);
     setTabs((old) =>
       old.map((t) =>
         !t.dirty && (t.target.kind === 'diff' || (t.target.kind === 'file' && !isOffice(t.target.path)))
@@ -129,7 +131,7 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
           : t,
       ),
     );
-  }, [refreshKey]);
+  }
   useEffect(() => {
     bar.current
       ?.querySelector('[aria-selected=true]')
@@ -423,22 +425,22 @@ function Pane({ teamLive, threadId, tab, active, open, refresh, onDirty, readOnl
   const [mode, setMode] = useState<'code' | 'view' | 'changes' | 'split'>(
     searchLine ? 'code' : markdown || html ? 'view' : 'code',
   );
-  useEffect(() => {
+  const searchFocusKey = `${searchLine ?? ''}|${searchNonce ?? ''}`;
+  const [prevSearchFocusKey, setPrevSearchFocusKey] = useState(searchFocusKey);
+  if (prevSearchFocusKey !== searchFocusKey) {
+    setPrevSearchFocusKey(searchFocusKey);
     if (searchLine && mode === 'view') setMode('code');
-  }, [searchLine, searchNonce]);
+  }
   const [auto, setAuto] = useState(false);
   const latest = useRef('');
   const [failed, setFailed] = useState(false);
-  const [mediaError, setMediaError] = useState(false);
   const [wrap, setWrap] = useState(true);
   const [url, setUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [zoom, setZoom] = useState(100);
   const eol = useRef('\n');
   // A new URL (fresh tab / retry) clears the previous load failure.
-  useEffect(() => {
-    setMediaError(false);
-  }, [url]);
+  const [mediaError, setMediaError] = useKeyedState(url, false);
   useEffect(() => {
     let live = true;
     async function load() {
@@ -483,7 +485,7 @@ function Pane({ teamLive, threadId, tab, active, open, refresh, onDirty, readOnl
     return () => {
       live = false;
     };
-  }, [threadId, t]);
+  }, [threadId, t, path, office, html, media]);
   const editable = !readOnly && file && !binary && !office && !media && !failed && !loading;
   useEffect(()=>{
     if(!teamLive||!active||!editable||saving||dirty||conflict!==null||saved.length>1048576)return
@@ -529,11 +531,12 @@ function Pane({ teamLive, threadId, tab, active, open, refresh, onDirty, readOnl
       setSaving(false);
     }
   }
+  const saveRef = useCommittedRef(save);
   useEffect(() => {
     if (!active || !editable || !auto || !dirty || saving) return;
-    const timeout = setTimeout(() => void save(), 1000);
+    const timeout = setTimeout(() => void saveRef.current(), 1000);
     return () => clearTimeout(timeout);
-  }, [active, editable, auto, dirty, saving, text]);
+  }, [active, editable, auto, dirty, saving, text, saveRef]);
   useEffect(() => {
     if (!active || !editable) return;
     function key(e: KeyboardEvent) {
@@ -762,6 +765,7 @@ function Pane({ teamLive, threadId, tab, active, open, refresh, onDirty, readOnl
       ) : audio ? (
         <audio src={url} controls onError={() => setMediaError(true)} className="w-full my-auto" />
       ) : pdf ? (
+        // oxlint-disable-next-line react/iframe-missing-sandbox -- WebView2 built-in PDF viewer requires unsandboxed plugin rendering.
         <iframe title={path} src={url} className="flex-1 border-0" />
       ) : mode === 'changes' ? (
         <ChangeView patch={createPatch(path, saved, text)} />

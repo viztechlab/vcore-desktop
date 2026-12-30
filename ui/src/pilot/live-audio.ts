@@ -73,7 +73,7 @@ export class PilotLiveAudio {
         if (!this.closed && !this.micMuted) await pilotApi.sendLiveAudio(chunk, epoch);
       }).catch(() => { if (!this.closed) failed(); }).finally(() => { this.pending--; });
     };
-    this.stream.getAudioTracks()[0].onended = () => { if (!this.closed) failed(); };
+    this.stream.getAudioTracks()[0].addEventListener('ended', () => { if (!this.closed) failed(); }, { once: true });
     mic.connect(processor);
     processor.connect(this.ctx.destination);
   }
@@ -89,7 +89,7 @@ export class PilotLiveAudio {
   }
 
   private clearPlayback() {
-    this.playing.forEach(node => { node.onended = null; node.stop(); });
+    this.playing.forEach(node => node.stop());
     this.playing.clear();
     this.time = 0;
     this.onSpeaking(false);
@@ -128,10 +128,9 @@ export class PilotLiveAudio {
     node.connect(this.output);
     if (!this.playing.size) this.onSpeaking(true);
     this.playing.add(node);
-    node.onended = () => {
-      this.playing.delete(node);
-      if (!this.closed && !this.playing.size) this.onSpeaking(false);
-    };
+    node.addEventListener('ended', () => {
+      if (this.playing.delete(node) && !this.closed && !this.playing.size) this.onSpeaking(false);
+    }, { once: true });
     this.time = Math.max(this.time, this.ctx.currentTime);
     node.start(this.time);
     this.time += buffer.duration;

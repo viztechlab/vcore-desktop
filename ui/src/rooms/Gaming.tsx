@@ -103,11 +103,12 @@ const ports=[[497,545],[725,545],[949,545],[1176,545],[459,731],[715,731],[959,7
 function Head({name,palette}:{name:string;palette?:AvatarPalette}){
   const ref=useRef<HTMLCanvasElement>(null);
   const colors=palette??paletteFromNameV3(name);
+  const colorsRef=useCommittedRef(colors);
   const signature=JSON.stringify(colors);
   useEffect(()=>{
     const ctx=ref.current?.getContext('2d');
-    if(ctx){ctx.clearRect(0,0,64,64);renderAvatarFrame(ctx,'sit_up',0,colors);}
-  },[signature]);
+    if(ctx){ctx.clearRect(0,0,64,64);renderAvatarFrame(ctx,'sit_up',0,colorsRef.current);}
+  },[signature,colorsRef]);
   return <canvas width={64} height={colors.artVersion==='v3'?38:28} ref={ref}/>;
 }
 type Sheet='Game library'|'Couch'|'Game saves'|'Who is in the room'|'Keyboard controls'|'Input devices'|'Stream quality';
@@ -129,9 +130,8 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
   const [sceneZoom,setSceneZoom]=useState(1);
   const [scenePan,setScenePan]=useState({x:0,y:0});
   const [sceneDragging,setSceneDragging]=useState(false);
-  const sceneZoomRef=useRef(1);
+  const sceneZoomRef = useCommittedRef(sceneZoom);
   const scenePanRef = useCommittedRef(scenePan);
-  sceneZoomRef.current=sceneZoom;
   const sceneDragRef=useRef<{id:number;sx:number;sy:number;px:number;py:number;moved:boolean}|null>(null);
   const sceneTouchesRef=useRef<Map<number,{x:number;y:number}>>(new Map());
   const scenePinchRef=useRef<{startDist:number;startZoom:number;worldX:number;worldY:number}|null>(null);
@@ -202,7 +202,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     };
     scene.addEventListener('wheel',onWheel,{passive:false});
     return ()=>scene.removeEventListener('wheel',onWheel);
-  },[scenePanRef]);
+  },[sceneZoomRef, scenePanRef]);
   useEffect(()=>{
     if(!active)return;
     const onKey=(e:KeyboardEvent)=>{
@@ -214,7 +214,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     };
     window.addEventListener('keydown',onKey);
     return ()=>window.removeEventListener('keydown',onKey);
-  },[active]);
+  },[sceneZoomRef, active]);
   useEffect(()=>{
     const scene=sceneRef.current;
     if(!scene)return;
@@ -223,7 +223,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     });
     ro.observe(scene);
     return ()=>ro.disconnect();
-  },[]);
+  },[sceneZoomRef]);
   const [hintProfile,setHintProfile]=useState<'k1'|'k2'>('k1');
   const [hintConsole,setHintConsole]=useState('');
   const [fps,rate]=useState(()=>localStorage.getItem('vcore.arcade.fps')==='30'?30:60);
@@ -271,7 +271,21 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     conflictRef.current=undefined;
     ask(undefined);
   }
-  useEffect(()=>{if(!active)cancelStart();return ()=>{opening.current++;conflictRef.current?.choose('cancel');};},[active]);
+  const [prevActiveCancel, setPrevActiveCancel] = useState(active);
+  if (prevActiveCancel !== active) {
+    setPrevActiveCancel(active);
+    if (!active) ask(undefined);
+  }
+  useEffect(()=>{
+    const openRef = opening;
+    const confRef = conflictRef;
+    if(!active){
+      openRef.current++;
+      confRef.current?.choose('cancel');
+      confRef.current=undefined;
+    }
+    return ()=>{openRef.current++;confRef.current?.choose('cancel');};
+  },[active]);
   const [limit,more]=useState(40);
   const gameSound=useRef<MediaStreamAudioDestinationNode|undefined>(undefined);
   const [pendingLoad,confirmLoad]=useState('');
@@ -302,13 +316,20 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     const res=await listUserStates(addr,saveScope==='game'&&activeGameId?activeGameId:undefined);
     setUserStates(res.states);
   }
+  const savesSheetKey = `${sheet ?? ''}|${activeGameId}|${saveScope}|${addr.room}|${addr.via}`;
+  const [prevSavesSheetKey, setPrevSavesSheetKey] = useState(savesSheetKey);
+  if (prevSavesSheetKey !== savesSheetKey) {
+    setPrevSavesSheetKey(savesSheetKey);
+    if (sheet === 'Game saves' && !activeGameId && saveScope !== 'all') setSaveScope('all');
+    confirmLoad('');
+    setPendingDeleteState('');
+    setPendingOverwriteState('');
+    setUserStates([]);
+  }
+  const listSavesRef = useCommittedRef(listSaves);
   useEffect(()=>{
-    if(sheet==='Game saves' && !activeGameId)setSaveScope('all');
-  },[sheet,activeGameId]);
-  useEffect(()=>{
-    confirmLoad('');setPendingDeleteState('');setPendingOverwriteState('');setUserStates([]);
-    if(sheet==='Game saves' && addr.via==='local')void listSaves().catch(e=>fail(String(e)));
-  },[sheet,activeGameId,saveScope,addr.room,addr.via]);
+    if(sheet==='Game saves' && addr.via==='local')void listSavesRef.current().catch(e=>fail(String(e)));
+  },[sheet,activeGameId,saveScope,addr.room,addr.via,listSavesRef]);
   async function userSaveSnapshot(existing?: UserSaveState, mode: 'save' | 'load' | 'overwrite' | 'delete' = 'save'){
     if(addr.via!=='local'||busy)return;
     lock(true);
@@ -394,6 +415,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
   const device=(i:number)=>devices[i]??(mine.length===1?'auto':i===mine[0]?'keyboard':'none');
   const playing=!!state.game && (host?ready:!!info.audio);
   const capacity=activePorts(state.gameCore);
+  const capacityRef=useCommittedRef(capacity);
   const bindings=active && !sheet && playing?mine.filter(i=>i<capacity&&!blocked(i)&&device(i)!=='none').map(i=>[i,device(i)]):[];
   useControllers(JSON.stringify(bindings),host,media);
   const playerName=(id:string)=>info.users[id]||'Guest';
@@ -406,8 +428,13 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     document.addEventListener('fullscreenchange',onFs);
     return ()=>document.removeEventListener('fullscreenchange',onFs);
   },[]);
+  const [prevActiveSheet, setPrevActiveSheet] = useState(active);
+  if (prevActiveSheet !== active) {
+    setPrevActiveSheet(active);
+    if (!active) { open(null); touchPad(false); }
+  }
   useEffect(()=>{
-    if(!active){open(null);touchPad(false);return;}
+    if(!active)return;
     function shortcut(e:KeyboardEvent){
       if(e.defaultPrevented || e.repeat || (e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable=true]'))return;
       if(e.altKey && e.code==='KeyS' && addr.via==='local'){e.preventDefault();open('Game saves');}
@@ -415,11 +442,11 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     }
     window.addEventListener('keydown',shortcut);
     return ()=>window.removeEventListener('keydown',shortcut);
-  },[active,host,ready,playing]);
+  },[active,host,ready,playing,addr.via]);
   useEffect(()=>{
     if(sheet!=='Input devices' && sheet!=='Couch')return;
     const reload=()=>scan(listPads());
-    reload();
+    const initTimer = window.setTimeout(reload, 0);
     const timer=window.setInterval(()=>{
       const next=listPads();
       scan(next);
@@ -428,17 +455,21 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     window.addEventListener('gamepadconnected',reload);
     window.addEventListener('gamepaddisconnected',reload);
     return ()=>{
+      window.clearTimeout(initTimer);
       window.clearInterval(timer);
       setActivePads([]);
       window.removeEventListener('gamepadconnected',reload);
       window.removeEventListener('gamepaddisconnected',reload);
     };
   },[sheet]);
-  useEffect(()=>{
-    if(sheet==='Keyboard controls'){
+  const hintKey = `${sheet ?? ''}|${current?.system ?? ''}|${current?.core ?? ''}|${state.gameCore ?? ''}`;
+  const [prevHintKey, setPrevHintKey] = useState(hintKey);
+  if (prevHintKey !== hintKey) {
+    setPrevHintKey(hintKey);
+    if (sheet === 'Keyboard controls') {
       setHintConsole(systemKeyFromCore(current?.system || current?.core || state.gameCore));
     }
-  },[sheet,current?.system,current?.core,state.gameCore]);
+  }
   useEffect(()=>{
     if(sheet!=='Stream quality')return;
     let live=true,handle:number;
@@ -448,7 +479,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     }
     void poll();
     return ()=>{live=false;clearTimeout(handle);};
-  },[sheet]);
+  },[sheet,media]);
   useEffect(()=>{
     if(soundNode.current)soundNode.current.gain.value=muted?0:1;
   },[muted,ready]);
@@ -456,13 +487,18 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     localStorage.setItem('vcore.arcade.fps',String(fps));
     localStorage.setItem('vcore.arcade.height',String(height));
     if(host && ready)media.current?.quality(fps,height);
-  },[fps,height,ready,host,streaming]);
-  useEffect(()=>{
-    if(!host && current){launch(undefined);open(null);}
-  },[host]);
+  },[fps,height,ready,host,streaming,media]);
+  const [prevHostFlag, setPrevHostFlag] = useState(host);
+  if (prevHostFlag !== host) {
+    setPrevHostFlag(host);
+    if (!host) { launch(undefined); open(null); }
+  }
   const refresh = () =>
     store<Game[]>('games', (s) => s.getAll())
-      .then((rows) => library(rows.sort((a, b) => b.played - a.played)))
+      .then((rows) => {
+        rows.sort((a, b) => b.played - a.played);
+        library(rows);
+      })
       .catch((e) => fail(String(e)));
   useEffect(() => {
     if(sheet!=='Game library'||addr.via!=='local')return;
@@ -471,11 +507,12 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
       .then((r) => r.json())
       .then(list)
       .catch(() => fail('EmulatorJS runtime unavailable'));
-  }, [sheet]);
+  }, [sheet, addr.via]);
   const canStart=addr.via==='local' && (!state.game||host);
   function flushBattery(){
     if(manager.current && current?.battery)return current.battery.flush(manager.current,autoSync.current,syncStatus);
   }
+  const flushBatteryRef = useCommittedRef(flushBattery);
   async function start(game:Game){
     if(busy||!canStart)return;
     const seq=++opening.current;
@@ -578,17 +615,21 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     script.src = new URL('/emulatorjs/data/loader.js', location.href).href;
     script.addEventListener('error', () => fail('Cannot load the local emulator runtime.'));
     doc.body.appendChild(script);
+    const capRef = capture;
+    const mediaNow = media.current;
+    const flushRef = flushBatteryRef;
+    const capLimit = capacityRef;
     function press(e: Event) {
       const [p, k, down] = (e as CustomEvent).detail;
-      if (p >= 0 && p < capacity && k >= 0 && k < 24) manager.current?.simulateInput(p, k, Number(down));
+      if (p >= 0 && p < capLimit.current && k >= 0 && k < 24) manager.current?.simulateInput(p, k, Number(down));
     }
     window.addEventListener('room-pad', press);
     return () => {
-      void flushBattery();
+      void flushRef.current();
       live = false;
       clearTimeout(timeout);
-      if(capture.current)media.current?.endGame(capture.current);
-      capture.current=undefined;
+      if(capRef.current)mediaNow?.endGame(capRef.current);
+      capRef.current=undefined;
       soundNode.current=undefined;
       gameSound.current=undefined;
       manager.current = undefined;
@@ -596,16 +637,16 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
       window.removeEventListener('room-pad', press);
 
     };
-  }, [current, host]);
+  }, [current, host, media, flushBatteryRef, capacityRef]);
   useEffect(()=>{
     if(!ready||!host||!current)return;
-    const flush=()=>{void flushBattery();};
+    const flush=()=>{void flushBatteryRef.current();};
     const timer=window.setInterval(flush,5000);
     const visibility=()=>{if(document.hidden)flush();};
     document.addEventListener('visibilitychange',visibility);
     window.addEventListener('pagehide',flush);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',flush);};
-  },[host,ready,current]);
+  },[host,ready,current,flushBatteryRef]);
   function shareGame(){
     try{
       const canvas=frame.current?.contentDocument?.querySelector('canvas');
@@ -622,13 +663,26 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
       video.addEventListener('ended',check,{once:true});
     }catch{fail('Auto capture unavailable. Open Screens and choose Share my screen.');}
   }
+  const shareKey = `${host ? 1 : 0}|${info.audio ? 1 : 0}|${ready ? 1 : 0}`;
+  const [prevShareKey, setPrevShareKey] = useState(shareKey);
+  if (prevShareKey !== shareKey) {
+    setPrevShareKey(shareKey);
+    if (!host || !info.audio || !ready) broadcasting(false);
+  }
+  const shareGameRef = useCommittedRef(shareGame);
   useEffect(()=>{
-    if(!host||!info.audio||!ready){broadcasting(false);return;}
-    shareGame();
-  },[host,info.audio,ready]);
+    if(!host||!info.audio||!ready)return;
+    const t = window.setTimeout(()=>shareGameRef.current(), 0);
+    return ()=>window.clearTimeout(t);
+  },[host,info.audio,ready,shareGameRef]);
   useEffect(()=>{
-    if(streaming && !info.online[me]?.sharing && capture.current?.readyState==='ended')broadcasting(false);
+    if(streaming && !info.online[me]?.sharing && capture.current?.readyState==='ended'){
+      const t = window.setTimeout(()=>broadcasting(false), 0);
+      return ()=>window.clearTimeout(t);
+    }
   },[info.online,streaming,me]);
+  const stateKeyRef = useCommittedRef(stateKey);
+  const addrRef = useCommittedRef(addr);
   useEffect(()=>{
     if(!current||!ready||!host||!autosave)return;
     const game=current;
@@ -636,10 +690,10 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
       if(!manager.current)return;
       try{
         const bytes=manager.current.getState().slice();
-        const sid=stateKey(game.key,'auto');
+        const sid=stateKeyRef.current(game.key,'auto');
         void store('saves',s=>s.put(bytes,sid)).catch(e=>fail(String(e)));
         if(bytes.length>0&&bytes.length<=32*1024*1024){
-          void saveUserState(addr,{
+          void saveUserState(addrRef.current,{
             game: game.battery?.gameId || game.key,
             core: game.core,
             romName: game.rom.name,
@@ -654,7 +708,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     }
     const timer=setInterval(checkpoint,90000);
     return ()=>clearInterval(timer);
-  },[current,ready,host,autosave]);
+  },[current,ready,host,autosave,stateKeyRef,addrRef]);
   async function save(load: boolean) {
     if (!current || !manager.current) return;
     const id = stateKey(current.key, slot);
@@ -857,6 +911,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
       >
         <img src="/sprites/midnight-arcade.webp" alt="Midnight Arcade with two couches facing the TV" draggable={false}/>
         <div className="ga-tv" ref={tv} onDoubleClick={()=>playing && fullscreen()}>
+          {/* oxlint-disable-next-line react/iframe-missing-sandbox -- Local EmulatorJS WASM runtime needs direct host bridge access. */}
           {host && current ? <iframe key={current.played} ref={frame} title="Game player" tabIndex={-1} allow="autoplay; fullscreen" /> :
             !state.game || host || !info.audio ? <div className="ga-idle">
               <Gamepad2/><span>{state.game && !host?'Local play only':'No game running'}</span>
@@ -879,7 +934,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
         {ports.map(([x,y],i)=>{
           const id=state.ports[i], name=playerName(id);
           const own=id===me;
-          return <div key={i} className="ga-seat" style={{left:x/1672*100+'%',top:y/941*100+'%',width:i<4?'10%':'11%'}}>
+          return <div key={`seat-${x}-${y}`} className="ga-seat" style={{left:x/1672*100+'%',top:y/941*100+'%',width:i<4?'10%':'11%'}}>
             {id && <div className="ga-head" data-muted={blocked(i)}>
               {bubbles[id] && <div className="ga-bubble">{bubbles[id]}</div>}
               <button disabled={own} aria-label={'Direct message with '+name} onClick={()=>onSelect(id)}>
@@ -1036,10 +1091,10 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
             </button>
           )}
         </div>
-        {ports.map((_,i)=>{
+        {ports.map(([x,y],i)=>{
           const id=state.ports[i];
           const isMine=id===me;
-          return <div key={i} className="vc-card" style={{display:'flex',flexDirection:'column',gap:6,padding:8}}>
+          return <div key={`couch-${x}-${y}`} className="vc-card" style={{display:'flex',flexDirection:'column',gap:6,padding:8}}>
             <div className="vc-row">
               <b>P{i+1}</b>
               {canManage?<div className="min-w-0 flex-1"><Combobox size="sm" searchable ariaLabel={'Player '+(i+1)} value={id||''}
@@ -1158,7 +1213,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
           <small>Use 30 fps and 480p on slower connections. The game keeps its native resolution if smaller.</small>
         </>}
         <strong>Connection</strong>
-        {stats.length?stats.map((v,i)=><div key={i} className="vc-card">{v}</div>):<small>No connected players yet.</small>}
+        {stats.length?stats.map((v)=><div key={v} className="vc-card">{v}</div>):<small>No connected players yet.</small>}
       </div>}
     </MediaDrawer>}
   </>;

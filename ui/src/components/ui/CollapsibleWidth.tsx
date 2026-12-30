@@ -162,34 +162,38 @@ function useCollapsibleWidth(open: boolean, width: number, fade: boolean, resync
     rafRef.current = requestAnimationFrame(frame);
   }, [reducedRef, apply]);
 
+  const [prevOpenProp, setPrevOpenProp] = useState(open);
+  const [prevReducedProp, setPrevReducedProp] = useState(reduced);
+  if (prevOpenProp !== open || prevReducedProp !== reduced) {
+    setPrevOpenProp(open);
+    setPrevReducedProp(reduced);
+    if (reduced) {
+      if (mounted !== open) setMounted(open);
+    } else if (open && !mounted) {
+      setMounted(true);
+    }
+  }
+
   useLayoutEffect(() => {
     if (reduced) {
       stop();
       springRef.current?.snap(open ? width : 0);
       apply(open ? width : 0);
-      setMounted(open);
       return;
     }
 
     if (open) {
-      if (!mounted) {
-        const spring = springRef.current ?? Spring.fromDuration(0, PANEL_SPRING_DURATION, 0);
+      if (!springRef.current) {
+        const spring = Spring.fromDuration(0, PANEL_SPRING_DURATION, 0);
         springRef.current = spring;
         spring.snap(0);
         apply(0);
         spring.set(width);
         flyingRef.current = true;
-        setMounted(true);
         kick();
         return;
       }
-      let spring = springRef.current;
-      if (!spring) {
-        spring = Spring.fromDuration(width, PANEL_SPRING_DURATION, 0);
-        springRef.current = spring;
-        apply(width);
-        return;
-      }
+      const spring = springRef.current;
       if (flyingRef.current) {
         spring.set(width);
         // Make sure the DOM carries the current animated width before the next

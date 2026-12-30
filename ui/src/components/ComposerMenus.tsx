@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useKeyedState } from '../lib/use-keyed-state';
+import { useEffect, useRef } from 'react';
 import type { CSSProperties, MutableRefObject } from 'react';
 import { FileText, Folder, Hash } from 'lucide-react';
 import type { SlashCommandItem } from '../lib/composer-intents';
@@ -122,11 +123,8 @@ export function SlashCommandMenu({
 }
 
 function MentionAvatar({ item }: { item: ComposerMentionItem }) {
-  const [failed, setFailed] = useState(false);
   const src = item.avatar || (item.code ? `/assets/avatars/${item.code}.jpg` : '');
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
+  const [failed, setFailed] = useKeyedState(src, false);
   const initials =
     item.name
       .trim()

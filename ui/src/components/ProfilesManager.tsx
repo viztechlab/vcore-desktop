@@ -77,15 +77,19 @@ export function NewProfileModal({
   }, [saving, onClose]);
   const backdrop = useBackdropDismiss(closeSafe);
 
-  useEffect(() => {
-    if (!open) return;
-    const count = snapshot?.profiles.length ?? 1;
-    setName('');
-    setColor(PROFILE_COLORS[count % PROFILE_COLORS.length]);
-    setCopyBackends(false);
-    setLaunchNow(true);
-    setError(null);
-  }, [open, snapshot?.profiles.length]);
+  const profileResetKey = `${open ? 1 : 0}|${snapshot?.profiles.length ?? 1}`;
+  const [prevProfileResetKey, setPrevProfileResetKey] = useState('');
+  if (prevProfileResetKey !== profileResetKey) {
+    setPrevProfileResetKey(profileResetKey);
+    if (open) {
+      const count = snapshot?.profiles.length ?? 1;
+      setName('');
+      setColor(PROFILE_COLORS[count % PROFILE_COLORS.length]);
+      setCopyBackends(false);
+      setLaunchNow(true);
+      setError(null);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;

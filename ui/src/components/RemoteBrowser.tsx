@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {
   ArrowLeft,
   ArrowRight,
@@ -353,12 +354,21 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
     window.addEventListener('keydown',onKey);
     return()=>window.removeEventListener('keydown',onKey);
   },[ctxMenu,annotating]);
-  useEffect(()=>{if(nonce)pause(false)},[nonce]);
+  const [prevNonce, setPrevNonce] = useState(nonce);
+  if (prevNonce !== nonce) {
+    setPrevNonce(nonce);
+    if (nonce) pause(false);
+  }
+  const sendResizeRef = useCommittedRef(sendResize);
+  const callRef = useCommittedRef(call);
+  const refreshRef = useCommittedRef(refresh);
+  const presetRef = useCommittedRef(preset);
+  const modeRef = useCommittedRef(mode);
   // Fit-to-panel ResizeObserver (150ms debounced) + preset assertion once connected.
   useEffect(()=>{
     if(!visible||paused||!connected||!workspace||!thread)return;
     if(!viewport.fitPanel){
-      void sendResize(viewport.width,viewport.height);
+      void sendResizeRef.current(viewport.width,viewport.height);
       return;
     }
     const el=stageRef.current;
@@ -369,7 +379,7 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
       timer=window.setTimeout(()=>{
         const box=stageRef.current;
         if(box&&box.clientWidth>=320&&box.clientHeight>=240){
-          void sendResize(box.clientWidth,box.clientHeight);
+          void sendResizeRef.current(box.clientWidth,box.clientHeight);
         }
       },150);
     };
@@ -378,15 +388,15 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
     const ro=new ResizeObserver(fit);
     ro.observe(el);
     return()=>{clearTimeout(timer);ro.disconnect();};
-  },[visible,paused,connected,workspace,thread,viewport.fitPanel,viewport.width,viewport.height]);
+  },[visible,paused,connected,workspace,thread,viewport.fitPanel,viewport.width,viewport.height,sendResizeRef]);
   useEffect(()=>{
     if(!visible||paused||!workspace||!thread)return;
     let stopped=false,timer=0,attempt=0,busy=false;
     const connect=async()=>{
       try{
-        const current=await refresh();
+        const current=await refreshRef.current();
         if(stopped)return;
-        if(!current?.visible){await call('open',{preset,mode});await refresh();}
+        if(!current?.visible){await callRef.current('open',{preset:presetRef.current,mode:modeRef.current});await refreshRef.current();}
         if(stopped)return;
         const socket=new WebSocket(getWsBase()+'/ai-cowork/browser/ws?'+new URLSearchParams({ws:workspace,key:thread}));
         ws.current=socket;
@@ -416,7 +426,7 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
     };
     void connect();
     return ()=>{stopped=true;clearTimeout(timer);ws.current?.close();ws.current=null;setConnected(false)};
-  },[visible,paused,workspace,thread,retry,nonce]);
+  },[visible,paused,workspace,thread,retry,nonce,callRef,refreshRef,presetRef,modeRef]);
   const send=(op:string,args:Record<string,unknown>)=>{
     const socket=ws.current;
     if(socket?.readyState===WebSocket.OPEN&&socket.bufferedAmount<65536)socket.send(JSON.stringify({type:'input',op,...args}));
@@ -488,7 +498,11 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
       <button className={btn} title="Duplicate in an isolated profile" onClick={()=>act('tab',{op:'isolate',index:state?.tabs[state.activeIndex]?.index})}>Isolate</button>
     </div>
     <form className="flex items-center gap-0.5 px-1 pb-1" onSubmit={e=>{e.preventDefault();focused.current=false;void act('goto',{url:/^https?:\/\//i.test(url)?url:'https://'+url});}}>
-      {[ArrowLeft,ArrowRight,RotateCw].map((Icon,i)=><button type="button" key={i} className={btn} onClick={()=>act('nav',{op:['back','forward','reload'][i]})}><Icon size={14}/></button>)}
+      {[{ Icon: ArrowLeft, op: 'back' }, { Icon: ArrowRight, op: 'forward' }, { Icon: RotateCw, op: 'reload' }].map(({ Icon, op }) => (
+        <button type="button" key={op} aria-label={op} className={btn} onClick={() => act('nav', { op })}>
+          <Icon size={14} />
+        </button>
+      ))}
       <input className="min-w-0 flex-1 rounded-md bg-[var(--bg-subtle)] px-2 py-1.5" placeholder="Remote URL" value={url} onChange={e=>setUrl(e.target.value)} onFocus={()=>focused.current=true} onBlur={()=>focused.current=false}/>
       <button type="button" className={btn} title="Zoom out" onClick={()=>adjustZoom(-0.1)}><Minus size={13}/></button>
       {zoom !== 1 && (
@@ -675,7 +689,7 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
         </div>
       </div>
     )}
-    {downloads.map((d,i)=><div key={i} className="truncate px-2">{d}</div>)}
+    {downloads.map((d)=><div key={d} className="truncate px-2">{d}</div>)}
     {error&&<div className="p-2 text-[var(--error)]">{error} <button className="underline" onClick={()=>reconnect(x=>x+1)}>Reconnect</button></div>}
     <div ref={stageRef} className={'relative flex-1 min-h-0 flex items-center justify-center bg-[var(--bg-subtle)] ' + (zoom > 1 ? 'overflow-auto' : 'overflow-hidden')}>
       {!connected&&<span className="absolute">Connecting…</span>}

@@ -1,3 +1,4 @@
+import { useKeyedState } from '../lib/use-keyed-state';
 import {ConfirmDialog as AreaConfirm} from './ConfirmDialog';
 import {lazy,Suspense} from 'react';
 const WorkingAreas=lazy(()=>import('../areas/WorkingAreas'));
@@ -48,14 +49,44 @@ interface Props {
   onBack: () => void;
 }
 
+function renderHighlighted(text: string, query: string) {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+  if (tokens.length === 0) return text;
+  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(`(${escaped.join('|')})`, 'ig');
+  const parts = text.split(re);
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length;
+    return tokens.some((t) => part.toLowerCase() === t) ? (
+      <mark
+        key={start}
+        className="rounded px-0.5"
+        style={{ background: 'var(--accent-soft)', color: 'var(--text)' }}
+      >
+        {part}
+      </mark>
+    ) : (
+      <span key={start}>{part}</span>
+    );
+  });
+}
+
 export function SettingsView(props: Props) {
   const [areaDirty,setAreaDirty]=useState(false)
   const [leave,setLeave]=useState<(()=>void)|null>(null)
   function navigate(go:()=>void){if(section==='areas'&&areaDirty)setLeave(()=>go);else go()}
   const [section, setSection] = useState<SettingsSection>(props.initialSection || 'backends');
-  useEffect(() => {
+  const [prevInitialSection, setPrevInitialSection] = useState(props.initialSection);
+  if (prevInitialSection !== props.initialSection) {
+    setPrevInitialSection(props.initialSection);
     if (props.initialSection) setSection(props.initialSection);
-  }, [props.initialSection]);
+  }
   const [joinUrl, setJoinUrl] = useState(props.modeStatus.joinUrl || '');
   const [hostPort, setHostPort] = useState(String(props.modeStatus.port || 8790));
   const [uUsername, setUUsername] = useState('');
@@ -96,7 +127,6 @@ export function SettingsView(props: Props) {
     return () => { active = false; };
   }, []);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeSearchIdx, setActiveSearchIdx] = useState(0);
   const [pendingHighlight, setPendingHighlight] = useState<{ section: SettingsSection; text: string; nonce: number } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
@@ -180,10 +210,7 @@ export function SettingsView(props: Props) {
   ];
   const navItems = navGroups.flatMap((g) => g.items);
 
-  const sectionLabels = useMemo(
-    () => Object.fromEntries(navItems.map((i) => [i.id, i.label])) as Record<SettingsSection, string>,
-    [],
-  );
+  const sectionLabels = Object.fromEntries(navItems.map((i) => [i.id, i.label])) as Record<SettingsSection, string>;
 
   const searchEntries = useMemo(
     () =>
@@ -208,9 +235,7 @@ export function SettingsView(props: Props) {
     return map;
   }, [searchResults]);
 
-  useEffect(() => {
-    setActiveSearchIdx(0);
-  }, [searchQuery]);
+  const [activeSearchIdx, setActiveSearchIdx] = useKeyedState(searchQuery, 0);
 
   // Ctrl+F or "/" focuses the Settings search box
   useEffect(() => {
@@ -233,13 +258,17 @@ export function SettingsView(props: Props) {
   }, []);
 
   // Scroll to and briefly highlight the matched setting after navigating from search results
+  const [prevEmptyHighlight, setPrevEmptyHighlight] = useState(pendingHighlight);
+  if (prevEmptyHighlight !== pendingHighlight) {
+    setPrevEmptyHighlight(pendingHighlight);
+    if (pendingHighlight && pendingHighlight.section === section && !pendingHighlight.text.trim()) {
+      setPendingHighlight(null);
+    }
+  }
   useEffect(() => {
     if (!pendingHighlight || pendingHighlight.section !== section) return;
     const needle = pendingHighlight.text.trim().toLowerCase();
-    if (!needle) {
-      setPendingHighlight(null);
-      return;
-    }
+    if (!needle) return;
 
     let timer2: number | null = null;
     const attempt = (): boolean => {
@@ -297,31 +326,6 @@ export function SettingsView(props: Props) {
     };
     if (res.entry.section !== section) navigate(go);
     else go();
-  }
-
-  function renderHighlighted(text: string, query: string) {
-    const tokens = query
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((t) => t.length > 0);
-    if (tokens.length === 0) return text;
-    const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const re = new RegExp(`(${escaped.join('|')})`, 'ig');
-    const parts = text.split(re);
-    return parts.map((part, idx) =>
-      tokens.some((t) => part.toLowerCase() === t) ? (
-        <mark
-          key={idx}
-          className="rounded px-0.5"
-          style={{ background: 'var(--accent-soft)', color: 'var(--text)' }}
-        >
-          {part}
-        </mark>
-      ) : (
-        <span key={idx}>{part}</span>
-      ),
-    );
   }
 
   const [modeError,setModeError]=useState("")

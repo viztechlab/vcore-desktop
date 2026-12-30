@@ -149,21 +149,30 @@ export function AvatarPicker({
     }
   }, []);
 
-  useLayoutEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
     if (!open) {
       setMenuPos(null);
-      return;
+    } else {
+      // Always open on "My Avatars" by default per user preference
+      setTab('mine');
+      setQuery('');
     }
-    // Always open on "My Avatars" by default per user preference
-    setTab('mine');
-    setQuery('');
-    updatePosition();
-    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const raf = requestAnimationFrame(() => {
+      updatePosition();
+      searchInputRef.current?.focus();
+    });
 
     const onReflow = () => updatePosition();
     window.addEventListener('resize', onReflow);
     window.addEventListener('scroll', onReflow, true);
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener('resize', onReflow);
       window.removeEventListener('scroll', onReflow, true);
     };

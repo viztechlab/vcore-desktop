@@ -1,3 +1,6 @@
+import { useKeyedState } from '../lib/use-keyed-state';
+import { forEachSerial } from '../lib/serial';
+import { escapedNames } from '../lib/escaped-names';
 import { useRealtimeWork } from '../lib/performance-mode';
 import { VirtualChatRow } from './VirtualChatRow';
 import { DisplayCache, usePerformance } from '../lib/performance-mode';
@@ -424,17 +427,15 @@ function mergeToolCalls(m: MessageDto, live: LiveToolChip[] | undefined): UiTool
       // away while the call completed) wins over a stale live "running"
       // entry that never saw the completion event.
       if (!isRunningStatus(p.status) && isRunningStatus(mapped.status)) {
-        return { ...p, startedAt: mapped.startedAt ?? p.startedAt };
+        return Object.assign({}, p, { startedAt: mapped.startedAt ?? p.startedAt });
       }
-      return {
-        ...p,
-        ...mapped,
+      return Object.assign({}, p, mapped, {
         // Live progress args (which carry args.progress) beat the persisted
         // snapshot, which only holds the original tool arguments.
         args: mapped.args ?? p.args,
         result: p.result ?? mapped.result,
         startedAt: mapped.startedAt ?? p.startedAt,
-      };
+      });
     }),
     ...liveMapped.filter((l) => !persistedIds.has(l.id)),
   ];
@@ -1162,9 +1163,9 @@ const MessageRow = memo(function MessageRow({
                 {fileTeam&&assets.map(a=><TeamFile key={a.id} team={fileTeam} {...a}/>)}
                 {parsed.images.length > 0 && (
                   <div className={`flex flex-wrap gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}>
-                    {parsed.images.map((img, i) => (
+                    {parsed.images.map((img) => (
                       <button
-                        key={`${img.alt}-${i}`}
+                        key={`${img.src}::${img.alt}`}
                         type="button"
                         onClick={() => onOpenImage?.(img)}
                         onContextMenu={
@@ -1193,9 +1194,9 @@ const MessageRow = memo(function MessageRow({
                 )}
                 {parsed.files.length > 0 && (
                   <div className={`flex flex-wrap gap-1.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
-                    {parsed.files.map((f, i) => (
+                    {parsed.files.map((f) => (
                       <button
-                        key={`${f.label}-${i}`}
+                        key={`${f.path ?? ''}::${f.label}`}
                         type="button"
                         disabled={!f.path || !onOpenFile}
                         onClick={() => f.path && onOpenFile?.(f.path)}
@@ -1432,16 +1433,12 @@ export function ChatStage(props: Props) {
   const [uploadingAttach, setUploadingAttach] = useState(false);
   const [dragOverComposer, setDragOverComposer] = useState(false);
   const attachInputRef = useRef<HTMLInputElement>(null);
-  const [rawBase, setRawBase] = useState<string | null>(null);
+  const [rawBase, setRawBase] = useKeyedState<string | null>(props.threadId, null);
   const [caretPos, setCaretPos] = useState(0);
   const [composerFocused, setComposerFocused] = useState(false);
-  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null);
-  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [dismissedMentionToken, setDismissedMentionToken] = useState<string | null>(null);
-  const [fileActiveIndex, setFileActiveIndex] = useState(0);
   const [dismissedFileToken, setDismissedFileToken] = useState<string | null>(null);
-  const [channelActiveIndex, setChannelActiveIndex] = useState(0);
   const [dismissedChannelToken, setDismissedChannelToken] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [modelPickerOpenSignal, setModelPickerOpenSignal] = useState(0);
@@ -1485,7 +1482,6 @@ export function ChatStage(props: Props) {
   // Fetch preview token once per thread so plain markdown media & download links
   // with relative workspace paths (e.g. media/sample-video.mp4) resolve automatically.
   useEffect(() => {
-    setRawBase(null);
     if (!props.threadId) return;
     let active = true;
     vcoreApi
@@ -1499,7 +1495,7 @@ export function ChatStage(props: Props) {
     return () => {
       active = false;
     };
-  }, [props.threadId]);
+  }, [props.threadId, setRawBase]);
 
   // Prompt history (ArrowUp / ArrowDown) & per-thread draft persistence
   const draftKey = props.plain ? 'vcore.draft:room-feed' : `vcore.draft:${props.threadId || 'new'}`;
@@ -1573,8 +1569,12 @@ export function ChatStage(props: Props) {
       }
     });
     if (extracted.length > 0) {
-      setAttachments((prev) => [...prev, ...extracted]);
-      props.onComposerTextChange(cleaned.replace(/\n{3,}/g, '\n\n').trim());
+      const nextText = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+      const timer = window.setTimeout(() => {
+        setAttachments((prev) => [...prev, ...extracted]);
+        props.onComposerTextChange(nextText);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.composerText]);
@@ -1615,27 +1615,35 @@ export function ChatStage(props: Props) {
     setAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
-  const enrichImage = useCallback(
-    (img: LightboxImage): LightboxImage => ({
-      ...img,
-      threadId: img.threadId ?? props.threadId ?? null,
-      canReveal: Boolean(props.workspaceLocal && img.path),
-    }),
-    [props.threadId, props.workspaceLocal],
-  );
-
+  const stageThreadId = props.threadId;
+  const stageWorkspaceLocal = props.workspaceLocal;
   const openImageInLightbox = useCallback(
-    (img: LightboxImage) => setLightboxImage(enrichImage(img)),
-    [enrichImage],
+    (img: LightboxImage) =>
+      setLightboxImage({
+        ...img,
+        threadId: img.threadId ?? stageThreadId ?? null,
+        canReveal: Boolean(stageWorkspaceLocal && img.path),
+      }),
+    // oxlint-disable-next-line react/preserve-manual-memoization -- explicit prop fields avoid recreating callback on unrelated ChatStage prop updates
+    [stageThreadId, stageWorkspaceLocal],
   );
 
   const openImageMenu = useCallback(
     (event: ReactMouseEvent<HTMLElement>, img: LightboxImage) => {
       event.preventDefault();
       event.stopPropagation();
-      setImageMenu({ x: event.clientX, y: event.clientY, image: enrichImage(img) });
+      setImageMenu({
+        x: event.clientX,
+        y: event.clientY,
+        image: {
+          ...img,
+          threadId: img.threadId ?? stageThreadId ?? null,
+          canReveal: Boolean(stageWorkspaceLocal && img.path),
+        },
+      });
     },
-    [enrichImage],
+    // oxlint-disable-next-line react/preserve-manual-memoization -- explicit prop fields avoid recreating callback on unrelated ChatStage prop updates
+    [stageThreadId, stageWorkspaceLocal],
   );
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1708,10 +1716,7 @@ export function ChatStage(props: Props) {
       const hits = (m.content ?? '').match(/@[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp|svg|avif)/gi);
       if (hits) for (const h of hits) names.add(h.slice(1));
     }
-    const alts = Array.from(names)
-      .filter(Boolean)
-      .sort((a, b) => b.length - a.length)
-      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const alts = escapedNames(names);
     return new RegExp(
       `@(?:pasted-image-\\d+\\.[a-z0-9]+${alts.length ? `|${alts.join('|')}` : ''})`,
       'gi',
@@ -1756,21 +1761,17 @@ export function ChatStage(props: Props) {
           }
         }
       }
-      const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const sorted = Array.from(names).sort((a, b) => b.length - a.length);
+      const sorted = escapedNames(names);
       if (sorted.length > 0) {
-        sources.push(`(?<mention>@(?:${sorted.map(esc).join('|')})(?![\\w-]))`);
+        sources.push(`(?<mention>@(?:${sorted.join('|')})(?![\\w-]))`);
       }
     }
     if (props.channels && props.channels.length > 0) {
-      const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const chNames = Array.from(
-        new Set(
-          props.channels.flatMap((c) => [sanitizeMentionName(c.name), c.name.trim()]).filter(Boolean),
-        ),
-      ).sort((a, b) => b.length - a.length);
+      const chNames = escapedNames(
+        new Set(props.channels.flatMap((c) => [sanitizeMentionName(c.name), c.name.trim()])),
+      );
       if (chNames.length > 0) {
-        sources.push(`(?<channel>#(?:${chNames.map(esc).join('|')})(?![\\w-]))`);
+        sources.push(`(?<channel>#(?:${chNames.join('|')})(?![\\w-]))`);
       }
     }
     const re = new RegExp(sources.join('|'), 'gi');
@@ -1861,16 +1862,17 @@ export function ChatStage(props: Props) {
       ),
     [props.channels],
   );
+  const { onOpenChannel: chatOnOpenChannel, channels: chatChannels } = props;
   const openChannelByName = useCallback(
     (name: string) => {
-      if (!props.onOpenChannel || !props.channels?.length) return;
+      if (!chatOnOpenChannel || !chatChannels?.length) return;
       const needle = name.trim().toLowerCase();
-      const found = props.channels.find(
+      const found = chatChannels.find(
         (c) => sanitizeMentionName(c.name).toLowerCase() === needle || c.name.trim().toLowerCase() === needle,
       );
-      if (found) props.onOpenChannel(found);
+      if (found) chatOnOpenChannel(found);
     },
-    [props.onOpenChannel, props.channels],
+    [chatOnOpenChannel, chatChannels],
   );
 
   const mentionNames = useMemo(() => {
@@ -2206,16 +2208,16 @@ export function ChatStage(props: Props) {
       if (name.includes(q)) return 1;
       return 2;
     };
-    return mentionItems
-      .filter(
-        (i) =>
-          i.name.toLowerCase().includes(q) ||
-          (i.subtitle ?? '').toLowerCase().includes(q) ||
-          (i.code ?? '').toLowerCase().includes(q),
-      )
-      .sort(
-        (a, b) => rank(a) - rank(b) || b.name.length - a.name.length || a.name.localeCompare(b.name),
-      );
+    const matches = mentionItems.filter(
+      (i) =>
+        i.name.toLowerCase().includes(q) ||
+        (i.subtitle ?? '').toLowerCase().includes(q) ||
+        (i.code ?? '').toLowerCase().includes(q),
+    );
+    matches.sort(
+      (a, b) => rank(a) - rank(b) || b.name.length - a.name.length || a.name.localeCompare(b.name),
+    );
+    return matches;
   }, [activeMentionQuery, mentionItems]);
   // In a room's side panel, `@mention` is only for the everyone/general room
   // feed (`plain` + `roomMentions`) and team channels (`isTeam`). A private
@@ -2290,13 +2292,13 @@ export function ChatStage(props: Props) {
       if (name.includes(q)) return 1;
       return 2;
     };
-    return channelItems
-      .filter(
-        (i) =>
-          i.name.toLowerCase().includes(q) ||
-          (i.subtitle ?? '').toLowerCase().includes(q),
-      )
-      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    const matches = channelItems.filter(
+      (i) =>
+        i.name.toLowerCase().includes(q) ||
+        (i.subtitle ?? '').toLowerCase().includes(q),
+    );
+    matches.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    return matches;
   }, [activeChannelQuery, channelItems]);
   const channelMenuOpen =
     Boolean(activeChannelQuery) &&
@@ -2306,18 +2308,10 @@ export function ChatStage(props: Props) {
     !mentionMenuOpen &&
     !fileMenuOpen;
 
-  useEffect(() => {
-    setSlashActiveIndex(0);
-  }, [slashQuery]);
-  useEffect(() => {
-    setMentionActiveIndex(0);
-  }, [mentionTokenKey]);
-  useEffect(() => {
-    setFileActiveIndex(0);
-  }, [fileTokenKey]);
-  useEffect(() => {
-    setChannelActiveIndex(0);
-  }, [channelTokenKey]);
+  const [slashActiveIndex, setSlashActiveIndex] = useKeyedState(slashQuery, 0);
+  const [mentionActiveIndex, setMentionActiveIndex] = useKeyedState(mentionTokenKey, 0);
+  const [fileActiveIndex, setFileActiveIndex] = useKeyedState(fileTokenKey, 0);
+  const [channelActiveIndex, setChannelActiveIndex] = useKeyedState(channelTokenKey, 0);
 
   const focusComposerAt = (pos: number) => {
     window.requestAnimationFrame(() => {
@@ -2436,10 +2430,11 @@ export function ChatStage(props: Props) {
     chatScrollCache.set(scrollCacheKey, { pinned: true, scrollTop: el.scrollHeight });
   };
 
-  useLayoutEffect(() => {
+  const [prevScrollCacheKey, setPrevScrollCacheKey] = useState(scrollCacheKey);
+  if (prevScrollCacheKey !== scrollCacheKey) {
+    setPrevScrollCacheKey(scrollCacheKey);
     const cached = chatScrollCache.get(scrollCacheKey);
     const shouldPin = cached ? cached.pinned : true;
-    pinnedRef.current = shouldPin;
     setShowJump(!shouldPin);
     setSelectMode(false);
     setSelectedIds(new Set());
@@ -2455,6 +2450,12 @@ export function ChatStage(props: Props) {
     setDismissedMentionToken(null);
     setDismissedFileToken(null);
     setDismissedChannelToken(null);
+  }
+
+  useLayoutEffect(() => {
+    const cached = chatScrollCache.get(scrollCacheKey);
+    const shouldPin = cached ? cached.pinned : true;
+    pinnedRef.current = shouldPin;
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = shouldPin ? el.scrollHeight : (cached?.scrollTop ?? 0);
@@ -2488,8 +2489,8 @@ export function ChatStage(props: Props) {
   useEffect(() => {
     if (!props.scrollToBottomSignal) return;
     pinnedRef.current = true;
-    setShowJump(false);
     const id = window.requestAnimationFrame(() => {
+      setShowJump(false);
       const el = scrollRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     });
@@ -2575,11 +2576,11 @@ export function ChatStage(props: Props) {
       const refs: string[] = [];
       setUploadingAttach(true);
       try {
-        for (const att of attachments) {
-          if(props.teamChannel&&props.threadId){refs.push(await uploadAsset(props.threadId,att.file));continue}
+        await forEachSerial(attachments, async att => {
+          if(props.teamChannel&&props.threadId){refs.push(await uploadAsset(props.threadId,att.file));return;}
           // Plain room feed: every attachment becomes a room file, and the post
           // carries its `[Team file: id|name]` token (rendered by TeamFile).
-          if(props.plain&&props.uploadAttachment){refs.push(await props.uploadAttachment(att.file));continue}
+          if(props.plain&&props.uploadAttachment){refs.push(await props.uploadAttachment(att.file));return;}
           const isImg = att.file.type.startsWith('image/');
           const isAudio = att.file.type.startsWith('audio/');
           if (isImg) {
@@ -2617,7 +2618,7 @@ export function ChatStage(props: Props) {
           } else if (!isImg) {
             refs.push(`[Attached file: ${att.file.name}]`);
           }
-        }
+        });
       } catch(e){showUploadError(String(e));return} finally {
         setUploadingAttach(false);
       }
@@ -2676,18 +2677,17 @@ export function ChatStage(props: Props) {
   const openForwardDialog = useCallback((messages: MessageDto[]) => {
     if (!messages.length) return;
     setForwardTargets(messages);
-  }, []);
+  }, [setForwardTargets]);
 
   const performancePrefs = usePerformance();
-  const turnFeed = useMemo(
-    () => buildDesktopTurnFeed(props.messages, props.liveTools),
-    [props.messages, props.liveTools],
-  );
+  const stageMessages = props.messages;
+  const stageLiveTools = props.liveTools;
+  const turnFeed = buildDesktopTurnFeed(stageMessages, stageLiveTools);
   const messageById = useMemo(() => {
     const map = new Map<string, MessageDto>();
-    for (const msg of props.messages) map.set(msg.id, msg);
+    for (const msg of stageMessages) map.set(msg.id, msg);
     return map;
-  }, [props.messages]);
+  }, [stageMessages]);
 
   /**
    * Jump the conversation to a message (rail ticks, search panel hits, quoted
@@ -2720,6 +2720,7 @@ export function ChatStage(props: Props) {
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = window.setTimeout(() => setHighlightId(null), 2400);
     },
+    // oxlint-disable-next-line react/memo-dependencies -- uses only stable refs and setState
     []
   );
 
@@ -2728,24 +2729,25 @@ export function ChatStage(props: Props) {
     promptNavIdxRef.current = null;
   }, [props.threadId]);
 
+  const { onStop: chatOnStop, isStreaming: chatIsStreaming, messages: chatMessages, plain: chatPlain } = props;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const map = readShortcuts();
       if (matchesShortcut(e, map.cancelGeneration)) {
-        if (props.isStreaming) {
+        if (chatIsStreaming) {
           e.preventDefault();
-          props.onStop();
+          chatOnStop();
         }
         return;
       }
-      if (!noAi && !props.plain && matchesShortcut(e, map.toggleModelSelector)) {
+      if (!noAi && !chatPlain && matchesShortcut(e, map.toggleModelSelector)) {
         e.preventDefault();
         setModelPickerOpenSignal((n) => n + 1);
         return;
       }
       if (matchesShortcut(e, map.jumpPrevPrompt) || matchesShortcut(e, map.jumpNextPrompt)) {
-        const userMsgs = props.messages.filter(
+        const userMsgs = chatMessages.filter(
           (m) => m.senderType === 'user' && !m.deletedAt,
         );
         if (userMsgs.length === 0) return;
@@ -2765,7 +2767,7 @@ export function ChatStage(props: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleJumpToMessage, noAi, props.isStreaming, props.messages, props.onStop, props.plain]);
+  }, [handleJumpToMessage, noAi, chatIsStreaming, chatMessages, chatOnStop, chatPlain]);
 
   const lastTurn = useMemo(() => {
     for (let i = props.messages.length - 1; i >= 0; i--) {
@@ -2973,13 +2975,11 @@ export function ChatStage(props: Props) {
                       if (!open || !live) return;
                       pinnedRef.current = true;
                       setShowJump(false);
-                      const pin = () => {
-                        const el = scrollRef.current;
-                        if (el) el.scrollTop = el.scrollHeight;
-                      };
                       window.requestAnimationFrame(() => {
-                        pin();
-                        window.requestAnimationFrame(pin);
+                        if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                        window.requestAnimationFrame(() => {
+                          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                        });
                       });
                     }}
                   >
@@ -3809,43 +3809,48 @@ export function ChatStage(props: Props) {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-[1.5] min-h-12 text-[var(--text)]"
                 >
-                  {composerOverlay.parts.map((part, i) =>
-                    part.kind !== 'text' ? (
-                      <span
-                        key={i}
-                        className="rounded-[5px]"
-                        style={
-                          part.kind === 'slash'
-                            ? {
-                                background: 'color-mix(in srgb, #8b5cf6 18%, transparent)',
-                                boxShadow: 'inset 0 0 0 1px color-mix(in srgb, #8b5cf6 44%, transparent)',
-                                color: '#a78bfa',
-                              }
-                            : part.kind === 'file'
+                  {(() => {
+                    let offset = 0;
+                    return composerOverlay.parts.map((part) => {
+                      const start = offset;
+                      offset += part.text.length;
+                      return part.kind !== 'text' ? (
+                        <span
+                          key={start}
+                          className="rounded-[5px]"
+                          style={
+                            part.kind === 'slash'
                               ? {
-                                  background: 'color-mix(in srgb, var(--warning, #f59e0b) 15%, transparent)',
-                                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--warning, #f59e0b) 40%, transparent)',
-                                  color: 'var(--warning, #f59e0b)',
+                                  background: 'color-mix(in srgb, #8b5cf6 18%, transparent)',
+                                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, #8b5cf6 44%, transparent)',
+                                  color: '#a78bfa',
                                 }
-                              : part.kind === 'channel'
+                              : part.kind === 'file'
                                 ? {
-                                    background: 'color-mix(in srgb, #10b981 16%, transparent)',
-                                    boxShadow: 'inset 0 0 0 1px color-mix(in srgb, #10b981 42%, transparent)',
-                                    color: '#10b981',
+                                    background: 'color-mix(in srgb, var(--warning, #f59e0b) 15%, transparent)',
+                                    boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--warning, #f59e0b) 40%, transparent)',
+                                    color: 'var(--warning, #f59e0b)',
                                   }
-                                : {
-                                    background: 'color-mix(in srgb, var(--accent) 18%, transparent)',
-                                    boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent)',
-                                    color: 'var(--accent)',
-                                  }
-                        }
-                      >
-                        {part.text}
-                      </span>
-                    ) : (
-                      <span key={i}>{part.text}</span>
-                    ),
-                  )}
+                                : part.kind === 'channel'
+                                  ? {
+                                      background: 'color-mix(in srgb, #10b981 16%, transparent)',
+                                      boxShadow: 'inset 0 0 0 1px color-mix(in srgb, #10b981 42%, transparent)',
+                                      color: '#10b981',
+                                    }
+                                  : {
+                                      background: 'color-mix(in srgb, var(--accent) 18%, transparent)',
+                                      boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent)',
+                                      color: 'var(--accent)',
+                                    }
+                          }
+                        >
+                          {part.text}
+                        </span>
+                      ) : (
+                        <span key={start}>{part.text}</span>
+                      );
+                    });
+                  })()}
                   {'\u200b'}
                 </div>
               )}

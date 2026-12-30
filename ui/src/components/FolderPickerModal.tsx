@@ -46,8 +46,9 @@ export function FolderPickerModal({
 
   const [selected, select] = useState('');
   const [newName, rename] = useState<string | null>(null);
-  const history = useRef<string[]>([]);
-  const index = useRef(-1);
+  const [{ paths, index }, setHistory] = useState<{ paths: string[]; index: number }>({
+    paths: [], index: -1,
+  });
   const generation = useRef(0);
   const choice = selected || data?.path || '';
   const valid = !!choice && (!remoteId || (!/^([a-z]:)?[\\/]*$/i.test(choice) && pathInput === data?.path));
@@ -64,10 +65,12 @@ export function FolderPickerModal({
           })
         : await vcoreApi.workspaceBrowse(path);
       if (n !== generation.current) return;
-      if (to !== undefined) index.current = to;
-      else if (history.current[index.current] !== res.path) {
-        history.current.splice(++index.current, Infinity, res.path);
-      }
+      setHistory(previous => {
+        if (to !== undefined) return { ...previous, index: to };
+        if (previous.paths[previous.index] === res.path) return previous;
+        const nextIndex = previous.index + 1;
+        return { paths: [...previous.paths.slice(0, nextIndex), res.path], index: nextIndex };
+      });
       setData(res);
       setPathInput(res.path);
       rename(null);
@@ -89,7 +92,8 @@ export function FolderPickerModal({
     }
   }
   useEffect(() => {
-    void load(initialPath || undefined);
+    const t = window.setTimeout(() => { void load(initialPath || undefined); }, 0);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -133,16 +137,16 @@ export function FolderPickerModal({
           <div className="flex items-center gap-2">
             <button
               title="Back"
-              disabled={loading || index.current <= 0}
-              onClick={() => load(history.current[index.current - 1], index.current - 1)}
+              disabled={loading || index <= 0}
+              onClick={() => load(paths[index - 1], index - 1)}
               className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35"
             >
               <ArrowLeft size={15} />
             </button>
             <button
               title="Forward"
-              disabled={loading || index.current >= history.current.length - 1}
-              onClick={() => load(history.current[index.current + 1], index.current + 1)}
+              disabled={loading || index >= paths.length - 1}
+              onClick={() => load(paths[index + 1], index + 1)}
               className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35"
             >
               <ArrowRight size={15} />

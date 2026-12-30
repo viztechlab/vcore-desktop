@@ -1,3 +1,4 @@
+import { sortedCopy } from './array-order';
 import { AnimationName, AvatarAnimator, AvatarPalette } from './pixel-avatar';
 
 export type FloorNumber = 1 | 2 | 3 | 4;
@@ -266,7 +267,7 @@ export function renderAutoOfficeFrame(
 
   // Depth-sorted residents ONLY on the active floor
   const floorResidents = residents.filter((r) => r.floor === floor);
-  const sorted = [...floorResidents].sort((a, b) => a.y - b.y);
+  const sorted = sortedCopy(floorResidents, (a, b) => a.y - b.y);
   ctx.imageSmoothingEnabled = false;
   const spriteSize = 64;
 

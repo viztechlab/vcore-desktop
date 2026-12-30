@@ -98,6 +98,12 @@ export function workspaceLabel(key: string | null, threads: WorkspaceThreadOptio
 
 const EMPTY_THREADS: WorkspaceThreadOption[] = [];
 const EMPTY_PROJECT_FOLDERS: string[] = [];
+const footnoteRowClass = (active: boolean) =>
+  `w-full flex items-center justify-start gap-2 px-2 py-1.5 rounded-[6px] text-[12.5px] text-left border-0 transition-colors ${
+    active
+      ? 'bg-[var(--bg-active)] text-[var(--text)]'
+      : 'bg-transparent text-[var(--text)] hover:bg-[var(--bg-hover)]'
+  }`;
 
 export function WorkspaceFootnote({
   value,
@@ -239,12 +245,7 @@ export function WorkspaceFootnote({
 
   const isUserScope = value === 'user' || (value ?? '').startsWith('user:');
   const localValue = isLocalWorkspaceKey(value) ? value : null;
-  const rowClass = (active: boolean) =>
-    `w-full flex items-center justify-start gap-2 px-2 py-1.5 rounded-[6px] text-[12.5px] text-left border-0 transition-colors ${
-      active
-        ? 'bg-[var(--bg-active)] text-[var(--text)]'
-        : 'bg-transparent text-[var(--text)] hover:bg-[var(--bg-hover)]'
-    }`;
+  const rowClass = footnoteRowClass;
   const check = <Check size={12} className="shrink-0" style={{ color: 'var(--success)' }} />;
 
   const dropdownEl = open

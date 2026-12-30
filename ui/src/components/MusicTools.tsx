@@ -1,4 +1,5 @@
-import {useEffect, useState, useRef} from 'react';
+import {useEffect, useState} from 'react';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {Check, ChevronUp, ChevronDown, GripVertical, Play, Trash2, X, Pencil, Timer, ListPlus} from 'lucide-react';
 import {Combobox} from './ui/Combobox';
 import {useMix} from '../lib/music-mixer';
@@ -127,33 +128,51 @@ export function useFocusSession(s:Social|undefined,user?:string,notify?:(p:Prese
   const [personal,start]=useState<Focus|null>(null);
   const [opted,opt]=useState(false);
   const [time,tick]=useState(Date.now);
-  const offset=useRef(0);
-  useEffect(()=>{if(s) offset.current=s.now-Date.now();},[s]);
+  const [offset, setOffset] = useState(0);
+  const serverTime = s?.now;
+  useEffect(() => {
+    if (serverTime === undefined) return;
+    const t = window.setTimeout(() => setOffset(serverTime - Date.now()), 0);
+    return () => window.clearTimeout(t);
+  }, [serverTime]);
   const session=personal || s?.focus;
+  const sessionStart = session?.start;
   useEffect(()=>{
-    if(!session) return;
-    tick(Date.now());
+    if(sessionStart === undefined) return;
+    const initTimer = window.setTimeout(()=>tick(Date.now()), 0);
     const timer=setInterval(()=>tick(Date.now()),1000);
-    return ()=>clearInterval(timer);
-  },[session?.start]);
-  useEffect(()=>{if(!session && s)opt(false);},[session?.start]);
-  const elapsed=session ? time+(personal?0:offset.current)-session.start : 0;
+    return ()=>{window.clearTimeout(initTimer);clearInterval(timer);};
+  }, [sessionStart]);
+  const hasSocial = !!s;
+  const [prevSocialSession, setPrevSocialSession] = useState(`${sessionStart ?? ''}|${hasSocial ? 1 : 0}`);
+  const socialSessionKey = `${sessionStart ?? ''}|${hasSocial ? 1 : 0}`;
+  if (prevSocialSession !== socialSessionKey) {
+    setPrevSocialSession(socialSessionKey);
+    if (sessionStart === undefined && hasSocial) opt(false);
+  }
+  const elapsed=session ? time+(personal?0:offset)-session.start : 0;
   const resting=!!session && elapsed>=session.work*60000;
   const seconds=session ? Math.max(0,Math.ceil(((session.work+(resting?session.rest:0))*60000-elapsed)/1000)) : 0;
   const label=seconds ? (resting?'Break ':'Focus ')+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'';
+  if (!seconds && resting) {
+    if (personal) start(null);
+    if (opted) opt(false);
+  }
+  // Write presence once on entry. Countdown ticks must not renew it or undo a manual change.
+  const secondsRef = useCommittedRef(seconds);
+  const notifyRef = useCommittedRef(notify);
   useEffect(()=>{
-    if(session && !seconds && resting) {start(null);opt(false);}
-  },[session?.start,seconds,resting]);
-  useEffect(()=>{
-    if(!user || !opted || !session || resting || !seconds) return;
+    const remaining = secondsRef.current;
+    if(!user || !opted || sessionStart === undefined || resting || !remaining) return;
     let ended=false;
     const old=vcoreApi.getPresence(user);
     const write=old.then(async prev=>{
       if(ended || prev.manualStatus==='invisible')return;
-      const saved=await vcoreApi.setPresence(user,{message:'Focusing',expiresInMinutes:Math.ceil(seconds/60)});
-      if(!ended)notify?.(saved);
+      const saved=await vcoreApi.setPresence(user,{message:'Focusing',expiresInMinutes:Math.ceil(remaining/60)});
+      if(!ended)notifyRef.current?.(saved);
       return saved;
     }).catch(()=>undefined);
+    const currentNotify = notifyRef.current;
     return ()=>{
       ended=true;
       void write.then(async saved=>{
@@ -163,10 +182,10 @@ export function useFocusSession(s:Social|undefined,user?:string,notify?:(p:Prese
         const prev=await old;
         const mins=prev.messageExpiresAt?Math.ceil((Date.parse(prev.messageExpiresAt)-Date.now())/60000):0;
         const restored=await vcoreApi.setPresence(user,{message:prev.messageExpiresAt && !(mins>0)?null:prev.message??null,expiresInMinutes:Math.max(0,mins||0)});
-        notify?.(restored);
+        currentNotify?.(restored);
       }).catch(()=>{});
     };
-  },[user,opted,session?.start,resting]);
+  },[user, opted, sessionStart, resting, secondsRef, notifyRef]);
   return {personal,start,opted,opt,label,resting};
 }
 export function FocusPanel({s,send,timer,listen}: {s:Social;send:Actions['send'];timer:ReturnType<typeof useFocusSession>;listen:()=>void}) {

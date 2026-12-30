@@ -1,3 +1,5 @@
+import { useClock } from '../lib/use-clock';
+import { findLastMatching, reversedCopy } from '../lib/array-order';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -305,6 +307,7 @@ export function SessionContextPanel({
   const [agyUsage, setAgyUsage] = useState<AgyUsageState | null>(null);
   const [agyUsageLoading, setAgyUsageLoading] = useState(false);
   const [codexQuota, setCodexQuota] = useState<CodexQuotaState | undefined>(undefined);
+  const now = useClock(!!codexQuota, 15000);
   const [codexQuotaLoading, setCodexQuotaLoading] = useState(false);
   const [codexQuotaFailed, setCodexQuotaFailed] = useState(false);
 
@@ -337,20 +340,28 @@ export function SessionContextPanel({
     }
   }, [providerId]);
 
+  const [prevAgyFlag, setPrevAgyFlag] = useState(isAntigravityProvider);
+  if (prevAgyFlag !== isAntigravityProvider) {
+    setPrevAgyFlag(isAntigravityProvider);
+    if (!isAntigravityProvider) setAgyUsage(null);
+  }
   useEffect(() => {
-    if (!isAntigravityProvider) {
-      setAgyUsage(null);
-      return;
-    }
-    void loadAgyUsage();
+    if (!isAntigravityProvider) return;
+    const t = window.setTimeout(() => { void loadAgyUsage(); }, 0);
+    return () => window.clearTimeout(t);
   }, [isAntigravityProvider, loadAgyUsage]);
 
-  useEffect(() => {
-    if (!isCodexProvider || !providerId) {
+  const codexKey = isCodexProvider && providerId ? providerId : '';
+  const [prevCodexKey, setPrevCodexKey] = useState(codexKey);
+  if (prevCodexKey !== codexKey) {
+    setPrevCodexKey(codexKey);
+    if (!codexKey) {
       setCodexQuota(undefined);
       setCodexQuotaFailed(false);
-      return;
     }
+  }
+  useEffect(() => {
+    if (!isCodexProvider || !providerId) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -360,15 +371,16 @@ export function SessionContextPanel({
         timer = setTimeout(() => void poll(), 30_000);
       }
     }
-    void poll();
+    const initTimer = window.setTimeout(() => { void poll(); }, 0);
     return () => {
       disposed = true;
+      window.clearTimeout(initTimer);
       clearTimeout(timer);
     };
   }, [isCodexProvider, providerId, loadCodexQuota, messages.length]);
 
   const model = useMemo(() => {
-    const last = [...messages].reverse().find((m) => m.metadataJson?.model);
+    const last = findLastMatching(messages, (m) => m.metadataJson?.model);
     if (last?.metadataJson) {
       const provider = last.metadataJson.provider ? `${last.metadataJson.provider} / ` : '';
       return `${provider}${last.metadataJson.model}`;
@@ -676,7 +688,7 @@ export function SessionContextPanel({
                   const w = codexQuota[slot];
                   if (!w) return null;
                   const label = codexWindowLabel(w.minutes, slot === 'primary' ? 'Primary' : 'Secondary');
-                  const expired = w.resetAt !== null && w.resetAt <= Date.now();
+                  const expired = w.resetAt !== null && w.resetAt <= now;
                   const remaining = Math.max(0, Math.min(100, Number((100 - w.used).toFixed(2))));
                   return (
                     <div key={slot} className="space-y-1">
@@ -784,7 +796,7 @@ export function SessionContextPanel({
             </div>
           ) : (
             <div className="mt-2 space-y-1">
-              {[...rawEntries].reverse().map((entry) => {
+              {reversedCopy(rawEntries).map((entry) => {
                 const isOpen = expanded[entry.id] === true;
                 const json = isOpen ? JSON.stringify(entry.json, null, 2) : '';
                 return (

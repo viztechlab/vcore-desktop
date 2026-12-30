@@ -93,13 +93,14 @@ export function GitGraph({
               {/* Multi-lane SVG inside a zero-intrinsic-height relative wrapper so it stretches to exact row height */}
               <div className="relative shrink-0" style={{ width: svgW }}>
                 <svg className="absolute inset-0 w-full h-full overflow-visible" aria-hidden="true">
-                  {incoming.map((e, idx) => {
+                  {incoming.map((e) => {
                     const x1 = laneX(Math.min(e.fromLane, 5));
                     const x2 = laneX(Math.min(e.toLane, 5));
+                    const edgeKey = `in-${e.fromLane}-${e.toLane}-${e.color}`;
                     if (x1 === x2) {
                       return (
                         <line
-                          key={`in-${idx}`}
+                          key={edgeKey}
                           x1={x1}
                           y1={0}
                           x2={x2}
@@ -111,7 +112,7 @@ export function GitGraph({
                     }
                     return (
                       <path
-                        key={`in-${idx}`}
+                        key={edgeKey}
                         d={`M ${x1} 0 C ${x1} ${MID_Y * 0.65}, ${x2} ${MID_Y * 0.35}, ${x2} ${MID_Y}`}
                         fill="none"
                         stroke={e.color}
@@ -119,13 +120,14 @@ export function GitGraph({
                       />
                     );
                   })}
-                  {outgoing.map((e, idx) => {
+                  {outgoing.map((e) => {
                     const x1 = laneX(Math.min(e.fromLane, 5));
                     const x2 = laneX(Math.min(e.toLane, 5));
+                    const edgeKey = `out-${e.fromLane}-${e.toLane}-${e.color}`;
                     if (x1 === x2) {
                       return (
                         <line
-                          key={`out-${idx}`}
+                          key={edgeKey}
                           x1={x1}
                           y1={MID_Y}
                           x2={x2}
@@ -136,7 +138,7 @@ export function GitGraph({
                       );
                     }
                     return (
-                      <g key={`out-${idx}`}>
+                      <g key={edgeKey}>
                         <path
                           d={`M ${x1} ${MID_Y} C ${x1} ${MID_Y + (ROW_HEIGHT - MID_Y) * 0.65}, ${x2} ${MID_Y + (ROW_HEIGHT - MID_Y) * 0.35}, ${x2} ${ROW_HEIGHT}`}
                           fill="none"

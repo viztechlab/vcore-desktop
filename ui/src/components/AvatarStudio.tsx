@@ -243,6 +243,10 @@ export function AvatarThumb({ palette }: { palette: AvatarPalette }) {
   return <canvas ref={ref} width={64} height={64} className="w-12 h-12 rounded-md border" style={{ borderColor: 'var(--border)', imageRendering: 'pixelated' }} />;
 }
 
+function pickRandom<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
 export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
   const [avatars, setAvatars] = useState<AvatarDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -334,15 +338,13 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
     }
   }
 
+  const loadAvatarsRef = useCommittedRef(loadAvatars);
   useEffect(() => {
-    loadAvatars().catch(() => undefined);
-  }, [serverOnline]);
+    loadAvatarsRef.current().catch(() => undefined);
+  }, [serverOnline, loadAvatarsRef]);
 
   // The animator is created ONCE; palette swaps go in place so the pose
   // (frame/elapsed) survives a colour edit, exactly like the web editor.
-  useEffect(() => {
-    if (!animRef.current) animRef.current = new AvatarAnimator(palette);
-  }, []);
   useEffect(() => {
     if (animRef.current) animRef.current.palette = palette;
     else animRef.current = new AvatarAnimator(palette);
@@ -556,33 +558,32 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
    * controls, eyes and outline re-rolled.
    */
   function randomizeV3() {
-    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
     const colors = ['#2d6ed6', '#27ae60', '#8e44ad', '#c0392b', '#1abc9c', '#e67e22', '#e84393', '#00bcd4', '#ff5722', '#f39c12'];
     setPalette((prev) => {
       if (prev.bodyFamily === 'robot') {
-        const shell = pick(['#52606d', '#8b9aa8', '#b0bec5', '#d5dce2', '#6d7d91', '#c8b99a', ...colors]);
+        const shell = pickRandom(['#52606d', '#8b9aa8', '#b0bec5', '#d5dce2', '#6d7d91', '#c8b99a', ...colors]);
         return {
           ...prev,
           artVersion: 'v3',
           v3Parts: { version: 1 },
           outfit: shell,
-          accent: pick(['#00bdf0', '#ff242e', '#ffa000', '#4caf50', '#e84393', '#faf9fc', '#1a1a1a', ...colors]),
-          eyeColor: pick(['#17171f', '#00bdf0', '#ff242e', '#ffa000', '#faf9fc', '#27ae60', '#e84393']),
-          eyeHighlightColor: pick(['#faf9fc', '#ffffff', '#bdeeff', '#ffe7a3']),
+          accent: pickRandom(['#00bdf0', '#ff242e', '#ffa000', '#4caf50', '#e84393', '#faf9fc', '#1a1a1a', ...colors]),
+          eyeColor: pickRandom(['#17171f', '#00bdf0', '#ff242e', '#ffa000', '#faf9fc', '#27ae60', '#e84393']),
+          eyeHighlightColor: pickRandom(['#faf9fc', '#ffffff', '#bdeeff', '#ffe7a3']),
           outline: shadeHex(shell, 0.78),
         };
       }
       const skins = ['#f5c5a3', '#dda882', '#c8835a', '#f0d5b0', '#8d5524', '#f8dcc5', '#e8b89a', '#ffd1a4', '#6b3a2a'];
       const hairs = ['#1a1a1a', '#3d2b1f', '#7c3f00', '#d4a050', '#ffcc00', '#cc2200', '#aa00cc', '#888888', '#ffffff'];
       const accColors = ['#ff6b9d', '#16a085', '#e84393', '#2980b9', '#e03c3c', '#f39c12', '#8e44ad', '#27ae60', '#e67e22', '#1abc9c'];
-      const skin = pick(skins);
+      const skin = pickRandom(skins);
       // Values below mirror the web's randomizer: `default` is never rolled
       // (a random look picks a real part), and accessories mostly stay off.
-      const hairStyle = pick(partValues(HAIR_STYLES).filter((v) => v !== 'default'));
-      const outfitTop = pick(partValues(TOPS).filter((v) => v !== 'default'));
-      const pants = pick(partValues(BOTTOMS).filter((v) => v !== 'default'));
-      const boots = pick(partValues(BOOTS).filter((v) => v !== 'default'));
-      const fam = pick(['male', 'female'] as const);
+      const hairStyle = pickRandom(partValues(HAIR_STYLES).filter((v) => v !== 'default'));
+      const outfitTop = pickRandom(partValues(TOPS).filter((v) => v !== 'default'));
+      const pants = pickRandom(partValues(BOTTOMS).filter((v) => v !== 'default'));
+      const boots = pickRandom(partValues(BOOTS).filter((v) => v !== 'default'));
+      const fam = pickRandom(['male', 'female'] as const);
       return {
         ...prev,
         artVersion: 'v3',
@@ -590,29 +591,29 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
         bodyFamily: fam,
         gender: fam,
         skin,
-        hair: pick(hairs),
-        outfit: pick(colors),
-        pantsColor: pick([...colors, '#1a1a2e', '#2c3e50', '#4a2c0a']),
-        bootsColor: pick(['#3d2b1f', '#2c2c2c', '#1a1a2e', '#5d4037', '#4a3728']),
-        accent: pick(colors),
-        eyeColor: pick(['#30201b', '#2456a6', '#2b7a43', '#6b3a91', '#72501e', '#174f5c', '#4b2638']),
-        eyeHighlightColor: pick(['#faf9fc', '#ffffff', '#d8f2ff', '#fff0c2']),
+        hair: pickRandom(hairs),
+        outfit: pickRandom(colors),
+        pantsColor: pickRandom([...colors, '#1a1a2e', '#2c3e50', '#4a2c0a']),
+        bootsColor: pickRandom(['#3d2b1f', '#2c2c2c', '#1a1a2e', '#5d4037', '#4a3728']),
+        accent: pickRandom(colors),
+        eyeColor: pickRandom(['#30201b', '#2456a6', '#2b7a43', '#6b3a91', '#72501e', '#174f5c', '#4b2638']),
+        eyeHighlightColor: pickRandom(['#faf9fc', '#ffffff', '#d8f2ff', '#fff0c2']),
         shadow: shadeHex(skin, 0.35),
         highlight: lightenHex(skin, 0.3),
-        hairAccColor: pick(accColors),
-        faceAccColor: pick(['#2c2c2c', '#1a1a1a', '#3d2b1f', '#000080', '#4a4a4a']),
+        hairAccColor: pickRandom(accColors),
+        faceAccColor: pickRandom(['#2c2c2c', '#1a1a1a', '#3d2b1f', '#000080', '#4a4a4a']),
         hairStyle,
         outfitTop,
         pants,
         boots,
-        belt: pick(['belt', 'belt', 'belt', 'none'] as AvatarPalette['belt'][]),
-        hairAccessory: pick(['none', 'none', 'none', 'ribbon', 'headband'] as AvatarPalette['hairAccessory'][]),
-        faceAccessory: pick(['none', 'none', 'none', 'glasses', 'sunglasses', 'eyepatch', 'monocle', 'goggles'] as AvatarPalette['faceAccessory'][]),
-        headwear: pick(['none', 'none', 'none', 'cap', 'beanie', 'hard_hat', 'cowboy_hat', 'party_hat', 'headphones', 'bandana'] as NonNullable<AvatarPalette['headwear']>[]),
-        facialHair: pick(['none', 'none', 'none', 'mustache', 'beard', 'goatee'] as NonNullable<AvatarPalette['facialHair']>[]),
-        gloves: pick(['none', 'none', 'none', 'gloves'] as NonNullable<AvatarPalette['gloves']>[]),
-        scarf: pick(['none', 'none', 'none', 'scarf'] as NonNullable<AvatarPalette['scarf']>[]),
-        badge: pick(['none', 'none', 'none', 'badge'] as NonNullable<AvatarPalette['badge']>[]),
+        belt: pickRandom(['belt', 'belt', 'belt', 'none'] as AvatarPalette['belt'][]),
+        hairAccessory: pickRandom(['none', 'none', 'none', 'ribbon', 'headband'] as AvatarPalette['hairAccessory'][]),
+        faceAccessory: pickRandom(['none', 'none', 'none', 'glasses', 'sunglasses', 'eyepatch', 'monocle', 'goggles'] as AvatarPalette['faceAccessory'][]),
+        headwear: pickRandom(['none', 'none', 'none', 'cap', 'beanie', 'hard_hat', 'cowboy_hat', 'party_hat', 'headphones', 'bandana'] as NonNullable<AvatarPalette['headwear']>[]),
+        facialHair: pickRandom(['none', 'none', 'none', 'mustache', 'beard', 'goatee'] as NonNullable<AvatarPalette['facialHair']>[]),
+        gloves: pickRandom(['none', 'none', 'none', 'gloves'] as NonNullable<AvatarPalette['gloves']>[]),
+        scarf: pickRandom(['none', 'none', 'none', 'scarf'] as NonNullable<AvatarPalette['scarf']>[]),
+        badge: pickRandom(['none', 'none', 'none', 'badge'] as NonNullable<AvatarPalette['badge']>[]),
       };
     });
   }

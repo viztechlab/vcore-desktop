@@ -13,6 +13,7 @@
  */
 
 import { TILE_SIZE } from './pixel-scene';
+import { sortedCopy } from '../lib/array-order';
 import { getAvatarFeetOffset, type AvatarAnimator, type AvatarPalette } from '../lib/pixel-avatar';
 import { drawChatBubble, type ChatterBubble } from './pixel-chatter';
 
@@ -567,7 +568,7 @@ export function residentAnchor(s: ResidentVisualState, layout: 'auto' | 'custom'
  * on the same row keep their authored order.
  */
 export function residentsInDepthOrder<T extends Pick<ResidentVisualState, 'y'>>(residents: T[]): T[] {
-    return [...residents].sort((a, b) => a.y - b.y);
+    return sortedCopy(residents, (a, b) => a.y - b.y);
 }
 
 /**

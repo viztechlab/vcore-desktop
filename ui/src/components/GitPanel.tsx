@@ -213,42 +213,52 @@ export function GitPanel({
     refreshKey: 0,
   });
 
-  useEffect(() => {
-    prevRefreshCtxRef.current = { threadId, workspaceKey, refreshKey };
+  const gitResetKey = `${threadId ?? ''}|${workspaceKey ?? ''}|${serverOnline ? 1 : 0}`;
+  const [prevGitResetKey, setPrevGitResetKey] = useState(gitResetKey);
+  if (prevGitResetKey !== gitResetKey) {
+    setPrevGitResetKey(gitResetKey);
     if (!threadId || !serverOnline) {
-      refreshSeq.current += 1;
       setStatus(null);
       setBranches([]);
       setCommits([]);
       setRefreshing(false);
+    } else {
+      setStatus(null);
+      setBranches([]);
+      setCommits([]);
+      setRefreshing(true);
+      setExpandedHash(null);
+      setCommitFiles({});
+      setSelectedKeys([]);
+      setExpandedRows({});
+      setCtxMenu(null);
+      setGraphCtx(null);
+      setGraphSearch('');
+      setBranchSearch('');
+      setNewBranchName('');
+      setShowBranchInput(false);
+      setBranchMenuOpen(false);
+      setCommitMenuOpen(false);
+      setGraphFilterOpen(false);
+      setSyncMenuOpen(false);
+      setError(null);
+      setNotice(null);
+      setGraphBranches([]);
+      setLogLimit(50);
+      setRecentBranches(getRecentBranches(threadId));
+    }
+  }
+
+  useEffect(() => {
+    prevRefreshCtxRef.current = { threadId, workspaceKey, refreshKey };
+    if (!threadId || !serverOnline) {
+      refreshSeq.current += 1;
       return;
     }
-    setStatus(null);
-    setBranches([]);
-    setCommits([]);
-    setRefreshing(true);
-    setExpandedHash(null);
-    setCommitFiles({});
-    setSelectedKeys([]);
-    setExpandedRows({});
-    setCtxMenu(null);
-    setGraphCtx(null);
-    setGraphSearch('');
-    setBranchSearch('');
-    setNewBranchName('');
-    setShowBranchInput(false);
-    setBranchMenuOpen(false);
-    setCommitMenuOpen(false);
-    setGraphFilterOpen(false);
-    setSyncMenuOpen(false);
-    setError(null);
-    setNotice(null);
     graphBranchesRef.current = [];
-    setGraphBranches([]);
     logLimitRef.current = 50;
-    setLogLimit(50);
-    setRecentBranches(getRecentBranches(threadId));
-    void refresh(false, [], 50);
+    const t = window.setTimeout(() => void refresh(false, [], 50), 0);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, workspaceKey, serverOnline]);
 
@@ -282,11 +292,13 @@ export function GitPanel({
 
   // Anchored popovers: fixed-position portals clamped inside the viewport so a
   // narrow right panel never clips them (same trap the web panel documents).
+  const [prevBranchMenuOpen, setPrevBranchMenuOpen] = useState(branchMenuOpen);
+  if (prevBranchMenuOpen !== branchMenuOpen) {
+    setPrevBranchMenuOpen(branchMenuOpen);
+    if (!branchMenuOpen) setBranchMenuPos(null);
+  }
   useLayoutEffect(() => {
-    if (!branchMenuOpen) {
-      setBranchMenuPos(null);
-      return;
-    }
+    if (!branchMenuOpen) return;
     const update = () => {
       const el = branchTriggerRef.current;
       if (!el) return;
@@ -296,20 +308,23 @@ export function GitPanel({
       const top = Math.max(8, r.bottom + 4);
       setBranchMenuPos({ left, top, width, maxHeight: Math.max(160, window.innerHeight - top - 8) });
     };
-    update();
+    const raf = window.requestAnimationFrame(update);
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true);
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
   }, [branchMenuOpen]);
 
+  const [prevSyncMenuOpen, setPrevSyncMenuOpen] = useState(syncMenuOpen);
+  if (prevSyncMenuOpen !== syncMenuOpen) {
+    setPrevSyncMenuOpen(syncMenuOpen);
+    if (!syncMenuOpen) setSyncMenuPos(null);
+  }
   useLayoutEffect(() => {
-    if (!syncMenuOpen) {
-      setSyncMenuPos(null);
-      return;
-    }
+    if (!syncMenuOpen) return;
     const update = () => {
       const el = syncTriggerRef.current;
       if (!el) return;
@@ -321,20 +336,23 @@ export function GitPanel({
       if (top + 116 > window.innerHeight - 8) top = Math.max(8, r.top - 120);
       setSyncMenuPos({ left, top });
     };
-    update();
+    const raf = window.requestAnimationFrame(update);
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true);
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
   }, [syncMenuOpen]);
 
+  const [prevGraphFilterOpen, setPrevGraphFilterOpen] = useState(graphFilterOpen);
+  if (prevGraphFilterOpen !== graphFilterOpen) {
+    setPrevGraphFilterOpen(graphFilterOpen);
+    if (!graphFilterOpen) setGraphFilterPos(null);
+  }
   useLayoutEffect(() => {
-    if (!graphFilterOpen) {
-      setGraphFilterPos(null);
-      return;
-    }
+    if (!graphFilterOpen) return;
     const update = () => {
       const el = graphFilterTriggerRef.current;
       if (!el) return;
@@ -352,10 +370,11 @@ export function GitPanel({
         setGraphFilterPos({ left, top, width, maxHeight });
       }
     };
-    update();
+    const raf = window.requestAnimationFrame(update);
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true);
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
@@ -1216,6 +1235,7 @@ export function GitPanel({
           </div>
         ) : (
           <>
+            {/* oxlint-disable react/refs -- renderGroup only touches selectionAnchorRef inside pointer event handlers */}
             {renderGroup(
               'Staged Changes',
               stagedAll,
@@ -1230,6 +1250,7 @@ export function GitPanel({
               'Stage all',
               () => void runPathsAction('stage', []),
             )}
+            {/* oxlint-enable react/refs */}
 
             <div className="mt-2 border-t pt-1" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center gap-1 px-2 py-1">

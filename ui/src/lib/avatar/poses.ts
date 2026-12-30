@@ -1,3 +1,4 @@
+import { sortedCopy } from '../array-order';
 /**
  * Non-walk poses for the v3 painter.
  *
@@ -347,7 +348,7 @@ function face(p: Pixel, f: Family, sem: SemPalette, opts: FaceOpts, view: 'front
     const eyes = view === 'back' ? null : eyeCells(p);
     if (opts.dizzy && eyes) {
         // An X is drawn per eye by splitting the found eye cells into two clusters.
-        const sorted = [...new Set(eyes.cols)].sort((a, b) => a - b);
+        const sorted = sortedCopy(new Set(eyes.cols), (a, b) => a - b);
         const gap = sorted.findIndex((x, i) => i > 0 && x - sorted[i - 1] > 2);
         const groups = gap < 0 ? [sorted] : [sorted.slice(0, gap), sorted.slice(gap)];
         for (const group of groups) {
@@ -368,7 +369,7 @@ function face(p: Pixel, f: Family, sem: SemPalette, opts: FaceOpts, view: 'front
             // Robot: a closed shutter line across the visor, not a wink out.
             p.rect(x0, Math.round((y0 + y1) / 2), x1 - x0 + 1, 1, 'dark');
         } else {
-            const sorted = [...new Set(eyes.cols)].sort((a, b) => a - b);
+            const sorted = sortedCopy(new Set(eyes.cols), (a, b) => a - b);
             const gap = sorted.findIndex((x, i) => i > 0 && x - sorted[i - 1] > 2);
             const groups = gap < 0 ? [sorted] : [sorted.slice(0, gap), sorted.slice(gap)];
             for (const group of groups) {

@@ -30,9 +30,9 @@ export function VirtualChatRow({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const pinned = useRef(false);
-  const height = useRef(heights.get(cacheKey) ?? estimate);
-  const mounted = visible || keep || pinned.current;
+  const [pinned, setPinned] = useState(false);
+  const [height, setHeight] = useState(() => heights.get(cacheKey) ?? estimate);
+  const mounted = visible || keep || pinned;
   useLayoutEffect(() => {
     const el = ref.current!;
     const root = el.closest('[data-chat-scroll]') || document.documentElement;
@@ -53,7 +53,7 @@ export function VirtualChatRow({
           Array.from(el.querySelectorAll('audio,video')).some((node) => !(node as HTMLMediaElement).paused))
       )
         return;
-      if (!show && el.firstElementChild) height.current = el.getBoundingClientRect().height;
+      if (!show && el.firstElementChild) setHeight(el.getBoundingClientRect().height);
       setVisible(show);
     });
     const reveal = () => flushSync(() => setVisible(true));
@@ -79,9 +79,9 @@ export function VirtualChatRow({
       data-message-id={mounted ? undefined : id}
       className="flow-root"
       onPointerDown={() => {
-        pinned.current = true;
+        setPinned(true);
       }}
-      style={mounted ? undefined : { height: height.current }}
+      style={mounted ? undefined : { height }}
     >
       {mounted && render()}
     </div>

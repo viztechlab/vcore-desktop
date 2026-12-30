@@ -129,6 +129,7 @@ async function setSink(target: unknown, outputId: string): Promise<void> {
   const candidates = outputId ? [outputId] : ['', 'default'];
   for (const id of candidates) {
     try {
+      // oxlint-disable-next-line no-await-in-loop -- Try sink candidates in priority order until one succeeds.
       await fn.call(target, id);
       return;
     } catch {

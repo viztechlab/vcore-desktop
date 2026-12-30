@@ -92,14 +92,18 @@ export function useTeamChannelInfo(threadId: string | null, enabled: boolean, re
     }
   }, [currentThread, threadId, enabled]);
 
+  const teamKey = threadId && enabled ? threadId : null;
+  const [prevTeamKey, setPrevTeamKey] = useState(teamKey);
+  if (prevTeamKey !== teamKey) {
+    setPrevTeamKey(teamKey);
+    if (!teamKey) saveInfo(null);
+  }
+
   useEffect(() => {
-    if (!threadId || !enabled) {
-      saveInfo(null);
-      return;
-    }
-    void refresh();
+    if (!threadId || !enabled) return;
+    const initTimer = window.setTimeout(() => { void refresh(); }, 0);
     const id = window.setInterval(() => void refresh(), 6000);
-    return () => window.clearInterval(id);
+    return () => { window.clearTimeout(initTimer); window.clearInterval(id); };
   }, [threadId, enabled, refresh, refreshSignal]);
 
   return { info, error, refresh };
@@ -1021,8 +1025,8 @@ export function TeamActivityBoard({
           const laneMsgs = filterMessagesForSlot(messages, slot, codeCounts.get(slot.code) ?? 1)
             // Hide tool-call-only and thought-only intermediate steps on the Kanban board.
             .filter((m) => (m.content ?? '').replace(/^\[slot:[^\]]+\]\s*/i, '').trim().length > 0)
-            .slice(-25)
-            .reverse();
+            .slice(-25);
+          laneMsgs.reverse();
           return (
             <div
               key={slot.slotId}

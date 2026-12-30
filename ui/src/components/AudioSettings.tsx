@@ -74,7 +74,7 @@ export function AudioSettings() {
   }
 
   useEffect(() => {
-    void refresh();
+    const initTimer = window.setTimeout(() => { void refresh(); }, 0);
     const md = navigator.mediaDevices;
     const onDeviceChange = () => void refresh();
     md?.addEventListener?.('devicechange', onDeviceChange);
@@ -87,6 +87,7 @@ export function AudioSettings() {
       window.speechSynthesis.addEventListener?.('voiceschanged', onVoicesChanged);
     }
     return () => {
+      window.clearTimeout(initTimer);
       md?.removeEventListener?.('devicechange', onDeviceChange);
       window.removeEventListener(AUDIO_PREFS_EVENT, onPrefs);
       window.removeEventListener(VOICE_PREFS_EVENT, onVoicePrefs);

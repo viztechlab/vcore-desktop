@@ -8,11 +8,17 @@ export function useWorkspaceMachines(enabled: boolean) {
   const [machines, setMachines] = useState<RemoteWorkspaceDto[]>([]);
   const [failure, setFailure] = useState('');
   const [loading, setLoading] = useState(false);
+  const [prevEnabled, setPrevEnabled] = useState(false);
+  if (prevEnabled !== enabled) {
+    setPrevEnabled(enabled);
+    if (enabled) {
+      setLoading(true);
+      setFailure('');
+    }
+  }
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    setLoading(true);
-    setFailure('');
     vcoreApi
       .listRemoteWorkspaces()
       .then((rows) => {

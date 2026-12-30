@@ -24,6 +24,7 @@ export async function inspectMusic(file: File) {
   if (ascii.decode(bytes.slice(0,3))==='ID3' && [3,4].includes(bytes[3])) {
     const end = Math.min(bytes.length, 10+integer(6,7));
     const fields = {TIT2:'title', TPE1:'artist', TALB:'album', TCON:'genre'} as const;
+    let coverBytes: Uint8Array | undefined;
     for(let pos=10;pos+10<=end;) {
       const frame = ascii.decode(bytes.subarray(pos,pos+4));
       const size = integer(pos+4, bytes[3]===4 ? 7 : 8);
@@ -34,11 +35,12 @@ export async function inspectMusic(file: File) {
       if (Object.hasOwn(fields,frame)) {
         const encoding=['latin1',data[1]===254?'utf-16be':'utf-16le','utf-16be','utf-8'][data[0]];
         info[fields[frame as keyof typeof fields]]=new TextDecoder(encoding).decode(data.subarray(1,1025)).replace(/\0/g,'').trim().slice(0,160);
-      } else if (frame==='APIC' && !cover) {
+      } else if (frame==='APIC' && !coverBytes) {
         const start = data.findIndex((b,i)=> (b===255 && data[i+1]===216) || (b===137 && data[i+1]===80));
-        if (start>0) cover=await artwork(data.subarray(start)).catch(()=>undefined);
+        if (start>0) coverBytes = data.subarray(start);
       }
     }
+    if (coverBytes) cover = await artwork(coverBytes).catch(() => undefined);
   }
   const url = URL.createObjectURL(file);
   try {

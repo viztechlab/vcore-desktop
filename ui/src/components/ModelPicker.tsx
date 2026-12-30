@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { createPortal } from 'react-dom';
 import { AudioLines, Check, ChevronDown, ChevronRight, Cpu, FileText, Image as ImageIcon, Layers, Search, Settings2, Type, Video, Wand2 } from 'lucide-react';
 import type { ProviderDto, ThinkingProfileDto } from '../lib/api';
@@ -81,8 +82,8 @@ function CapabilityIcons({ p }: { p: ProviderDto }) {
   ].filter((v): v is { Icon: typeof Type; title: string } => v !== null);
   return (
     <span className="flex items-center gap-1 mt-0.5 text-[var(--text-muted)]">
-      {items.map(({ Icon, title }, idx) => (
-        <span key={idx} title={title} aria-label={title} className="inline-flex">
+      {items.map(({ Icon, title }) => (
+        <span key={title} title={title} aria-label={title} className="inline-flex">
           <Icon size={11} />
         </span>
       ))}
@@ -236,10 +237,11 @@ export function ModelPicker({ providers, profiles, efforts, selectedProviderId, 
     return () => window.removeEventListener('resize', place);
   }, [open, placement]);
 
+  const hoverRef = useCommittedRef(hover);
   useLayoutEffect(() => {
-    if (!open || !hover) return;
-    revealRow(hover);
-  }, [open, pos.left, pos.bottom, pos.top, openSignal]);
+    if (!open || !hoverRef.current) return;
+    revealRow(hoverRef.current);
+  }, [open, pos.left, pos.bottom, pos.top, openSignal, hoverRef]);
 
   useLayoutEffect(() => {
     if (!open || !subOpen || !profile || !sub.current) return;

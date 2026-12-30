@@ -101,6 +101,8 @@ function HighlightedLine({
   return <>{parts}</>;
 }
 
+const toggleFlag = (set: React.Dispatch<React.SetStateAction<boolean>>) => set((v) => !v);
+
 export function WorkspaceSearchPanel({
   threadId,
   serverOnline,
@@ -152,12 +154,15 @@ export function WorkspaceSearchPanel({
     [],
   );
 
+  const gitPollKey = threadId && serverOnline ? threadId : null;
+  const [prevGitPollKey, setPrevGitPollKey] = useState(gitPollKey);
+  if (prevGitPollKey !== gitPollKey) {
+    setPrevGitPollKey(gitPollKey);
+    if (!gitPollKey) setChangedPaths([]);
+  }
   // Track git changed files for "Search only in Changed Files".
   useEffect(() => {
-    if (!threadId || !serverOnline) {
-      setChangedPaths([]);
-      return;
-    }
+    if (!threadId || !serverOnline) return;
     let alive = true;
     const poll = () => {
       vcoreApi
@@ -237,7 +242,7 @@ export function WorkspaceSearchPanel({
     return () => window.clearTimeout(t);
   }, [runSearch]);
 
-  const toggle = (set: React.Dispatch<React.SetStateAction<boolean>>) => set((v) => !v);
+  const toggle = toggleFlag;
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
@@ -249,11 +254,11 @@ export function WorkspaceSearchPanel({
     }
   };
 
-  const allGroups = result?.groups ?? [];
-  const files = useMemo(
-    () => (allowedPaths ? allGroups.filter((g) => allowedPaths.has(norm(g.path))) : allGroups),
-    [allGroups, allowedPaths],
-  );
+  const rawGroups = result?.groups;
+  const files = useMemo(() => {
+    const groups = rawGroups ?? [];
+    return allowedPaths ? groups.filter((g) => allowedPaths.has(norm(g.path))) : groups;
+  }, [rawGroups, allowedPaths]);
   const shownTotal = useMemo(() => files.reduce((n, g) => n + g.matches.length, 0), [files]);
   const canReplace = Boolean(threadId && serverOnline && query.trim() && files.length > 0 && !replacing);
 
@@ -644,9 +649,9 @@ export function WorkspaceSearchPanel({
               </div>
 
               {!isCollapsed &&
-                group.matches.map((m, i) => (
+                group.matches.map((m) => (
                   <div
-                    key={`${group.path}:${m.lineNumber}:${i}`}
+                    key={`${group.path}:${m.lineNumber}:${m.line}`}
                     className="group/match flex items-center rounded-[4px] hover:bg-[var(--bg-hover)]"
                   >
                     <button

@@ -100,7 +100,9 @@ export function SkillFilesSection({ skillId, readOnly, onChanged }: SkillFilesSe
     }
   }, [base]);
 
-  useEffect(() => {
+  const [prevSkillId, setPrevSkillId] = useState(skillId);
+  if (prevSkillId !== skillId) {
+    setPrevSkillId(skillId);
     setTree({});
     setExpanded(new Set(['']));
     setSelectedPath(null);
@@ -108,7 +110,11 @@ export function SkillFilesSection({ skillId, readOnly, onChanged }: SkillFilesSe
     setSavedContent('');
     setError(null);
     setStatus(null);
-    void loadDir('');
+  }
+
+  useEffect(() => {
+    const t = window.setTimeout(() => { void loadDir(''); }, 0);
+    return () => window.clearTimeout(t);
   }, [skillId, loadDir]);
 
   async function openFile(path: string) {

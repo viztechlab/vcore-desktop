@@ -106,28 +106,34 @@ export function Combobox({
     setMenuPos({ ...vertical, ...horizontal, minWidth });
   }, [align, placement]);
 
-  useLayoutEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
     if (!open) {
       setMenuPos(null);
-      return;
+    } else {
+      setQuery('');
+      const idx = Math.max(0, options.findIndex((o) => o.value === value));
+      setHighlightIdx(idx);
     }
-    setQuery('');
-    const idx = Math.max(0, options.findIndex((o) => o.value === value));
-    setHighlightIdx(idx);
-    updatePosition();
+  }
 
-    if (searchable) {
-      requestAnimationFrame(() => searchInputRef.current?.focus());
-    }
+  useLayoutEffect(() => {
+    if (!open) return;
+    const raf = requestAnimationFrame(() => {
+      updatePosition();
+      if (searchable) searchInputRef.current?.focus();
+    });
 
     const onReflow = () => updatePosition();
     window.addEventListener('resize', onReflow);
     window.addEventListener('scroll', onReflow, true);
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener('resize', onReflow);
       window.removeEventListener('scroll', onReflow, true);
     };
-  }, [open, searchable, value, options, updatePosition]);
+  }, [open, searchable, updatePosition]);
 
   useEffect(() => {
     if (!open) return;

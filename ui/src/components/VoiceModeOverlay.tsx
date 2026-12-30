@@ -1,3 +1,4 @@
+import { findLastMatching } from '../lib/array-order';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -143,9 +144,12 @@ export function VoiceModeOverlay({
     () => capabilities?.localWhisper ?? null,
   );
 
-  useEffect(() => {
-    if (capabilities?.localWhisper) setLocalWhisperState(capabilities.localWhisper);
-  }, [capabilities?.localWhisper]);
+  const capWhisper = capabilities?.localWhisper;
+  const [prevCapWhisper, setPrevCapWhisper] = useState(capWhisper);
+  if (prevCapWhisper !== capWhisper) {
+    setPrevCapWhisper(capWhisper);
+    if (capWhisper) setLocalWhisperState(capWhisper);
+  }
 
   const liveTargetBackendId = useMemo(() => {
     if (liveFallbackCascaded || prefs.voiceModeEngine === 'cascaded') return null;
@@ -178,7 +182,7 @@ export function VoiceModeOverlay({
   const liveTurnCounterRef = useRef(0);
   const activeLiveAiIdRef = useRef<string | null>(null);
 
-  const phaseRef = useRef<VoicePhase>('connecting');
+  const phaseRef = useCommittedRef(phase);
   const micMutedRef = useCommittedRef(micMuted);
   const prefsRef = useCommittedRef<VoicePrefs>(prefs);
   const pttHoldingRef = useCommittedRef(pttHolding);
@@ -193,7 +197,6 @@ export function VoiceModeOverlay({
   // VAD tracking refs
   const vad = useRef(new VoiceActivityDetector());
 
-  phaseRef.current = phase;
 
   // Sync prefs & audio devices
   useEffect(() => {
@@ -227,6 +230,7 @@ export function VoiceModeOverlay({
     return () => window.removeEventListener('mousedown', onMouseDown);
   }, [settingsOpen]);
 
+  const capabilitiesRef = useCommittedRef(capabilities);
   // Initialize TTS player
   useEffect(() => {
     const player = new VoiceSpeechPlayer({
@@ -247,18 +251,19 @@ export function VoiceModeOverlay({
         if (!closedRef.current) setErrorMsg((cur) => (cur.includes('TTS fallback') ? '' : cur));
       },
     });
-    player.setCapabilities(capabilities);
+    player.setCapabilities(capabilitiesRef.current);
     playerRef.current = player;
     return () => {
       player.destroy();
       playerRef.current = null;
     };
-  }, [micMutedRef, isStreamingRef]);
+  }, [micMutedRef, isStreamingRef, capabilitiesRef]);
 
   useEffect(() => {
     playerRef.current?.setCapabilities(capabilities);
   }, [capabilities]);
 
+  const assistantCode = assistant?.code;
   // Boot microphone stream (Native Live WebSocket OR Cascaded pipeline)
   const startMicPipeline = useCallback(async () => {
     liveClientRef.current?.close();
@@ -351,7 +356,7 @@ export function VoiceModeOverlay({
           providerId: liveTargetBackendId,
           voice: liveVoice,
           language: prefsRef.current.language || undefined,
-          assistantCode: assistant?.code,
+          assistantCode,
         });
       } catch (err) {
         if (closedRef.current) return;
@@ -388,12 +393,13 @@ export function VoiceModeOverlay({
       );
       setPhase('error');
     }
-  }, [micMutedRef, prefsRef, assistant?.code, liveTargetBackendId, liveVoice, speakerMuted, threadId, useNativeLive]);
+  }, [micMutedRef, prefsRef, assistantCode, liveTargetBackendId, liveVoice, speakerMuted, threadId, useNativeLive]);
 
   useEffect(() => {
     closedRef.current = false;
-    void startMicPipeline();
+    const initTimer = window.setTimeout(() => { void startMicPipeline(); }, 0);
     return () => {
+      window.clearTimeout(initTimer);
       closedRef.current = true;
       liveClientRef.current?.close();
       liveClientRef.current = null;
@@ -428,6 +434,7 @@ export function VoiceModeOverlay({
     setPhase(micMutedRef.current ? 'muted' : 'listening');
   }, [micMutedRef, isStreamingRef, onStop]);
 
+  const activeProviderId = provider?.id;
   // Commit the active user utterance -> transcribe -> send to real thread
   const commitUtterance = useCallback(async () => {
     const cap = captureRef.current;
@@ -452,7 +459,7 @@ export function VoiceModeOverlay({
       const result = await transcribeRecording({
         wavBase64: clip.base64,
         browserTranscript,
-        activeProviderId: provider?.id,
+        activeProviderId,
         capabilities,
       });
       await stoppingRef.current;
@@ -487,7 +494,7 @@ export function VoiceModeOverlay({
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setPhase(micMutedRef.current ? 'muted' : 'listening');
     }
-  }, [messagesLenRef, micMutedRef, capabilities, onSend, provider?.id]);
+  }, [phaseRef, messagesLenRef, micMutedRef, capabilities, onSend, activeProviderId]);
 
   // Begin capturing an utterance (triggered by VAD or Push-to-talk)
   const beginUserSpeech = useCallback(() => {
@@ -525,9 +532,7 @@ export function VoiceModeOverlay({
 
     const startIdx = activeTurnStartCountRef.current ?? 0;
     const recent = messages.slice(startIdx);
-    const latestAssistant = [...recent]
-      .reverse()
-      .find((m) => m.senderType === 'assistant' && (m.content ?? '').trim().length > 0);
+    const latestAssistant = findLastMatching(recent, (m) => m.senderType === 'assistant' && (m.content ?? '').trim().length > 0);
 
     if (latestAssistant) {
       const text = (latestAssistant.content ?? '').trim();
@@ -608,7 +613,7 @@ export function VoiceModeOverlay({
   // Active running tool summary for the Thinking pill
   const activeToolLabel = useMemo(() => {
     const allLive = Object.values(liveTools).flat();
-    const running = [...allLive].reverse().find((t) => t.status === 'running' || t.status === 'streaming');
+    const running = findLastMatching(allLive, (t) => t.status === 'running' || t.status === 'streaming');
     if (running) return `Running ${running.name.replace(/_/g, ' ')}…`;
     if (allLive.length > 0 && isStreaming) return `Using ${allLive.length} tool${allLive.length === 1 ? '' : 's'}…`;
     return '';
@@ -827,7 +832,7 @@ export function VoiceModeOverlay({
 
     raf = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(raf);
-  }, [interruptAssistantRef, micMutedRef, commitUtteranceRef, beginUserSpeechRef, dockedRef, prefsRef]);
+  }, [phaseRef, interruptAssistantRef, micMutedRef, commitUtteranceRef, beginUserSpeechRef, dockedRef, prefsRef]);
 
   // Toggle mute
   const toggleMicMute = useCallback(() => {
@@ -848,7 +853,7 @@ export function VoiceModeOverlay({
       }
       return next;
     });
-  }, []);
+  }, [phaseRef]);
 
   const toggleSpeakerMute = useCallback(() => {
     setSpeakerMuted((prev) => {
@@ -946,7 +951,7 @@ export function VoiceModeOverlay({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [pttHoldingRef, micMutedRef, prefsRef, beginUserSpeech, commitUtterance, handleEndVoiceMode, interruptAssistant, settingsOpen, toggleMicMute, toggleSpeakerMute]);
+  }, [phaseRef, pttHoldingRef, micMutedRef, prefsRef, beginUserSpeech, commitUtterance, handleEndVoiceMode, interruptAssistant, settingsOpen, toggleMicMute, toggleSpeakerMute]);
 
   const statusText = useMemo(() => {
     switch (phase) {

@@ -35,9 +35,15 @@ export function useVoiceIdle(mode: 'idle' | 'hold' | 'reset', onExpire: () => vo
     return () => window.removeEventListener(VOICE_PREFS_EVENT, sync);
   }, []);
   useEffect(() => { deadline.current = 0; }, [minutes]);
+  const idleResetKey = `${minutes}|${mode}`;
+  const [prevIdleResetKey, setPrevIdleResetKey] = useState(idleResetKey);
+  if (prevIdleResetKey !== idleResetKey) {
+    setPrevIdleResetKey(idleResetKey);
+    if (!minutes || mode === 'reset' || mode === 'hold') setSeconds(0);
+  }
   useEffect(() => {
-    if (!minutes || mode === 'reset') { keep(); return; }
-    if (mode === 'hold') { setSeconds(0); return; }
+    if (!minutes || mode === 'reset') { deadline.current = 0; return; }
+    if (mode === 'hold') return;
     const check = () => {
       const now = Date.now();
       if (!deadline.current) deadline.current = now + minutes * 60000;
@@ -47,9 +53,9 @@ export function useVoiceIdle(mode: 'idle' | 'hold' | 'reset', onExpire: () => vo
         expire.current();
       } else setSeconds(left <= 15 ? left : 0);
     };
-    check();
+    const initTimer = window.setTimeout(check, 0);
     const timer = window.setInterval(check, 1000);
-    return () => window.clearInterval(timer);
+    return () => { window.clearTimeout(initTimer); window.clearInterval(timer); };
   }, [expire, mode, minutes]);
 
   return seconds ? (

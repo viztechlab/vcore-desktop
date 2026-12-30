@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { Building2, Layers3, Plus, Search, Pencil, Trash2, Armchair, Copy, UserRound } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -51,24 +52,29 @@ export function Thumbnail({ scene }: { scene: SceneDescriptor & { customLayout?:
     }
     ctx.imageSmoothingEnabled = false;
     const paint = async () => {
+      const visibleLayers = sortedCopy(layout.layers, (a, b) => a.order - b.order).filter(
+        (layer) => layer.visible !== false,
+      );
+      const uniqueSrcs = Array.from(new Set(visibleLayers.map((l) => l.spriteSrc)));
       const imgs = new Map<string, HTMLImageElement>();
-      for (const layer of [...layout.layers].sort((a, b) => a.order - b.order)) {
-        if (layer.visible === false) continue;
-        const src = layer.spriteSrc;
-        if (!imgs.has(src)) {
+      await Promise.all(
+        uniqueSrcs.map(async (src) => {
           const image = new Image();
           image.src = layout.sheets?.find((s) => s.src === src)?.png ?? src;
           await image.decode();
           imgs.set(src, image);
-        }
-        if (!live) return;
+        }),
+      );
+      if (!live) return;
+      for (const layer of visibleLayers) {
+        const img = imgs.get(layer.spriteSrc)!;
         layer.tiles.forEach((row, r) =>
           row.forEach((tile, c) => {
             if (!tile) return;
             ctx.save();
             ctx.translate(c * 16 + 8, r * 16 + 8);
             ctx.scale(tile.flipH ? -1 : 1, tile.flipV ? -1 : 1);
-            ctx.drawImage(imgs.get(src)!, tile.spriteCol * 32, tile.spriteRow * 32, 32, 32, -8, -8, 16, 16);
+            ctx.drawImage(img, tile.spriteCol * 32, tile.spriteRow * 32, 32, 32, -8, -8, 16, 16);
             ctx.restore();
           }),
         );
@@ -195,10 +201,15 @@ export default function WorkingAreas({
       toast: { success: notify, error: notify, info: notify },
     };
   }, [user?.isAdmin]);
+  const areasReloadKey = `${editing ?? 'list'}|${version}`;
+  const [prevAreasReloadKey, setPrevAreasReloadKey] = useState(areasReloadKey);
+  if (prevAreasReloadKey !== areasReloadKey) {
+    setPrevAreasReloadKey(areasReloadKey);
+    if (editing === null) fail('');
+  }
   useEffect(() => {
     if (editing !== null) return;
     let live = true;
-    fail('');
     req<Area[]>(root)
       .then((next) => {
         if (live) setRows(next);

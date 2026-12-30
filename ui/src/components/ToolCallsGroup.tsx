@@ -191,22 +191,30 @@ function ToolCallRow({
     ? Boolean(command.trim() || consoleOutput.trim() || running || sessionId)
     : Boolean(inputText.trim() || outputText.trim());
 
+  const inspectKey = `${canInspectCommand ? 1 : 0}|${sessionId ?? ''}`;
+  const [prevInspectKey, setPrevInspectKey] = useState(inspectKey);
+  if (prevInspectKey !== inspectKey) {
+    setPrevInspectKey(inspectKey);
+    if (!canInspectCommand) setShowContinue(false);
+  }
   // "Report now" appears only after a command has been running for a while.
   useEffect(() => {
-    if (!canInspectCommand) {
-      setShowContinue(false);
-      return;
-    }
+    if (!canInspectCommand) return;
     const t = window.setTimeout(() => setShowContinue(true), 8000);
     return () => window.clearTimeout(t);
   }, [canInspectCommand, sessionId]);
 
+  const pollKey = `${isShell ? 1 : 0}|${open ? 1 : 0}|${sessionId ?? ''}`;
+  const [prevPollKey, setPrevPollKey] = useState(pollKey);
+  if (prevPollKey !== pollKey) {
+    setPrevPollKey(pollKey);
+    if (isShell && open && sessionId) setLiveError(null);
+  }
   // Poll only while the shell console is visible.
   useEffect(() => {
     if (!isShell || !open || !sessionId) return;
     let cancelled = false;
     let timer: number | null = null;
-    setLiveError(null);
     const load = async () => {
       try {
         const res = await vcoreApi.terminalSessionOutput(sessionId, 4000);

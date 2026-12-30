@@ -51,7 +51,6 @@ export function ThreadCapabilitiesTab({
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     Promise.all([
       vcoreApi.listSkills().catch(() => []),
       vcoreApi.listMcpServers().catch(() => []),

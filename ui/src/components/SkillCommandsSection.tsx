@@ -63,7 +63,8 @@ export function SkillCommandsSection({
   }, [skillId]);
 
   useEffect(() => {
-    void load();
+    const t = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(t);
   }, [load]);
 
   async function save() {

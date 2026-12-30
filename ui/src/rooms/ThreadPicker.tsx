@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { ThreadDto } from '../lib/api';
@@ -76,10 +77,12 @@ export function ThreadPicker({
   }, [open]);
 
   // Switching the conversation drops an in-flight rename.
-  useEffect(() => {
+  const [prevActiveId, setPrevActiveId] = useState(activeId);
+  if (prevActiveId !== activeId) {
+    setPrevActiveId(activeId);
     setEditingId(null);
     setDraftTitle('');
-  }, [activeId]);
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -110,7 +113,7 @@ export function ThreadPicker({
         ai.push(row);
       }
     }
-    for (const [id, g] of [...groups.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+    for (const [id, g] of sortedCopy(groups.entries(), (a, b) => a[1].name.localeCompare(b[1].name))) {
       out.push({ kind: 'header', key: `p:${id}`, label: g.name });
       for (const row of g.rows) out.push({ kind: 'row', row });
     }

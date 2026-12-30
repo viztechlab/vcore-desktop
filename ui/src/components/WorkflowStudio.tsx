@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import {
   ArrowLeft, Clock, Copy, Download, FlaskConical, LayoutGrid, Maximize2, Minus,
   Pencil, Play, PlayCircle, Plus, Save, Search, Share2, Trash2, Upload, Workflow as WorkflowIcon,
@@ -88,6 +89,21 @@ function computeDepths(nodes: WorkflowNode[], edges: WorkflowEdge[]): Map<string
   };
   nodes.forEach((n) => walk(n.id));
   return depth;
+}
+
+function createTimestampId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}`;
+}
+
+function exportWorkflowJson(wf: { name: string; description?: string | null; definitionJson: { nodes: WorkflowNode[]; edges: WorkflowEdge[] } }) {
+  const blob = new Blob([JSON.stringify(wf, null, 2)], { type: 'application/json' });
+  const name = `${wf.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workflow'}.vcore-workflow.json`;
+  void saveBlobDownload(blob, name);
+}
+
+function edgePath(sx: number, sy: number, tx: number, ty: number) {
+  const dx = Math.max(48, Math.abs(tx - sx) * 0.55);
+  return `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
 }
 
 export function WorkflowStudio({ workflows, shares, onRefresh, onShare, onNotice }: WorkflowStudioProps) {
@@ -202,12 +218,6 @@ export function WorkflowStudio({ workflows, shares, onRefresh, onShare, onNotice
     onNotice(`Duplicated "${wf.name}"`);
   }
 
-  function exportWorkflowJson(wf: { name: string; description?: string | null; definitionJson: { nodes: WorkflowNode[]; edges: WorkflowEdge[] } }) {
-    const blob = new Blob([JSON.stringify(wf, null, 2)], { type: 'application/json' });
-    const name = `${wf.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workflow'}.vcore-workflow.json`;
-    void saveBlobDownload(blob, name);
-  }
-
   async function handleImportJson(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -266,7 +276,7 @@ export function WorkflowStudio({ workflows, shares, onRefresh, onShare, onNotice
   }
 
   function addCatalogNode(meta: ToolMeta) {
-    const id = `n-${Date.now().toString(36)}`;
+    const id = createTimestampId('n');
     const anchor = selectedNode || nodes[nodes.length - 1];
     const nextNode: WorkflowNode = {
       id,
@@ -278,7 +288,7 @@ export function WorkflowStudio({ workflows, shares, onRefresh, onShare, onNotice
     };
     const nextNodes = [...nodes, nextNode];
     const nextEdges = anchor
-      ? [...edges, { id: `e-${Date.now().toString(36)}`, source: anchor.id, target: id }]
+      ? [...edges, { id: createTimestampId('e'), source: anchor.id, target: id }]
       : edges;
     setNodes(nextNodes);
     setEdges(nextEdges);
@@ -295,7 +305,7 @@ export function WorkflowStudio({ workflows, shares, onRefresh, onShare, onNotice
       lanes.set(d, arr);
     });
     const laidOut: WorkflowNode[] = [];
-    Array.from(lanes.keys()).sort((a, b) => a - b).forEach((d) => {
+    sortedCopy(lanes.keys(), (a, b) => a - b).forEach((d) => {
       const col = lanes.get(d)!;
       col.forEach((n, rowIdx) => {
         laidOut.push({
@@ -336,11 +346,6 @@ export function WorkflowStudio({ workflows, shares, onRefresh, onShare, onNotice
     setNodes((prev) => prev.filter((n) => n.id !== id));
     setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
     if (selectedId === id) selectNode(null);
-  }
-
-  function edgePath(sx: number, sy: number, tx: number, ty: number) {
-    const dx = Math.max(48, Math.abs(tx - sx) * 0.55);
-    return `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
   }
 
   // LIST VIEW (Matching VCORE workflows/page.tsx)

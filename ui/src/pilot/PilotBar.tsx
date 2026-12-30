@@ -1,4 +1,5 @@
 import { useCommittedRef } from '../lib/use-committed-ref';
+import { sortedCopy } from '../lib/array-order';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
@@ -67,7 +68,11 @@ export function PilotBar({
   const [inlineSettingsOpen, setInlineSettingsOpen] = useState(false);
   const [taskPanel, setTaskPanel] = useState<{ review: number; draft: string } | null>(null);
   const systemEnabled = Boolean(settings?.enabled && settings.allowVcoreSystem && pilotWindows.isNativeAvailable());
-  useEffect(() => { if (!systemEnabled) setTaskPanel(null); }, [systemEnabled]);
+  const [prevSystemEnabled, setPrevSystemEnabled] = useState(systemEnabled);
+  if (prevSystemEnabled !== systemEnabled) {
+    setPrevSystemEnabled(systemEnabled);
+    if (!systemEnabled) setTaskPanel(null);
+  }
   const [localError, setLocalError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const captureRef = useRef<WavAudioCapture | null>(null);
@@ -97,19 +102,20 @@ export function PilotBar({
     });
   }, [inlineSettingsOpen, providers.length]);
 
+  const selectedProviderId = settings?.providerId;
   const activeThinkingLevels = useMemo(() => {
-    if (settings?.providerId === '__vcore_pilot_local_vision__') return [];
+    if (selectedProviderId === '__vcore_pilot_local_vision__') return [];
     const eligible = providers.filter(
       (p) => p.isActive && p.providerType !== 'orchestrator' && (p.isVision || Boolean(p.visionProxyBackendId)),
     );
-    const active = settings?.providerId
-      ? eligible.find((p) => p.id === settings.providerId)
+    const active = selectedProviderId
+      ? eligible.find((p) => p.id === selectedProviderId)
       : eligible[0];
     if (!active) return [];
     return profileFor(active, thinkingProfiles)?.levels ?? [];
-  }, [providers, thinkingProfiles, settings?.providerId]);
+  }, [providers, thinkingProfiles, selectedProviderId]);
   const speaking = phase === 'speaking' || nativeSpeaking;
-  const session = continuous.current ?? liveAudio.current;
+  const [session, setSession] = useState<ContinuousVoice | PilotLiveAudio | null>(null);
   const stateRef = useCommittedRef(state);
   const working = Boolean(state && ['working', 'asking', 'recording'].includes(state.status));
   const interruptible = speaking || working || phase === 'thinking' || phase === 'transcribing';
@@ -134,6 +140,7 @@ export function PilotBar({
     setPhase(null);
     liveAudio.current?.close();
     liveAudio.current = null;
+    setSession(null);
   }, []);
   const [showCount, setShowCount] = useState(1);
   const listened = useRef(0);
@@ -152,7 +159,7 @@ export function PilotBar({
     state?.status === 'asking' ||
     Boolean(state?.liveActive);
 
-  const inConversation = Boolean(continuous.current || liveAudio.current || state?.liveActive);
+  const inConversation = Boolean(session || state?.liveActive);
   const taskActivity = usePilotTaskActivity(systemEnabled, state, text => continuous.current?.announce(text));
   const taskSignal = taskActivity.signal;
   const orbHasTaskPill = Boolean(systemEnabled && (taskActivity.activeCount > 0 || taskActivity.completed));
@@ -193,8 +200,9 @@ export function PilotBar({
     else if (ctxMenu) height = Math.max(height, 184);
     const width = taskPanel ? 500 : input.length > 0 || hasReply || inlineSettingsOpen || hasPause ? 460 : 420;
     void pilotWindows.resizeBar(width, height + (transcript ? 32 : 0));
-  }, [embedded, taskPanel, showCompactOrb, orbHasTaskPill, ctxMenu, state?.status, state?.replyText, inlineSettingsOpen, input.length, localError, transcript]);
+  }, [embedded, taskPanel, showCompactOrb, orbHasTaskPill, orbNeedsCard, ctxMenu, state?.status, state?.statusText, state?.replyText, inlineSettingsOpen, input.length, localError, transcript]);
 
+  const closeLiveRef = useCommittedRef(closeLive);
   // Initial load + Socket.IO real-time sync.
   useEffect(() => {
     let alive = true;
@@ -221,9 +229,11 @@ export function PilotBar({
     overlays.addEventListener('message', ({ data }) => {
       if (data !== 'ready') return;
       ready = true;
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument.
       waiting.forEach(cmd => overlays.postMessage(cmd));
       waiting = [];
     });
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument.
     overlays.postMessage('ping');
     const pairToken = localStorage.getItem('vcore.pairToken');
     const sock = io(`${getApiBase()}/cowork`, {
@@ -244,7 +254,7 @@ export function PilotBar({
         if (!liveAudio.current && !continuous.current) setPhase(null);
       }
       const epoch = liveAudio.current?.epoch;
-      if (epoch !== undefined && next.epoch >= epoch && (!next.liveActive || next.epoch !== epoch)) closeLive();
+      if (epoch !== undefined && next.epoch >= epoch && (!next.liveActive || next.epoch !== epoch)) closeLiveRef.current();
       setState(prev => prev && prev.epoch > next.epoch ? prev : next);
     });
     sock.on('pilot:bar', (ev: { payload?: { action: string; data: { epoch: number; pcm?: string; query?: string } } }) => {
@@ -269,7 +279,7 @@ export function PilotBar({
     });
     const stopOnDisconnect = () => {
       if (!liveAudio.current && !continuous.current) return;
-      closeLive();
+      closeLiveRef.current();
       void pilotApi.stop().catch(() => {});
     };
     sock.on('disconnect', stopOnDisconnect);
@@ -281,6 +291,7 @@ export function PilotBar({
       const disp = ev?.payload?.display;
       const cmd = ev?.payload?.command;
       if (!disp || !cmd) return;
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument.
       if (ready) overlays.postMessage(cmd);
       else waiting = cmd.kind === 'clear' ? [] : [...waiting.slice(-7), cmd];
       if (cmd.kind === 'clear') {
@@ -317,6 +328,7 @@ export function PilotBar({
 
     window.setTimeout(() => inputRef.current?.focus(), 60);
 
+    const turnRef = voiceTurn;
     return () => {
       alive = false;
       window.clearTimeout(focusTimer);
@@ -328,10 +340,10 @@ export function PilotBar({
       captureRef.current?.close();
       captureRef.current = null;
       browserStt.current?.abort();
-      voiceTurn.current++;
+      turnRef.current++;
       sock.disconnect();
     };
-  }, []);
+  }, [embedded, closeLiveRef]);
 
   const stopListening = useCallback(() => {
     voiceTurn.current++;
@@ -373,7 +385,7 @@ export function PilotBar({
   }, [stopListening, closeLive]);
 
   const idleNotice = useVoiceIdle(
-    !continuous.current || inlineSettingsOpen || working ? 'reset'
+    !(session instanceof ContinuousVoice) || inlineSettingsOpen || working ? 'reset'
       : phase === 'listening' ? 'idle'
       : phase === 'user_speaking' || phase === 'transcribing' ? 'hold' : 'reset',
     handleStop,
@@ -476,12 +488,17 @@ export function PilotBar({
     if (!settings || !state || listened.current === showCount) return;
     listened.current = showCount;
     if (settings.enabled && settings.listenOnOpen && !isBusy && !listening &&
-        settings.voiceMode !== 'off') void toggleVoice();
+        settings.voiceMode !== 'off') {
+      const t = window.setTimeout(() => { void toggleVoice(); }, 0);
+      return () => window.clearTimeout(t);
+    }
   }, [settings, state, showCount, isBusy, listening, toggleVoice]);
 
+  const stateLiveActive = state?.liveActive;
+  const statePinnedWindowTitle = state?.pinnedWindowTitle;
   const toggleLive = useCallback(async () => {
     setLocalError(null);
-    if (state?.liveActive) {
+    if (stateLiveActive) {
       await handleStop();
       return;
     }
@@ -494,18 +511,19 @@ export function PilotBar({
       const [caps, availableProviders] = await Promise.all([
         vcoreApi.getVoiceCapabilities(),
         settings.providerId || settings.liveProviderId || settings.conversationEngine === 'continuous' ||
-          settings.oneWindowOnly || state?.pinnedWindowTitle ? Promise.resolve([]) : vcoreApi.listProviders(),
+          settings.oneWindowOnly || statePinnedWindowTitle ? Promise.resolve([]) : vcoreApi.listProviders(),
       ]);
       if (turn !== voiceTurn.current) return;
       const candidates = availableProviders.filter(p => p.isActive && p.providerType !== 'orchestrator' && (p.isVision || p.visionProxyBackendId));
-      const selected = settings.providerId || (candidates.find(p => p.isDefault) ?? candidates.sort((a,b) => a.name.localeCompare(b.name))[0])?.id;
-      const native = chooseConversation(settings, Boolean(state?.pinnedWindowTitle), selected, caps.liveBackends);
+      const selected = settings.providerId || (candidates.find(p => p.isDefault) ?? sortedCopy(candidates, (a, b) => a.name.localeCompare(b.name))[0])?.id;
+      const native = chooseConversation(settings, Boolean(statePinnedWindowTitle), selected, caps.liveBackends);
       if (!native) {
         const voiceSession = new ContinuousVoice(caps, {
           phase: setPhase, transcript: text => { setTranscript(text); setLocalError(null); },
           state: next => setState(prev => prev && prev.epoch > next.epoch ? prev : next), error: setLocalError, end: closeLive,
         });
         continuous.current = voiceSession;
+        setSession(voiceSession);
         await voiceSession.start();
         return;
       }
@@ -516,6 +534,7 @@ export function PilotBar({
       if (turn !== voiceTurn.current) { setPhase(null); return; }
       const audio = new PilotLiveAudio(setNativeSpeaking, interruptWork);
       liveAudio.current = audio;
+      setSession(audio);
       await audio.prepare();
       if (liveAudio.current !== audio) return;
       const prefs = getVoicePrefs();
@@ -529,7 +548,7 @@ export function PilotBar({
       closeLive();
       setLocalError(e instanceof Error ? e.message : 'Could not start conversation.');
     }
-  }, [state?.liveActive, state?.pinnedWindowTitle, settings, handleStop, closeLive, stopListening, interruptWork]);
+  }, [stateLiveActive, statePinnedWindowTitle, settings, handleStop, closeLive, stopListening, interruptWork]);
 
   // Auto-focus the floating Pilot bar when pausing OR when a running task finishes
   // so the user can immediately press Enter (Carry on), Esc (Stop), or type the next
@@ -547,7 +566,7 @@ export function PilotBar({
       window.setTimeout(() => inputRef.current?.focus(), 60);
     }
     prevStatusRef.current = cur;
-  }, [state?.status, embedded]);
+  }, [state?.status, state?.statusText, embedded]);
 
   // Global keyboard shortcuts inside the bar (same voice shortcuts as Chat Voice Mode:
   // muteVoiceMic / M, muteVoiceSpeaker, Space interrupt, Enter carry-on, Esc stop).
@@ -1192,11 +1211,11 @@ export function PilotBar({
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
               <span className="text-xs font-medium shrink-0">Listening…</span>
               <div className="flex-1 flex items-center gap-0.5 h-4 overflow-hidden">
-                {Array.from({ length: 14 }).map((_, i) => {
-                  const h = Math.max(20, Math.min(100, Math.round(level * 120 * (0.5 + ((i * 7) % 5) * 0.18))));
+                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((bar) => {
+                  const h = Math.max(20, Math.min(100, Math.round(level * 120 * (0.5 + ((bar * 7) % 5) * 0.18))));
                   return (
                     <span
-                      key={i}
+                      key={bar}
                       className="w-1 rounded-full transition-all duration-75"
                       style={{ height: `${h}%`, background: 'var(--text)' }}
                     />

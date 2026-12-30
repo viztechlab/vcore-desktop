@@ -7,6 +7,7 @@ import {
   pilotWindows,
   type PilotReviewRequestDto,
 } from '../lib/pilot-api';
+import { useCommittedRef } from '../lib/use-committed-ref';
 
 const EFFECT_BADGE: Record<string, { label: string; color: string; bg: string }> = {
   pay: { label: 'Payment', color: '#f87171', bg: 'rgba(239,68,68,0.16)' },
@@ -67,15 +68,23 @@ export function PilotReview() {
     };
   }, []);
 
+  const reqId = req?.id;
+  const reqTimeoutMs = req?.timeoutMs || 24_000;
+  const [prevReqId, setPrevReqId] = useState<string | undefined>(undefined);
+  if (prevReqId !== reqId) {
+    setPrevReqId(reqId);
+    if (reqId) {
+      setGuardReady(false);
+      setSubmitting(false);
+      setRemainingMs(reqTimeoutMs);
+    }
+  }
   useEffect(() => {
-    if (!req) return;
-    setGuardReady(false);
-    setSubmitting(false);
-    setRemainingMs(req.timeoutMs || 24_000);
+    if (!reqId) return;
     const guardTimer = window.setTimeout(() => setGuardReady(true), 400);
     const started = Date.now();
     const tick = window.setInterval(() => {
-      const left = Math.max(0, (req.timeoutMs || 24_000) - (Date.now() - started));
+      const left = Math.max(0, reqTimeoutMs - (Date.now() - started));
       setRemainingMs(left);
     }, 100);
     window.requestAnimationFrame(() => {
@@ -90,7 +99,7 @@ export function PilotReview() {
       window.clearTimeout(guardTimer);
       window.clearInterval(tick);
     };
-  }, [req?.id]);
+  }, [reqId, reqTimeoutMs]);
 
   const decide = async (decision: 'allow' | 'deny' | 'stop') => {
     if (!req || submitting) return;
@@ -104,6 +113,7 @@ export function PilotReview() {
       setSubmitting(false);
     }
   };
+  const decideRef = useCommittedRef(decide);
 
   useEffect(() => {
     if (!req) return;
@@ -111,7 +121,7 @@ export function PilotReview() {
       if (e.repeat) return; // ASK-9: holding key never approves
       if (e.key === 'Escape') {
         e.preventDefault();
-        void decide('deny');
+        void decideRef.current('deny');
       } else if (e.key === 'Enter' && guardReady) {
         if (!scrolledEnd && textBoxRef.current) {
           e.preventDefault();
@@ -119,12 +129,12 @@ export function PilotReview() {
           return;
         }
         e.preventDefault();
-        void decide('allow');
+        void decideRef.current('allow');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [req, guardReady, scrolledEnd, submitting]);
+  }, [req, guardReady, scrolledEnd, decideRef]);
 
   if (!req) {
     return null;

@@ -33,24 +33,26 @@ interface TaskOutput {
  * expandable output (polled from the session), a button to reveal its
  * terminal, and Stop. Panel-origin sessions never appear here.
  */
+function focusTerminalSession(id: string) {
+  window.dispatchEvent(new CustomEvent('vcore:terminal', { detail: id }));
+}
+
 export function BackgroundTasks({ threadId }: { threadId: string | null }) {
   const [sessions, setSessions] = useState<TerminalSessionInfo[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('vcore.bgTasks.collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [outputs, setOutputs] = useState<Record<string, TaskOutput>>({});
   const [stopBusy, setStopBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
-
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem('vcore.bgTasks.collapsed') === '1') setCollapsed(true);
-    } catch {
-      /* storage blocked */
-    }
-  }, []);
 
   const load = useCallback(async () => {
     if (!threadId) {
@@ -77,24 +79,28 @@ export function BackgroundTasks({ threadId }: { threadId: string | null }) {
     }
   }, [threadId]);
 
-  useEffect(() => {
+  const [prevThreadId, setPrevThreadId] = useState(threadId);
+  if (prevThreadId !== threadId) {
+    setPrevThreadId(threadId);
     setExpandedId(null);
     setOutputs({});
     setError(null);
-    if (!threadId) {
-      setSessions([]);
-      return;
-    }
+    if (!threadId) setSessions([]);
+  }
+
+  useEffect(() => {
+    if (!threadId) return;
     let cancelled = false;
     const tick = () => {
       if (!cancelled) void load();
     };
-    tick();
+    const initTimer = window.setTimeout(tick, 0);
     const timer = window.setInterval(tick, 2500);
     const onRefresh = () => tick();
     window.addEventListener('vcore:bg-refresh', onRefresh);
     return () => {
       cancelled = true;
+      window.clearTimeout(initTimer);
       window.clearInterval(timer);
       window.removeEventListener('vcore:bg-refresh', onRefresh);
     };
@@ -182,9 +188,7 @@ export function BackgroundTasks({ threadId }: { threadId: string | null }) {
     }
   };
 
-  const focus = (id: string) => {
-    window.dispatchEvent(new CustomEvent('vcore:terminal', { detail: id }));
-  };
+  const focus = focusTerminalSession;
 
   return (
     <div

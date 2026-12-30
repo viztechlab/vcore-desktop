@@ -1,3 +1,4 @@
+import { sortedCopy } from '../lib/array-order';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Loader2, Minimize, Plus, Save, Scan, Trash2, X } from 'lucide-react';
 import { req } from '../lib/api';
@@ -95,11 +96,13 @@ export function MemoryPanel({
   );
 
   useEffect(() => {
-    void loadList();
+    const t = window.setTimeout(() => { void loadList(); }, 0);
+    return () => window.clearTimeout(t);
   }, [loadList]);
 
   useEffect(() => {
-    void loadFile(selectedKey);
+    const t = window.setTimeout(() => { void loadFile(selectedKey); }, 0);
+    return () => window.clearTimeout(t);
   }, [loadFile, selectedKey]);
 
   const customTopics = useMemo(() => {
@@ -108,7 +111,7 @@ export function MemoryPanel({
     for (const f of [...list.user, ...list.workspace]) {
       if (f.name && !coreSet.has(f.name)) names.add(f.name);
     }
-    return Array.from(names).sort();
+    return sortedCopy(names);
   }, [list]);
 
   const activeMeta = CORE_FILES.find((c) => c.key === selectedKey);

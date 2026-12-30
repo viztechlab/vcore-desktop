@@ -27,6 +27,69 @@ const crossAt = (ref: { current: HTMLDivElement | null }, offsetX: number, offse
   };
 };
 
+function DirectionPad({ pointerRef, label, isDown, onAim, onReset, cls = '' }: {
+  pointerRef: { current: number | null };
+  label: string;
+  isDown: (k: ClusterKey) => boolean;
+  onAim: (points: Record<ClusterKey, boolean>) => void;
+  onReset: () => void;
+  cls?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const aim = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const points = crossAt(ref, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+    if (points) onAim(points);
+  };
+  const glyphs: Record<ClusterKey, ReactNode> = {
+    up: <ChevronUp size={15} />,
+    down: <ChevronDown size={15} />,
+    left: <ChevronLeft size={15} />,
+    right: <ChevronRight size={15} />,
+  };
+  return (
+    <div
+      ref={ref}
+      role="application"
+      aria-label={label}
+      className={`vpad-cross ${cls}`}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        if (pointerRef.current !== null) return;
+        pointerRef.current = e.pointerId;
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        aim(e);
+      }}
+      onPointerMove={(e) => {
+        if (pointerRef.current !== e.pointerId) return;
+        aim(e);
+      }}
+      onPointerUp={(e) => {
+        if (pointerRef.current !== e.pointerId) return;
+        pointerRef.current = null;
+        onReset();
+      }}
+      onPointerCancel={(e) => {
+        if (pointerRef.current !== e.pointerId) return;
+        pointerRef.current = null;
+        onReset();
+      }}
+      onLostPointerCapture={() => {
+        pointerRef.current = null;
+        onReset();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <span className="vpad-cross-h" aria-hidden="true" />
+      <span className="vpad-cross-v" aria-hidden="true" />
+      {(['up', 'left', 'right', 'down'] as const).map((dir) => (
+        <span key={dir} aria-hidden="true" className={`vpad-arm vpad-arm-${dir}${isDown(dir) ? ' down' : ''}`}>
+          {glyphs[dir]}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Console-accurate on-screen controller (Cowork web `RoomVirtualPad` parity).
  * Supports roll-able D-pad cross, N64 analog stick + C-pad right-stick cluster,
@@ -51,8 +114,6 @@ export function RoomVirtualPad({
   const [pressed, setPressed] = useState<string[]>([]);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const stickRef = useRef<HTMLDivElement | null>(null);
-  const dpadRef = useRef<HTMLDivElement | null>(null);
-  const clusterRef = useRef<HTMLDivElement | null>(null);
   const dpadPointer = useRef<number | null>(null);
   const clusterPointer = useRef<number | null>(null);
   const stickPointer = useRef<number | null>(null);
@@ -122,13 +183,15 @@ export function RoomVirtualPad({
 
   useEffect(() => {
     const onHidden = () => { if (document.hidden) releaseAll(); };
+    const buttons = held.current;
+    const directions = cluster.current;
     window.addEventListener('blur', releaseAll);
     document.addEventListener('visibilitychange', onHidden);
     return () => {
       window.removeEventListener('blur', releaseAll);
       document.removeEventListener('visibilitychange', onHidden);
-      held.current.clear();
-      cluster.current.clear();
+      buttons.clear();
+      directions.clear();
       resetVirtualPad();
     };
   }, [releaseAll]);
@@ -153,65 +216,6 @@ export function RoomVirtualPad({
       >
         {control.label}
       </button>
-    );
-  };
-
-  const renderCross = (
-    ref: { current: HTMLDivElement | null },
-    pointerRef: { current: number | null },
-    label: string,
-    isDown: (k: ClusterKey) => boolean,
-    onAim: (ox: number, oy: number) => void,
-    onReset: () => void,
-    cls = '',
-  ) => {
-    const glyphs: Record<ClusterKey, ReactNode> = {
-      up: <ChevronUp size={15} />,
-      down: <ChevronDown size={15} />,
-      left: <ChevronLeft size={15} />,
-      right: <ChevronRight size={15} />,
-    };
-    return (
-      <div
-        ref={ref}
-        role="application"
-        aria-label={label}
-        className={`vpad-cross ${cls}`}
-        onPointerDown={(e) => {
-          e.preventDefault();
-          if (pointerRef.current !== null) return;
-          pointerRef.current = e.pointerId;
-          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-          onAim(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
-        }}
-        onPointerMove={(e) => {
-          if (pointerRef.current !== e.pointerId) return;
-          onAim(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
-        }}
-        onPointerUp={(e) => {
-          if (pointerRef.current !== e.pointerId) return;
-          pointerRef.current = null;
-          onReset();
-        }}
-        onPointerCancel={(e) => {
-          if (pointerRef.current !== e.pointerId) return;
-          pointerRef.current = null;
-          onReset();
-        }}
-        onLostPointerCapture={() => {
-          pointerRef.current = null;
-          onReset();
-        }}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <span className="vpad-cross-h" aria-hidden="true" />
-        <span className="vpad-cross-v" aria-hidden="true" />
-        {(['up', 'left', 'right', 'down'] as const).map((dir) => (
-          <span key={dir} aria-hidden="true" className={`vpad-arm vpad-arm-${dir}${isDown(dir) ? ' down' : ''}`}>
-            {glyphs[dir]}
-          </span>
-        ))}
-      </div>
     );
   };
 
@@ -299,14 +303,13 @@ export function RoomVirtualPad({
         <div className="vpad-shoulders">{shoulderGroup('left')}</div>
         {layout.left === 'stick'
           ? stick
-          : renderCross(
-              dpadRef,
-              dpadPointer,
-              'D-pad',
-              (k) => pressed.includes(`id:${k === 'up' ? 4 : k === 'down' ? 5 : k === 'left' ? 6 : 7}`),
-              (ox, oy) => { const at = crossAt(dpadRef, ox, oy); if (at) setDpad(at); },
-              () => setDpad(none),
-            )}
+          : <DirectionPad
+              pointerRef={dpadPointer}
+              label="D-pad"
+              isDown={(k) => pressed.includes(`id:${k === 'up' ? 4 : k === 'down' ? 5 : k === 'left' ? 6 : 7}`)}
+              onAim={setDpad}
+              onReset={() => setDpad(none)}
+            />}
       </div>
 
       <div className="vpad-mid" title={`P${port + 1} · ${layout.label}`}>
@@ -326,15 +329,14 @@ export function RoomVirtualPad({
             {layout.middle.map((c) => renderBtn(c, 'vpad-pill'))}
           </div>
         )}
-        {layout.cluster && renderCross(
-          clusterRef,
-          clusterPointer,
-          'C-pad',
-          (k) => pressed.includes(`dir:${k}`),
-          (ox, oy) => { const at = crossAt(clusterRef, ox, oy); if (at) setClusterKeys(at); },
-          () => setClusterKeys(none),
-          'vpad-cross-sm',
-        )}
+        {layout.cluster && <DirectionPad
+          pointerRef={clusterPointer}
+          label="C-pad"
+          isDown={(k) => pressed.includes(`dir:${k}`)}
+          onAim={setClusterKeys}
+          onReset={() => setClusterKeys(none)}
+          cls="vpad-cross-sm"
+        />}
       </div>
 
       <div className="vpad-right">

@@ -125,13 +125,20 @@ export function ChatHeader({
       document.removeEventListener('keydown', key);
       window.removeEventListener('resize', close);
     };
-  }, [page]);
+  }, [page, parent, nested]);
+  const gitStatusKey = `${projectOpen ? 1 : 0}|${thread.id}|${path}|${local ? 1 : 0}`;
+  const [prevGitStatusKey, setPrevGitStatusKey] = useState(gitStatusKey);
+  if (prevGitStatusKey !== gitStatusKey) {
+    setPrevGitStatusKey(gitStatusKey);
+    if (projectOpen && local) {
+      setGit(undefined);
+      setLines(undefined);
+      setBranches([]);
+    }
+  }
   useEffect(() => {
     if (!projectOpen || !local) return;
     let live = true;
-    setGit(undefined);
-    setLines(undefined);
-    setBranches([]);
     vcoreApi
       .scStatus(thread.id)
       .then((s) => {
@@ -163,7 +170,7 @@ export function ChatHeader({
     return () => {
       live = false;
     };
-  }, [page, thread.id]);
+  }, [page, thread.id, error]);
   function open(el: HTMLElement, p: Page) {
     const r = el.getBoundingClientRect();
     place({ left: Math.max(6, Math.min(r.left, innerWidth - 330)), top: r.bottom + 5 });

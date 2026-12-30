@@ -452,10 +452,11 @@ export function customLayoutToScene(layout: CustomLayout): WorkingAreaScene {
 }
 
 // ── Browser download helpers ─────────────────────────────────────────────────
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
 function fileStamp(): string {
     const d = new Date();
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+    return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}`;
 }
 
 function slug(value: string): string {

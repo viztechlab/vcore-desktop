@@ -1,3 +1,4 @@
+import { useKeyedState } from '../lib/use-keyed-state';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -232,7 +233,8 @@ export function extractSubagents(
     }
   }
 
-  const list = order.map((id) => byId.get(id)!).reverse();
+  const list = order.map((id) => byId.get(id)!);
+  list.reverse();
   const running = list.filter((e) => e.status === 'running');
   const finished = list.filter((e) => e.status !== 'running');
   return [...running, ...finished];
@@ -284,10 +286,7 @@ export function SubagentsPanel({
   onStop,
   onOpenFile,
 }: SubagentsPanelProps) {
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => readDismissed(threadId));
-  useEffect(() => {
-    setDismissedIds(readDismissed(threadId));
-  }, [threadId]);
+  const [dismissedIds, setDismissedIds] = useKeyedState<Set<string>>(threadId, () => readDismissed(threadId));
 
   const allEntries = useMemo(
     () => extractSubagents(messages, liveTools, isThreadRunning),
@@ -342,10 +341,12 @@ export function SubagentsPanel({
     return () => window.clearInterval(t);
   }, [runningCount]);
 
-  useEffect(() => {
+  const [prevSelectedId, setPrevSelectedId] = useState(selectedId);
+  if (prevSelectedId !== selectedId) {
+    setPrevSelectedId(selectedId);
     setPromptOpen(false);
     setExpandedStep(null);
-  }, [selectedId]);
+  }
 
   const copySessionId = (sid: string) => {
     void navigator.clipboard?.writeText(sid).then(() => {
