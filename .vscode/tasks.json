@@ -130,6 +130,24 @@
       "presentation": { "panel": "shared", "reveal": "always" }
     },
     {
+      "label": "release: build (installer+portable+latest.json)",
+      "detail": "Build both distributions + latest.json with SHA-256 (scripts/build-release.ps1). Reads version from Cargo.toml. Does NOT publish; upload or add -Publish manually.",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/build-release.ps1 -SkipTests",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
+      "label": "release: publish (build + GitHub Release)",
+      "detail": "Build both distributions + latest.json, then gh release create (scripts/build-release.ps1 -Publish). Needs a matching git tag v<version>.",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/build-release.ps1 -SkipTests -Publish",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$rustc"],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
       "label": "clean: rust debug cache",
       "detail": "Delete CARGO_TARGET_DIR/debug (keeps release binary & cache)",
       "type": "shell",

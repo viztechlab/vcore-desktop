@@ -5,7 +5,53 @@ import { MIN_RAIL_WIDTH } from './geometry';
 import { buildMessageAnchors, type MessageAnchorItem } from './minimapUtils';
 import './minimap.css';
 
-const MAX_VISIBLE_DOTS = 22;
+const MAX_VISIBLE_DOTS = 20;
+const GROUP_SIZE_SMALL = 20;
+const GROUP_SIZE_LARGE = 35;
+const GROUP_LARGE_THRESHOLD = 180;
+const MAX_PILLS_PER_SIDE = 6;
+
+interface RailGroup {
+  id: string;
+  startIdx: number;
+  endIdx: number;
+  items: MessageAnchorItem[];
+}
+
+function buildGroups(
+  slice: MessageAnchorItem[],
+  baseOffset: number,
+  side: 'before' | 'after',
+  totalTurns: number,
+): RailGroup[] {
+  if (slice.length === 0) return [];
+  const baseSize = totalTurns > GROUP_LARGE_THRESHOLD ? GROUP_SIZE_LARGE : GROUP_SIZE_SMALL;
+  const groupSize = Math.max(baseSize, Math.ceil(slice.length / MAX_PILLS_PER_SIDE));
+  const groups: RailGroup[] = [];
+  for (let i = 0; i < slice.length; i += groupSize) {
+    const chunk = slice.slice(i, i + groupSize);
+    groups.push({
+      id: `${side}-${baseOffset + i}`,
+      startIdx: baseOffset + i,
+      endIdx: baseOffset + i + chunk.length,
+      items: chunk,
+    });
+  }
+  return groups;
+}
+
+const FILLER_PROMPT_RE = /^(ok|oke|okay|gas|ok gas|oke gas|lanjut|ya|iya|yes|no|sip|siap|mantap|done|thanks|thx)\b/i;
+
+function deriveGroupTitle(items: MessageAnchorItem[], fallback: string): string {
+  const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const substantive = items.find((it) => {
+    const q = clean(it.question || '');
+    return q.length >= 14 && !FILLER_PROMPT_RE.test(q);
+  });
+  const chosen = clean((substantive ?? items[0])?.question || '');
+  if (!chosen) return fallback;
+  return chosen.length > 72 ? `${chosen.slice(0, 72).trimEnd()}...` : chosen;
+}
 
 interface Props {
   messages: MessageDto[];
@@ -22,8 +68,9 @@ function fmtTime(iso?: string | null): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function fmtRangeHeader(items: MessageAnchorItem[], timeById: Map<string, string>): string {
-  if (items.length === 0) return '';
+function fmtRangeMeta(items: MessageAnchorItem[], timeById: Map<string, string>): string {
+  const turnLabel = `${items.length} ${items.length === 1 ? 'turn' : 'turns'}`;
+  if (items.length === 0) return turnLabel;
   const tFirst = timeById.get(items[0].messageId);
   const tLast = timeById.get(items[items.length - 1].messageId);
   const first = tFirst ? new Date(tFirst) : null;
@@ -34,15 +81,24 @@ function fmtRangeHeader(items: MessageAnchorItem[], timeById: Map<string, string
       : '';
   const t1 = first && !Number.isNaN(first.getTime()) ? fmtTime(tFirst) : '';
   const t2 = last && !Number.isNaN(last.getTime()) ? fmtTime(tLast) : '';
-  if (day && t1 && t2) return `${day}, ${t1} - ${t2}`;
-  if (day) return day;
-  return `${items.length} turns`;
+  if (day && t1 && t2) {
+    const range = t1 === t2 ? `${day}, ${t1}` : `${day}, ${t1} - ${t2}`;
+    return `${range} · ${turnLabel}`;
+  }
+  if (day) return `${day} · ${turnLabel}`;
+  return turnLabel;
+}
+
+function clampPopoverTop(anchorY: number, cardHeight: number): number {
+  if (typeof window === 'undefined') return 72;
+  const minTop = 56;
+  const maxTop = Math.max(minTop, window.innerHeight - cardHeight - 24);
+  return Math.round(Math.max(minTop, Math.min(maxTop, anchorY - cardHeight * 0.45)));
 }
 
 type HoverTarget =
-  | { kind: 'item'; idx: number }
-  | { kind: 'before' }
-  | { kind: 'after' }
+  | { kind: 'item'; idx: number; anchorY: number }
+  | { kind: 'group'; groupId: string; anchorY: number }
   | null;
 
 export function MessageAnchorRail({
@@ -82,7 +138,6 @@ export function MessageAnchorRail({
     const computeActive = () => {
       raf = 0;
       const rect = container.getBoundingClientRect();
-      // If pinned near bottom, highlight the latest turn.
       const distBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
       if (distBottom <= 24) {
         setActiveIdx(total - 1);
@@ -130,7 +185,9 @@ export function MessageAnchorRail({
         const maxStart = total - MAX_VISIBLE_DOTS;
         const clamped = Math.max(0, Math.min(maxStart, cur));
         if (activeIdx < clamped) return activeIdx;
-        if (activeIdx >= clamped + MAX_VISIBLE_DOTS) return Math.min(maxStart, activeIdx - MAX_VISIBLE_DOTS + 1);
+        if (activeIdx >= clamped + MAX_VISIBLE_DOTS) {
+          return Math.min(maxStart, activeIdx - MAX_VISIBLE_DOTS + 1);
+        }
         return clamped;
       });
     } else {
@@ -147,7 +204,7 @@ export function MessageAnchorRail({
 
   const scheduleClear = useCallback(() => {
     cancelClear();
-    clearTimerRef.current = window.setTimeout(() => setHover(null), 140);
+    clearTimerRef.current = window.setTimeout(() => setHover(null), 160);
   }, [cancelClear]);
 
   useEffect(() => () => cancelClear(), [cancelClear]);
@@ -160,47 +217,41 @@ export function MessageAnchorRail({
   const visibleItems = anchors.slice(clampedStart, end);
   const afterItems = anchors.slice(end);
 
-  const renderGroupCard = (items: MessageAnchorItem[], position: 'top' | 'bottom') => (
-    <div
-      onMouseEnter={cancelClear}
-      onMouseLeave={scheduleClear}
-      className="fixed left-9 z-40 w-[320px] rounded-xl border p-3 shadow-2xl text-xs"
-      style={{
-        background: 'var(--bg-popover)',
-        borderColor: 'var(--border-strong)',
-        color: 'var(--text)',
-        top: position === 'top' ? 64 : undefined,
-        bottom: position === 'bottom' ? 88 : undefined,
-      }}
-    >
-      <div className="font-semibold text-[12.5px]">{fmtRangeHeader(items, timeById)}</div>
-      <div className="text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
-        {items.length} {items.length === 1 ? 'turn' : 'turns'}
-      </div>
-      <div className="max-h-60 overflow-y-auto space-y-0.5 pr-1">
-        {items.map((item) => (
-          <button
-            key={item.messageId}
-            type="button"
-            onClick={() => {
-              onJump(item.messageId);
-              setHover(null);
-            }}
-            className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md text-left hover:bg-[var(--bg-hover)] transition-colors"
-          >
-            <span className="text-[10.5px] font-mono shrink-0" style={{ color: 'var(--text-dim)' }}>
-              {fmtTime(timeById.get(item.messageId)) || '··:··'}
-            </span>
-            <span className="truncate text-[11.5px]" style={{ color: 'var(--text)' }}>
-              {item.question || 'Message'}
-            </span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+  const beforeGroups = buildGroups(beforeItems, 0, 'before', total);
+  const afterGroups = buildGroups(afterItems, end, 'after', total);
+  const allGroups = [...beforeGroups, ...afterGroups];
 
-  const hoveredItem = hover?.kind === 'item' ? anchors[hover.idx] : null;
+  const hoveredGroup =
+    hover?.kind === 'group' ? allGroups.find((g) => g.id === hover.groupId) ?? null : null;
+  const hoveredItem = hover?.kind === 'item' ? anchors[hover.idx] ?? null : null;
+
+  const renderGroupPill = (group: RailGroup) => {
+    const isHovered = hover?.kind === 'group' && hover.groupId === group.id;
+    const height = Math.min(20, Math.max(10, 8 + Math.round(group.items.length / 3)));
+    return (
+      <button
+        key={group.id}
+        type="button"
+        aria-label={`${group.items.length} turns (${group.startIdx + 1}-${group.endIdx})`}
+        onMouseEnter={(e) => {
+          cancelClear();
+          const r = e.currentTarget.getBoundingClientRect();
+          setHover({ kind: 'group', groupId: group.id, anchorY: r.top + r.height / 2 });
+        }}
+        onClick={() => {
+          const maxStart = Math.max(0, total - MAX_VISIBLE_DOTS);
+          setWindowStart(Math.min(maxStart, group.startIdx));
+        }}
+        className="rounded-full transition-all cursor-pointer"
+        style={{
+          width: isHovered ? 6 : 4,
+          height,
+          background: isHovered ? 'var(--text)' : 'var(--text-dim)',
+          opacity: isHovered ? 0.95 : 0.45,
+        }}
+      />
+    );
+  };
 
   return (
     <div
@@ -220,26 +271,14 @@ export function MessageAnchorRail({
         <Search size={12} />
       </button>
 
-      {/* Top overflow pill (older turns grouped) */}
-      {beforeItems.length > 0 && (
-        <button
-          type="button"
-          title={`${beforeItems.length} earlier turns`}
-          onMouseEnter={() => {
-            cancelClear();
-            setHover({ kind: 'before' });
-          }}
-          onClick={() => setWindowStart((s) => Math.max(0, s - Math.floor(MAX_VISIBLE_DOTS / 2)))}
-          className="w-1.5 rounded-full transition-all hover:w-2 cursor-pointer"
-          style={{
-            height: Math.min(28, Math.max(12, 8 + beforeItems.length)),
-            background: hover?.kind === 'before' ? 'var(--text)' : 'var(--text-dim)',
-            opacity: hover?.kind === 'before' ? 1 : 0.7,
-          }}
-        />
+      {/* Top grouped turn pills (older turns, ~20 per pill) */}
+      {beforeGroups.length > 0 && (
+        <div className="flex flex-col items-center gap-[5px] py-0.5">
+          {beforeGroups.map(renderGroupPill)}
+        </div>
       )}
 
-      {/* Visible dot window */}
+      {/* Visible dot window: one slim dot per active-window turn */}
       <div className="flex flex-col items-center gap-[5px] py-0.5">
         {visibleItems.map((item, localIdx) => {
           const globalIdx = clampedStart + localIdx;
@@ -250,9 +289,10 @@ export function MessageAnchorRail({
             <button
               key={item.messageId}
               type="button"
-              onMouseEnter={() => {
+              onMouseEnter={(e) => {
                 cancelClear();
-                setHover({ kind: 'item', idx: globalIdx });
+                const r = e.currentTarget.getBoundingClientRect();
+                setHover({ kind: 'item', idx: globalIdx, anchorY: r.top + r.height / 2 });
               }}
               onClick={() => {
                 setActiveIdx(globalIdx);
@@ -265,7 +305,9 @@ export function MessageAnchorRail({
                 height: lit ? 7 : 5,
                 background: lit ? 'var(--text)' : 'var(--text-dim)',
                 opacity: isCurrent ? 1 : isHovered ? 0.9 : 0.45,
-                boxShadow: isCurrent ? '0 0 0 2px color-mix(in srgb, var(--text) 18%, transparent)' : undefined,
+                boxShadow: isCurrent
+                  ? '0 0 0 2px color-mix(in srgb, var(--text) 18%, transparent)'
+                  : undefined,
               }}
               aria-current={isCurrent ? 'location' : undefined}
               aria-label={`Jump to turn ${globalIdx + 1}`}
@@ -274,56 +316,108 @@ export function MessageAnchorRail({
         })}
       </div>
 
-      {/* Bottom overflow pill (newer turns grouped) */}
-      {afterItems.length > 0 && (
-        <button
-          type="button"
-          title={`${afterItems.length} later turns`}
-          onMouseEnter={() => {
-            cancelClear();
-            setHover({ kind: 'after' });
-          }}
-          onClick={() =>
-            setWindowStart((s) => Math.min(total - MAX_VISIBLE_DOTS, s + Math.floor(MAX_VISIBLE_DOTS / 2)))
-          }
-          className="w-1.5 rounded-full transition-all hover:w-2 cursor-pointer"
-          style={{
-            height: Math.min(28, Math.max(12, 8 + afterItems.length)),
-            background: hover?.kind === 'after' ? 'var(--text)' : 'var(--text-dim)',
-            opacity: hover?.kind === 'after' ? 1 : 0.7,
-          }}
-        />
+      {/* Bottom grouped turn pills (newer turns, ~20 per pill) */}
+      {afterGroups.length > 0 && (
+        <div className="flex flex-col items-center gap-[5px] py-0.5">
+          {afterGroups.map(renderGroupPill)}
+        </div>
       )}
 
-      {/* Group hover cards */}
-      {hover?.kind === 'before' && beforeItems.length > 0 && renderGroupCard(beforeItems, 'top')}
-      {hover?.kind === 'after' && afterItems.length > 0 && renderGroupCard(afterItems, 'bottom')}
+      {/* Antigravity-style grouped turn popover card */}
+      {hoveredGroup && hover?.kind === 'group' && (
+        <div
+          onMouseEnter={cancelClear}
+          onMouseLeave={scheduleClear}
+          className="fixed left-9 z-40 w-[336px] rounded-xl border p-3.5 shadow-2xl text-xs"
+          style={{
+            background: 'var(--bg-popover)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text)',
+            top: clampPopoverTop(hover.anchorY, 320),
+          }}
+        >
+          <div className="font-semibold text-[13.5px] leading-snug line-clamp-2">
+            {deriveGroupTitle(
+              hoveredGroup.items,
+              `Turns ${hoveredGroup.startIdx + 1}-${hoveredGroup.endIdx}`,
+            )}
+          </div>
+          <div className="text-[11px] mt-1 mb-2.5" style={{ color: 'var(--text-muted)' }}>
+            {fmtRangeMeta(hoveredGroup.items, timeById)}
+          </div>
+          <div className="max-h-[260px] overflow-y-auto space-y-0.5 pr-1">
+            {hoveredGroup.items.map((item, idxInGroup) => {
+              const globalIdx = hoveredGroup.startIdx + idxInGroup;
+              const isCurrent = activeIdx === globalIdx;
+              return (
+                <button
+                  key={item.messageId}
+                  type="button"
+                  onClick={() => {
+                    setActiveIdx(globalIdx);
+                    onJump(item.messageId);
+                    setHover(null);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-1.5 py-1 rounded-md text-left hover:bg-[var(--bg-hover)] transition-colors"
+                  style={
+                    isCurrent
+                      ? { background: 'var(--bg-hover)' }
+                      : undefined
+                  }
+                >
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: 'var(--text-dim)' }}
+                  >
+                    {fmtTime(timeById.get(item.messageId)) || '--:--'}
+                  </span>
+                  <span
+                    className="truncate text-[12px]"
+                    style={{ color: isCurrent ? 'var(--text)' : 'var(--text-secondary, var(--text))' }}
+                  >
+                    {item.question || 'Message'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Single turn hover card */}
       {hoveredItem && hover?.kind === 'item' && (
         <div
           onMouseEnter={cancelClear}
           onMouseLeave={scheduleClear}
-          className="fixed left-9 bottom-24 z-40 w-[300px] rounded-xl border p-3 shadow-2xl space-y-1.5"
+          className="fixed left-9 z-40 w-[304px] rounded-xl border p-3 shadow-2xl space-y-1.5"
           style={{
             background: 'var(--bg-popover)',
             borderColor: 'var(--border-strong)',
             color: 'var(--text)',
+            top: clampPopoverTop(hover.anchorY, 130),
           }}
         >
           <div className="text-[12.5px] font-semibold line-clamp-2 leading-snug">
             {hoveredItem.question || 'Message'}
           </div>
           {hoveredItem.answer && (
-            <div className="text-[11px] line-clamp-3 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            <div
+              className="text-[11px] line-clamp-3 leading-relaxed"
+              style={{ color: 'var(--text-muted)' }}
+            >
               {hoveredItem.answer}
             </div>
           )}
-          <div className="flex items-center justify-between text-[10.5px] pt-0.5" style={{ color: 'var(--text-dim)' }}>
+          <div
+            className="flex items-center justify-between text-[10.5px] pt-0.5"
+            style={{ color: 'var(--text-dim)' }}
+          >
             <span>
               {hover.idx + 1} of {total}
             </span>
-            <span className="font-mono">{fmtTime(timeById.get(hoveredItem.messageId))}</span>
+            <span className="font-mono tabular-nums">
+              {fmtTime(timeById.get(hoveredItem.messageId))}
+            </span>
           </div>
         </div>
       )}

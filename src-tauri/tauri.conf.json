@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VCORE Cowork Desktop",
-  "version": "0.1.0",
   "identifier": "com.vcore.cowork.desktop",
   "build": {
     "beforeDevCommand": "npm run dev --prefix ui",

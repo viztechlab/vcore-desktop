@@ -15,7 +15,7 @@ Unicode true
   !error "OUTFILE is not defined - run scripts\\build-installer.ps1"
 !endif
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.0"
+  !error "APP_VERSION is not defined - run scripts\\build-installer.ps1 (version comes from Cargo.toml)"
 !endif
 !ifndef APP_ICON
   !define APP_ICON "..\src-tauri\icons\icon.ico"

@@ -33,7 +33,7 @@ export function AppLogoMenu({
 }: AppLogoMenuProps) {
   const [open, setOpen] = useState(false);
   const [submenu, setSubmenu] = useState<'file' | 'profiles' | 'zoom' | null>(null);
-  const [version, setVersion] = useState('0.1.0');
+  const [version, setVersion] = useState('-');
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
