@@ -171,6 +171,10 @@ pub fn routes() -> Router<AppState> {
             get(get_antigravity_usage),
         )
         .route(
+            "/api/ai-cowork/ai-backends/:id/codex-quota",
+            get(get_codex_quota_for_backend),
+        )
+        .route(
             "/api/ai-cowork/providers/antigravity/install",
             post(install_antigravity_cli),
         )
@@ -187,6 +191,27 @@ async fn get_antigravity_status() -> Json<vcore_llm::AgyCliStatus> {
 
 async fn get_antigravity_usage() -> Json<vcore_llm::AgyUsageStatus> {
     Json(vcore_llm::fetch_agy_usage().await)
+}
+
+async fn get_codex_quota_for_backend(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let row = sqlx::query("SELECT * FROM ai_backend_configs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(state.db.pool())
+        .await
+        .ok()
+        .flatten();
+    let Some(row) = row else {
+        return Json(json!({ "quota": null }));
+    };
+    let resolved = row_to_resolved(&state, &row).await;
+    if resolved.provider_type != "openai_codex" {
+        return Json(json!({ "quota": null }));
+    }
+    let quota = vcore_llm::get_codex_quota(&resolved.api_key, resolved.custom_headers.as_ref());
+    Json(json!({ "quota": quota }))
 }
 
 async fn install_antigravity_cli() -> Json<vcore_llm::AgyInstallState> {

@@ -1356,6 +1356,14 @@ export const vcoreApi = {
       raw?: string | null;
       error?: string | null;
     }>('/api/ai-cowork/providers/antigravity/usage'),
+  getCodexQuota: (backendId: string) =>
+    req<{
+      quota: {
+        observedAt: number;
+        primary: { used: number; minutes: number | null; resetAt: number | null } | null;
+        secondary: { used: number; minutes: number | null; resetAt: number | null } | null;
+      } | null;
+    }>(`/api/ai-cowork/ai-backends/${encodeURIComponent(backendId)}/codex-quota`),
   modelDefaults: (providerType: string, modelId: string) =>
     req<ModelDefaultsDto>(
       `/api/ai-cowork/model-defaults?providerType=${encodeURIComponent(providerType)}&modelId=${encodeURIComponent(modelId)}`,

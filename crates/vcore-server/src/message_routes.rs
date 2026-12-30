@@ -544,9 +544,22 @@ async fn clear_thread_messages(
         .bind(&thread_id)
         .execute(state.db.pool())
         .await?;
+    let existing_settings: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT settings_json FROM cowork_threads WHERE id = ?")
+            .bind(&thread_id)
+            .fetch_optional(state.db.pool())
+            .await?;
+    let mut settings: Value = existing_settings
+        .and_then(|(s,)| s)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    if let Some(obj) = settings.as_object_mut() {
+        obj.insert("titleLocked".to_string(), json!(true));
+    }
     sqlx::query(
-        "UPDATE cowork_threads SET last_message_at = NULL, updated_at = ? WHERE id = ?",
+        "UPDATE cowork_threads SET last_message_at = NULL, settings_json = ?, updated_at = ? WHERE id = ?",
     )
+    .bind(settings.to_string())
     .bind(Utc::now().to_rfc3339())
     .bind(&thread_id)
     .execute(state.db.pool())
@@ -998,7 +1011,7 @@ async fn edit_message(
         content_type: r.6,
         status: r.7,
         metadata_json: r.8.and_then(|s| serde_json::from_str(&s).ok()),
-        tool_calls_json: r.9.and_then(|s| serde_json::from_str(&s).ok()),
+        tool_calls_json: crate::parse_tool_calls_for_ui(r.9),
         usage_json: r.10.and_then(|s| serde_json::from_str(&s).ok()),
         reply_to_id: r.11,
         forwarded_from: r.12.and_then(|s| serde_json::from_str(&s).ok()),

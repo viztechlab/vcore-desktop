@@ -1732,7 +1732,7 @@ async fn list_messages(
             content_type: r.6,
             status: r.7,
             metadata_json: r.8.and_then(|s| serde_json::from_str(&s).ok()),
-            tool_calls_json: r.9.and_then(|s| serde_json::from_str(&s).ok()),
+            tool_calls_json: parse_tool_calls_for_ui(r.9),
             usage_json: r.10.and_then(|s| serde_json::from_str(&s).ok()),
             reply_to_id: r.11,
             forwarded_from: r.12.and_then(|s| serde_json::from_str(&s).ok()),
@@ -1742,6 +1742,20 @@ async fn list_messages(
         })
         .collect();
     Ok(Json(items))
+}
+
+/// Strip internal `modelOutput` blobs (persisted for exact LLM cross-turn replay)
+/// before sending `tool_calls_json` over HTTP to the UI.
+pub(crate) fn parse_tool_calls_for_ui(raw: Option<String>) -> Option<Value> {
+    let mut val: Value = raw.and_then(|s| serde_json::from_str(&s).ok())?;
+    if let Some(arr) = val.as_array_mut() {
+        for item in arr.iter_mut() {
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("modelOutput");
+            }
+        }
+    }
+    Some(val)
 }
 
 async fn post_message(
@@ -2293,18 +2307,26 @@ fn maybe_spawn_auto_title(
         return;
     }
     tokio::spawn(async move {
-        let thread_row: Option<(String, String)> = sqlx::query_as(
-            "SELECT type, title FROM cowork_threads WHERE id = ?",
+        let thread_row: Option<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT type, title, settings_json FROM cowork_threads WHERE id = ?",
         )
         .bind(&thread_id)
         .fetch_optional(state.db.pool())
         .await
         .ok()
         .flatten();
-        let Some((thread_type, initial_title)) = thread_row else {
+        let Some((thread_type, initial_title, settings_raw)) = thread_row else {
             return;
         };
         if thread_type != "ai" {
+            return;
+        }
+        let title_locked = settings_raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .and_then(|v| v.get("titleLocked").and_then(Value::as_bool))
+            .unwrap_or(false);
+        if title_locked {
             return;
         }
         let user_msg_count: i64 = sqlx::query_scalar(

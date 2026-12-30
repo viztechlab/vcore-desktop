@@ -126,6 +126,7 @@ interface Props {
   onOpenRoom?: (room: SidebarRoom) => void;
   onOpenRoomsList?: () => void;
   onNewRoom?: () => void;
+  onOpenAutomations: () => void;
   onOpenStudio: () => void;
   /** True while the General room is the room on screen (marks its entry). */
   generalActive?: boolean;
@@ -318,6 +319,7 @@ export function SessionSidebar({
   onOpenRoom,
   onOpenRoomsList,
   onNewRoom,
+  onOpenAutomations,
   onOpenStudio,
   generalActive = false,
   studioActive,
@@ -1549,6 +1551,9 @@ export function SessionSidebar({
                 onClick={() => setShowArchivedOnly((v) => !v)}
               >
                 <Archive className="w-3.5 h-3.5" />
+              </SidebarIconButton>
+              <SidebarIconButton title="Automations" onClick={onOpenAutomations}>
+                <AlarmClock className="w-3.5 h-3.5" />
               </SidebarIconButton>
             </div>
             <div className="ml-auto flex items-center gap-0.5">

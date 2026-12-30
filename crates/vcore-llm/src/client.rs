@@ -6,11 +6,132 @@ use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use reqwest::Client;
 use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tokio::sync::mpsc;
 
 use crate::media::{audio_format_of, find_inline_media, normalized_data_url, MediaKind};
+
+/// Account-wide Codex quota snapshot parsed from `x-codex-*` HTTP response headers
+/// (Cowork Web `codex-usage.ts` parity).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexQuotaWindow {
+    pub used: f64,
+    pub minutes: Option<u64>,
+    pub reset_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexQuotaSnapshot {
+    pub observed_at: i64,
+    pub primary: Option<CodexQuotaWindow>,
+    pub secondary: Option<CodexQuotaWindow>,
+}
+
+fn codex_quota_store() -> &'static std::sync::Mutex<HashMap<String, CodexQuotaSnapshot>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, CodexQuotaSnapshot>>> =
+        std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn codex_quota_account_key(
+    api_key: &str,
+    custom_headers: Option<&HashMap<String, String>>,
+) -> String {
+    if let Some(acc) = custom_headers.and_then(|h| {
+        h.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("chatgpt-account-id"))
+            .map(|(_, v)| v.trim())
+            .filter(|s| !s.is_empty())
+    }) {
+        return format!("acc:{acc}");
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in api_key.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("key:{h:016x}")
+}
+
+fn parse_header_f64(headers: &reqwest::header::HeaderMap, name: &str) -> Option<f64> {
+    let raw = headers.get(name)?.to_str().ok()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let val: f64 = raw.parse().ok()?;
+    if val.is_finite() && val >= 0.0 {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+pub fn parse_codex_quota_headers(
+    headers: &reqwest::header::HeaderMap,
+    now_ms: i64,
+) -> Option<CodexQuotaSnapshot> {
+    let window_for = |slot: &str| -> Option<CodexQuotaWindow> {
+        let used = parse_header_f64(headers, &format!("x-codex-{slot}-used-percent"))?;
+        if used > 100.0 {
+            return None;
+        }
+        let minutes = parse_header_f64(headers, &format!("x-codex-{slot}-window-minutes"))
+            .filter(|&m| m > 0.0)
+            .map(|m| m.round() as u64);
+        let epoch = parse_header_f64(headers, &format!("x-codex-{slot}-reset-at"));
+        let seconds = parse_header_f64(headers, &format!("x-codex-{slot}-reset-after-seconds"));
+        let reset_at = if let Some(ep) = epoch.filter(|&e| e > 0.0) {
+            Some((ep * 1000.0).round() as i64)
+        } else {
+            seconds.map(|s| now_ms + (s * 1000.0).round() as i64)
+        };
+        Some(CodexQuotaWindow {
+            used,
+            minutes,
+            reset_at,
+        })
+    };
+    let primary = window_for("primary");
+    let secondary = window_for("secondary");
+    if primary.is_some() || secondary.is_some() {
+        Some(CodexQuotaSnapshot {
+            observed_at: now_ms,
+            primary,
+            secondary,
+        })
+    } else {
+        None
+    }
+}
+
+pub fn record_codex_quota(
+    api_key: &str,
+    custom_headers: Option<&HashMap<String, String>>,
+    headers: &reqwest::header::HeaderMap,
+) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    if let Some(snap) = parse_codex_quota_headers(headers, now_ms) {
+        let key = codex_quota_account_key(api_key, custom_headers);
+        if let Ok(mut guard) = codex_quota_store().lock() {
+            guard.insert(key, snap);
+        }
+    }
+}
+
+pub fn get_codex_quota(
+    api_key: &str,
+    custom_headers: Option<&HashMap<String, String>>,
+) -> Option<CodexQuotaSnapshot> {
+    let key = codex_quota_account_key(api_key, custom_headers);
+    codex_quota_store().lock().ok()?.get(&key).cloned()
+}
 
 /// Codex CLI version presented to the ChatGPT Codex backend. The
 /// `/backend-api/codex/models` endpoint requires `?client_version=` and gates
@@ -595,6 +716,9 @@ impl LlmClient {
         builder = Self::apply_custom_headers(builder, cfg.custom_headers.as_ref());
 
         let res = builder.json(&body).send().await?;
+        if cfg.provider_type == "openai_codex" {
+            record_codex_quota(&cfg.api_key, cfg.custom_headers.as_ref(), res.headers());
+        }
         if !res.status().is_success() {
             let status = res.status();
             let err_txt = res.text().await.unwrap_or_default();
@@ -1214,6 +1338,9 @@ impl LlmClient {
         builder = Self::apply_custom_headers(builder, req.custom_headers.as_ref());
 
         let res = builder.json(&body).send().await?;
+        if req.provider_type == "openai_codex" {
+            record_codex_quota(&req.api_key, req.custom_headers.as_ref(), res.headers());
+        }
         if !res.status().is_success() {
             let status = res.status();
             let retry_after = res

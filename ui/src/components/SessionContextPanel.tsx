@@ -49,6 +49,8 @@ interface Props {
   overheadTokens?: number;
   sessionTitle?: string | null;
   modelLabel?: string | null;
+  providerId?: string | null;
+  providerType?: string | null;
   createdAt?: string | null;
   onClose?: () => void;
   onToggleExpand?: () => void;
@@ -277,6 +279,13 @@ function QuotaRing({ percent }: { percent: number }) {
 }
 
 type AgyUsageState = Awaited<ReturnType<typeof vcoreApi.getAntigravityUsage>>;
+type CodexQuotaState = Awaited<ReturnType<typeof vcoreApi.getCodexQuota>>['quota'];
+
+function codexWindowLabel(minutes: number | null, fallback: string): string {
+  if (!minutes) return fallback;
+  if (minutes === 10080) return 'Weekly';
+  return minutes % 60 ? `${minutes} min` : `${minutes / 60}h`;
+}
 
 export function SessionContextPanel({
   messages,
@@ -285,6 +294,8 @@ export function SessionContextPanel({
   overheadTokens = 0,
   sessionTitle,
   modelLabel,
+  providerId,
+  providerType,
   createdAt,
   onClose,
   onToggleExpand,
@@ -294,6 +305,12 @@ export function SessionContextPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [agyUsage, setAgyUsage] = useState<AgyUsageState | null>(null);
   const [agyUsageLoading, setAgyUsageLoading] = useState(false);
+  const [codexQuota, setCodexQuota] = useState<CodexQuotaState | undefined>(undefined);
+  const [codexQuotaLoading, setCodexQuotaLoading] = useState(false);
+  const [codexQuotaFailed, setCodexQuotaFailed] = useState(false);
+
+  const isAntigravityProvider = providerType === 'antigravity';
+  const isCodexProvider = providerType === 'openai_codex' && Boolean(providerId);
 
   const loadAgyUsage = useCallback(async () => {
     setAgyUsageLoading(true);
@@ -307,9 +324,49 @@ export function SessionContextPanel({
     }
   }, []);
 
+  const loadCodexQuota = useCallback(async () => {
+    if (!providerId) return;
+    setCodexQuotaLoading(true);
+    try {
+      const res = await vcoreApi.getCodexQuota(providerId);
+      setCodexQuota(res.quota);
+      setCodexQuotaFailed(false);
+    } catch {
+      setCodexQuotaFailed(true);
+    } finally {
+      setCodexQuotaLoading(false);
+    }
+  }, [providerId]);
+
   useEffect(() => {
+    if (!isAntigravityProvider) {
+      setAgyUsage(null);
+      return;
+    }
     void loadAgyUsage();
-  }, [loadAgyUsage]);
+  }, [isAntigravityProvider, loadAgyUsage]);
+
+  useEffect(() => {
+    if (!isCodexProvider || !providerId) {
+      setCodexQuota(undefined);
+      setCodexQuotaFailed(false);
+      return;
+    }
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      if (disposed) return;
+      await loadCodexQuota();
+      if (!disposed) {
+        timer = setTimeout(() => void poll(), 30_000);
+      }
+    }
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [isCodexProvider, providerId, loadCodexQuota, messages.length]);
 
   const model = useMemo(() => {
     const last = [...messages].reverse().find((m) => m.metadataJson?.model);
@@ -597,7 +654,67 @@ export function SessionContextPanel({
           </div>
         </div>
 
-        {agyUsage?.installed && agyUsage.available ? (
+        {isCodexProvider ? (
+          <div className="mt-3 rounded-lg border border-[var(--border-muted)] bg-[var(--bg)]/40 px-3 py-2.5 text-[0.6875rem] text-[var(--text-muted)]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="font-medium text-[var(--text)]">Codex quota</span>
+                <span className="text-[0.65rem] text-[var(--text-muted)]">Account-wide</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadCodexQuota()}
+                disabled={codexQuotaLoading}
+                title="Refresh Codex quota"
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${codexQuotaLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+            {codexQuota ? (
+              <div className="mt-2 space-y-2">
+                {(['primary', 'secondary'] as const).map((slot) => {
+                  const w = codexQuota[slot];
+                  if (!w) return null;
+                  const label = codexWindowLabel(w.minutes, slot === 'primary' ? 'Primary' : 'Secondary');
+                  const expired = w.resetAt !== null && w.resetAt <= Date.now();
+                  const remaining = Math.max(0, Math.min(100, Number((100 - w.used).toFixed(2))));
+                  return (
+                    <div key={slot} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{label}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="tabular-nums text-[var(--text)]">
+                            {expired ? 'Awaiting new data' : `${remaining}% left`}
+                          </span>
+                          {!expired ? <QuotaRing percent={Math.round(remaining)} /> : null}
+                        </div>
+                      </div>
+                      {!expired && w.resetAt ? (
+                        <div className="text-[0.65rem] text-[var(--text-muted)]/80">
+                          Resets {formatDateTime(new Date(w.resetAt).toISOString())}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                <div className="text-[0.65rem] text-[var(--text-muted)]/80">
+                  Last observed {formatDateTime(new Date(codexQuota.observedAt).toISOString())}
+                </div>
+              </div>
+            ) : !codexQuotaFailed ? (
+              <div className="mt-2">
+                {codexQuota === undefined
+                  ? 'Loading...'
+                  : 'Waiting for a Codex response with quota data.'}
+              </div>
+            ) : (
+              <div className="mt-2">Could not refresh quota.</div>
+            )}
+          </div>
+        ) : null}
+
+        {isAntigravityProvider && agyUsage?.installed && agyUsage.available ? (
           <div className="mt-3 rounded-lg border border-[var(--border-muted)] bg-[var(--bg)]/40 px-3 py-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[0.6875rem] font-medium text-[var(--text-muted)]">Usage</span>

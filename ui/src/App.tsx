@@ -2784,13 +2784,16 @@ export function App() {
     { id: 'memory', label: 'Memory & Instruction', icon: BookOpen },
   ];
 
+  function openAutomations() {
+    launchRoom(undefined);
+    setStudioTabReq({ tab: 'scheduler', nonce: Date.now() });
+    navigateTo('studio', activeThreadId);
+    if (isMobile) setSidebarOpen(false);
+  }
+
   // Keep global shortcut callbacks bound to live render state.
   globalShortcutActionsRef.current = {
-    openAutomations: () => {
-      launchRoom(undefined);
-      setStudioTabReq({ tab: 'scheduler', nonce: Date.now() });
-      navigateTo('studio', activeThreadId);
-    },
+    openAutomations,
     selectAdjacentThread: (delta) => {
       const visible = threads
         .filter((t) => !(t.settingsJson as Record<string, unknown> | undefined)?.archived)
@@ -4009,6 +4012,7 @@ export function App() {
             if (isMobile) setSidebarOpen(false);
           }}
           onNewRoom={() => {openRooms({ create: true }); if (isMobile) setSidebarOpen(false);}}
+          onOpenAutomations={openAutomations}
           onOpenStudio={() => {launchRoom(undefined);navigateTo(viewMode === 'studio' ? 'chat' : 'studio', activeThreadId); if (isMobile) setSidebarOpen(false);}}
           generalActive={generalRoomActive}
           studioActive={viewMode === 'studio' && !generalRoomActive}
@@ -4829,6 +4833,8 @@ export function App() {
                     overheadTokens={0}
                     sessionTitle={activeThread?.title ?? null}
                     modelLabel={contextModelLabel}
+                    providerId={activeProvider?.id ?? null}
+                    providerType={activeProvider?.providerType ?? null}
                     createdAt={activeThread?.createdAt ?? null}
                     onClose={() => setRightOpen(false)}
                     onToggleExpand={() => setRightExpanded((v) => !v)}

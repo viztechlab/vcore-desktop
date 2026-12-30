@@ -269,12 +269,156 @@ async fn mark_stopped_tool_calls(db: &DbPool, msg_id: &str, calls: &[ToolCallRef
         .await;
 }
 
-/// In-memory subagent conversation history store for OpenCode-style
-/// `session_id` continuation across turns (capped to 64 recent sessions).
-fn subagent_session_store() -> &'static tokio::sync::Mutex<Vec<(String, Vec<ChatMessage>)>> {
-    static STORE: std::sync::OnceLock<tokio::sync::Mutex<Vec<(String, Vec<ChatMessage>)>>> =
+#[derive(Debug, Clone)]
+struct SubagentSessionEntry {
+    id: String,
+    thread_id: String,
+    agent: String,
+    description: String,
+    running: bool,
+    messages: Vec<ChatMessage>,
+}
+
+/// In-memory subagent conversation history + metadata store for OpenCode-style
+/// `session_id` continuation across turns and `<subagents>` compaction snapshots
+/// (capped to 64 recent sessions).
+fn subagent_session_store() -> &'static tokio::sync::Mutex<Vec<SubagentSessionEntry>> {
+    static STORE: std::sync::OnceLock<tokio::sync::Mutex<Vec<SubagentSessionEntry>>> =
         std::sync::OnceLock::new();
     STORE.get_or_init(|| tokio::sync::Mutex::new(Vec::new()))
+}
+
+/// OpenCode `compaction-subagents.ts` parity: snapshot this thread's direct
+/// subagent sessions (running first, then up to 10 recent idle, max 20 total).
+async fn format_subagents_checkpoint_block(thread_id: &str) -> Option<String> {
+    const MAX_IDLE: usize = 10;
+    const MAX_TOTAL: usize = 20;
+    let store = subagent_session_store().lock().await;
+    let matching: Vec<&SubagentSessionEntry> = store
+        .iter()
+        .rev()
+        .filter(|e| e.thread_id == thread_id)
+        .collect();
+    if matching.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for e in matching.iter().filter(|e| e.running) {
+        if lines.len() >= MAX_TOTAL {
+            break;
+        }
+        let desc: String = e.description.replace('\n', " ").chars().take(120).collect();
+        lines.push(format!("- {} ({}, running): {}", e.id, e.agent, desc.trim()));
+    }
+    let mut idle_count = 0usize;
+    for e in matching.iter().filter(|e| !e.running) {
+        if idle_count >= MAX_IDLE || lines.len() >= MAX_TOTAL {
+            break;
+        }
+        let desc: String = e.description.replace('\n', " ").chars().take(120).collect();
+        lines.push(format!("- {} ({}, idle): {}", e.id, e.agent, desc.trim()));
+        idle_count += 1;
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!("<subagents>\n{}\n</subagents>", lines.join("\n")))
+    }
+}
+
+/// OpenCode `cb787caa` parity: deterministic, collision-safe shortener for
+/// oversized or non-ASCII/special-char tool-call IDs when replaying history
+/// across different models/providers (OpenAI Chat enforces 40-char max;
+/// Anthropic enforces `[A-Za-z0-9_-]+`).
+fn normalize_tool_call_ids(messages: &mut [ChatMessage]) {
+    const MAX_TOOL_CALL_ID_LEN: usize = 40;
+    let needs_norm = |id: &str| -> bool {
+        id.is_empty()
+            || id.len() > MAX_TOOL_CALL_ID_LEN
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+
+    let any_bad = messages.iter().any(|m| {
+        m.tool_call_id.as_deref().map(needs_norm).unwrap_or(false)
+            || m.tool_calls
+                .as_ref()
+                .map(|tcs| tcs.iter().any(|tc| needs_norm(&tc.id)))
+                .unwrap_or(false)
+    });
+    if !any_bad {
+        return;
+    }
+
+    let mut used: HashSet<String> = HashSet::new();
+    for m in messages.iter() {
+        if let Some(ref id) = m.tool_call_id {
+            if !needs_norm(id) {
+                used.insert(id.clone());
+            }
+        }
+        if let Some(ref tcs) = m.tool_calls {
+            for tc in tcs {
+                if !needs_norm(&tc.id) {
+                    used.insert(tc.id.clone());
+                }
+            }
+        }
+    }
+
+    let mut mapping: HashMap<String, String> = HashMap::new();
+    let hash_id = |raw: &str, attempt: u32| -> String {
+        // Two independent 64-bit FNV-1a passes produce a 32-hex digest ("call_" + 32 = 37 chars <= 40).
+        let mut h1: u64 = 0xcbf29ce484222325;
+        let mut h2: u64 = 0x84222325cbf29ce4;
+        for b in raw.as_bytes() {
+            h1 ^= *b as u64;
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.wrapping_mul(0x100000001b3);
+            h2 ^= *b as u64;
+        }
+        if attempt > 0 {
+            h1 ^= attempt as u64;
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 ^= (attempt as u64).rotate_left(17);
+            h2 = h2.wrapping_mul(0x100000001b3);
+        }
+        format!("call_{h1:016x}{h2:016x}")
+    };
+
+    let mut map_id = |id: &str| -> String {
+        if !needs_norm(id) {
+            return id.to_string();
+        }
+        if let Some(existing) = mapping.get(id) {
+            return existing.clone();
+        }
+        let mut attempt = 0u32;
+        let mut candidate = hash_id(id, attempt);
+        while used.contains(&candidate) {
+            attempt += 1;
+            candidate = hash_id(id, attempt);
+        }
+        used.insert(candidate.clone());
+        mapping.insert(id.to_string(), candidate.clone());
+        candidate
+    };
+
+    for m in messages.iter_mut() {
+        if let Some(ref mut tcs) = m.tool_calls {
+            for tc in tcs.iter_mut() {
+                if needs_norm(&tc.id) {
+                    tc.id = map_id(&tc.id);
+                }
+            }
+        }
+        if let Some(ref mut id) = m.tool_call_id {
+            if needs_norm(id) {
+                *id = map_id(id);
+            }
+        }
+    }
 }
 
 pub type WorkspaceCall=std::sync::Arc<dyn Fn(String,Value)->std::pin::Pin<Box<dyn std::future::Future<Output=Result<Value>>+Send>>+Send+Sync>;
@@ -678,6 +822,7 @@ impl AgentRunner {
         let working_budget = context_window.saturating_sub(compaction_buffer);
 
         let mut history = self.load_history(&cfg.thread_id, working_budget).await?;
+        normalize_tool_call_ids(&mut history);
         // History is bounded and compacted. Keep the current request outside
         // the summary, in the user role, including its scope before a short retry.
         let requests = sqlx::query_scalar::<_, String>(
@@ -756,16 +901,11 @@ impl AgentRunner {
                 break;
             }
 
-            // OpenCode / Cowork Web parity: cache-friendly tool-output pruning.
-            // Protects the most recent 40K tokens (~160K chars) of tool outputs and
-            // only prunes when freeing at least 20K tokens (~80K chars) so KV prefix
-            // caching stays hot across multi-step tool loops.
-            prune_tool_outputs(&mut history, false);
-
-            // OpenCode V2 auto-compaction gate: if the request is approaching the
-            // model's context window (`context_window - reserve`), first prune
-            // aggressively, and if still over budget, compact older turns into a
-            // structured LLM checkpoint (with progressive shrink & digest fallback).
+            // OpenCode V2 auto-compaction gate: do NOT prune tool outputs mid-run
+            // (mutating earlier tool messages busts KV prefix cache and caps usable
+            // memory at ~60K even on 200K/1M models). Let history grow intact with
+            // hot prompt caching until `working_budget`, then compact cleanly into a
+            // structured LLM checkpoint + token-sized verbatim tail.
             if context_window > 0 {
                 let threshold = working_budget;
                 let tool_schema_tokens = estimate_tool_schema_tokens(
@@ -773,30 +913,25 @@ impl AgentRunner {
                 );
                 let est = estimate_history_tokens(&parts.stable_system, &history, tool_schema_tokens);
                 let effective = est.max(last_measured_input_tokens);
-                if effective >= threshold {
-                    prune_tool_outputs(&mut history, true);
-                    let est_after_prune =
-                        estimate_history_tokens(&parts.stable_system, &history, tool_schema_tokens);
-                    if est_after_prune >= threshold && history.len() > 6 {
-                        if let Some(comp_id) = self
-                            .compact_in_run(
-                                &cfg.thread_id,
-                                &primary_backend_snap,
-                                &mut history,
-                                working_budget,
-                                false,
-                            )
-                            .await
-                        {
-                            last_measured_input_tokens = 0;
-                            let _ = tx
-                                .send(AgentEvent::MessageUpdated {
-                                    thread_id: cfg.thread_id.clone(),
-                                    message_id: comp_id,
-                                    status: "sent".into(),
-                                })
-                                .await;
-                        }
+                if effective >= threshold && history.len() > 6 {
+                    if let Some(comp_id) = self
+                        .compact_in_run(
+                            &cfg.thread_id,
+                            &primary_backend_snap,
+                            &mut history,
+                            working_budget,
+                            false,
+                        )
+                        .await
+                    {
+                        last_measured_input_tokens = 0;
+                        let _ = tx
+                            .send(AgentEvent::MessageUpdated {
+                                thread_id: cfg.thread_id.clone(),
+                                message_id: comp_id,
+                                status: "sent".into(),
+                            })
+                            .await;
                     }
                 }
             }
@@ -2161,6 +2296,22 @@ impl AgentRunner {
                 } else {
                     (None, Some(out_str.chars().take(2000).collect::<String>()))
                 };
+                // The previous file contents are for local review, not the model context.
+                let mut model_output = output.clone();
+                if file_change {
+                    if let Some(obj) = model_output.as_object_mut() { obj.remove("diff"); }
+                }
+                let raw_model_str = model_output.to_string();
+                // OpenCode `tool-output.ts` parity: keep up to 50 KiB / 2,000 lines
+                // inline and spill larger outputs to `.vcore/tool-output/tool_<id>.txt`
+                // so the model can `read_file`/`grep` cut sections instead of losing them.
+                let model_str = truncate_and_spill_tool_output(
+                    &cfg.workspace_root,
+                    &raw_model_str,
+                    50 * 1024,
+                    2_000,
+                );
+
                 let status = if ok { "ok" } else { "error" };
                 let mut record = json!({
                     "id": tc.id,
@@ -2170,6 +2321,11 @@ impl AgentRunner {
                     "status": status,
                     "durationMs": tool_ms,
                     "resultChars": out_chars,
+                    // OpenCode `toLLMMessages` parity: persist the exact model-facing
+                    // tool output so subsequent turns and app restarts replay identical
+                    // assistant(tool_calls) + tool messages (preserving both context and
+                    // provider prompt cache hits).
+                    "modelOutput": model_str,
                 });
                 if let Some(v) = persisted_result {
                     record["result"] = v;
@@ -2209,21 +2365,6 @@ impl AgentRunner {
                     }
                 }
 
-                // The previous file contents are for local review, not the model context.
-                let mut model_output = output;
-                if file_change {
-                    if let Some(obj) = model_output.as_object_mut() { obj.remove("diff"); }
-                }
-                let raw_model_str = model_output.to_string();
-                // OpenCode `tool-output.ts` parity: keep up to 50 KiB / 2,000 lines
-                // inline and spill larger outputs to `.vcore/tool-output/tool_<id>.txt`
-                // so the model can `read_file`/`grep` cut sections instead of losing them.
-                let model_str = truncate_and_spill_tool_output(
-                    &cfg.workspace_root,
-                    &raw_model_str,
-                    50 * 1024,
-                    2_000,
-                );
                 history.push(ChatMessage::tool(tc.id, model_str));
             }
 
@@ -2352,70 +2493,80 @@ impl AgentRunner {
         };
         rows.reverse();
 
-        let mapped: Vec<ChatMessage> = rows
-            .into_iter()
-            .filter_map(
-                |(sender, mut content, reply_to_id, q_name, q_type, q_content, meta_raw, sender_name, tc_raw)| {
-                    if sender == "system" {
-                        if content.starts_with("[Compacted ") || content.starts_with("Conversation compacted.") {
-                            return Some(ChatMessage::user(content));
-                        }
-                        let meta: Value = meta_raw
-                            .as_deref()
-                            .and_then(|s| serde_json::from_str(s).ok())
-                            .unwrap_or(Value::Null);
-                        let is_bg = meta.get("kind").and_then(|v| v.as_str()) == Some("background_process")
-                            || (meta.get("kind").is_none()
-                                && sender_name.as_deref() == Some("Background process"));
-                        if is_bg {
-                            if let (Some(cb), Some(id)) = (&self.on_background, meta["processId"].as_str()) {
-                                cb(id.into(), "consumed".into());
-                            }
-                            return Some(ChatMessage::user(background_process_context(&content, &meta)));
-                        }
-                        return None;
+        let mut mapped: Vec<ChatMessage> = Vec::with_capacity(rows.len() * 2);
+        for (row_idx, (sender, mut content, reply_to_id, q_name, q_type, q_content, meta_raw, sender_name, tc_raw)) in
+            rows.into_iter().enumerate()
+        {
+            if sender == "system" {
+                if content.starts_with("[Compacted ") || content.starts_with("Conversation compacted.") {
+                    mapped.push(ChatMessage::user(content));
+                    continue;
+                }
+                let meta: Value = meta_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(Value::Null);
+                let is_bg = meta.get("kind").and_then(|v| v.as_str()) == Some("background_process")
+                    || (meta.get("kind").is_none()
+                        && sender_name.as_deref() == Some("Background process"));
+                if is_bg {
+                    if let (Some(cb), Some(id)) = (&self.on_background, meta["processId"].as_str()) {
+                        cb(id.into(), "consumed".into());
                     }
-                    if sender != "user" && sender != "assistant" {
-                        return None;
-                    }
-                    if sender == "user" && reply_to_id.is_some() {
-                        if let (Some(quoted), Some(quoted_type)) = (q_content, q_type) {
-                            content.push_str("\n\n");
-                            content.push_str(&build_reply_context_block(
-                                &quoted,
-                                q_name.as_deref(),
-                                Some(quoted_type.as_str()),
-                            ));
-                        }
-                    }
-                    // Cross-turn tool memory: attach a compact summary of tool
-                    // activity from persisted assistant turns so follow-up user
-                    // turns do not re-read/re-run completed work.
-                    if sender == "assistant" {
-                        if let Some(summary) = tc_raw.as_deref().and_then(summarize_persisted_tools) {
-                            if !content.is_empty() {
-                                content.push_str("\n\n");
-                            }
-                            content.push_str(&summary);
-                        }
-                        if content.trim().is_empty() {
-                            return None;
-                        }
-                    }
-                    Some(ChatMessage {
-                        role: sender,
+                    mapped.push(ChatMessage::user(background_process_context(&content, &meta)));
+                }
+                continue;
+            }
+            if sender != "user" && sender != "assistant" {
+                continue;
+            }
+            if sender == "user" && reply_to_id.is_some() {
+                if let (Some(quoted), Some(quoted_type)) = (q_content, q_type) {
+                    content.push_str("\n\n");
+                    content.push_str(&build_reply_context_block(
+                        &quoted,
+                        q_name.as_deref(),
+                        Some(quoted_type.as_str()),
+                    ));
+                }
+            }
+            // OpenCode `toLLMMessages` parity: replay persisted assistant tool calls
+            // as real `assistant(tool_calls)` + paired `tool(tool_call_id, output)`
+            // messages instead of collapsing them to a one-line summary. This keeps
+            // full cross-turn memory AND preserves provider prompt cache hits across
+            // turns and app restarts.
+            if sender == "assistant" {
+                if let Some((tc_refs, tool_msgs)) = tc_raw
+                    .as_deref()
+                    .and_then(|raw| replay_persisted_tool_calls(raw, row_idx))
+                {
+                    mapped.push(ChatMessage {
+                        role: "assistant".to_string(),
                         content,
                         tool_call_id: None,
-                        tool_calls: None,
+                        tool_calls: Some(tc_refs),
                         thinking_blocks: None,
-                    })
-                },
-            )
-            .collect();
+                    });
+                    mapped.extend(tool_msgs);
+                    continue;
+                }
+                if content.trim().is_empty() {
+                    continue;
+                }
+            }
+            mapped.push(ChatMessage {
+                role: sender,
+                content,
+                tool_call_id: None,
+                tool_calls: None,
+                thinking_blocks: None,
+            });
+        }
 
         // OpenCode parity: load history up to the model's token budget rather
         // than truncating at an arbitrary 80-message count. Always retain any
-        // leading compaction checkpoint summary.
+        // leading compaction checkpoint summary and never leave orphaned `tool`
+        // messages at the trim boundary.
         let mut msgs: Vec<ChatMessage> = mapped;
         let budget = working_budget_tokens.max(16_000);
         if msgs.len() > 2 {
@@ -2440,6 +2591,9 @@ impl AgentRunner {
                 }
                 used = used.saturating_add(t);
                 keep_from = i;
+            }
+            while keep_from < msgs.len() && msgs[keep_from].role == "tool" {
+                keep_from += 1;
             }
             if keep_from > start_idx {
                 let mut trimmed = Vec::with_capacity((msgs.len() - keep_from) + start_idx);
@@ -2488,7 +2642,7 @@ impl AgentRunner {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + 'a>> {
         Box::pin(async move {
             const MAX_SUBAGENT_DEPTH: u8 = 2;
-            const MAX_SUBAGENT_TURNS: usize = 12;
+            const MAX_SUBAGENT_TURNS: usize = 30;
             if depth > MAX_SUBAGENT_DEPTH {
                 return Err(anyhow!(
                     "Maximum subagent nesting depth ({MAX_SUBAGENT_DEPTH}) reached. Complete the work directly."
@@ -2497,7 +2651,7 @@ impl AgentRunner {
             let (task_id, mut sub_messages, continued) = if let Some(rid) = resume_session_id {
                 let existing = {
                     let store = subagent_session_store().lock().await;
-                    store.iter().find(|(id, _)| id == rid).map(|(_, m)| m.clone())
+                    store.iter().find(|e| e.id == rid).map(|e| e.messages.clone())
                 };
                 if let Some(mut msgs) = existing {
                     msgs.push(ChatMessage::user(prompt));
@@ -2508,6 +2662,24 @@ impl AgentRunner {
             } else {
                 (new_uuid_v7(), vec![ChatMessage::user(prompt)], false)
             };
+            {
+                let mut store = subagent_session_store().lock().await;
+                if let Some(pos) = store.iter().position(|e| e.id == task_id) {
+                    store[pos].running = true;
+                } else {
+                    store.push(SubagentSessionEntry {
+                        id: task_id.clone(),
+                        thread_id: parent_ctx.thread_id.clone(),
+                        agent: subagent_type.to_string(),
+                        description: description.to_string(),
+                        running: true,
+                        messages: Vec::new(),
+                    });
+                    if store.len() > 64 {
+                        store.remove(0);
+                    }
+                }
+            }
             let read_only_profile = matches!(
                 subagent_type.to_ascii_lowercase().as_str(),
                 "explore" | "plan" | "research" | "readonly"
@@ -2582,9 +2754,53 @@ impl AgentRunner {
 
             emit_sub_progress("starting", 0, None, &recent_steps, total_tools);
 
-            for turn in 0..MAX_SUBAGENT_TURNS {
+            // OpenCode V2 subagent context budget & compaction parity:
+            // resolve the subagent model's real window (catalog -> profile -> 200K)
+            // so long/resumed subagent sessions compact cleanly instead of crashing.
+            let sub_context_window: u64 =
+                vcore_core::catalog::model_defaults(&backend.provider_type, &backend.model_id)
+                    .context_window
+                    .filter(|&w| w > 0)
+                    .map(|w| w as u64)
+                    .or_else(|| {
+                        vcore_core::detect_model_profile(&backend.model_id)
+                            .filter(|p| p.context_window > 0)
+                            .map(|p| p.context_window as u64)
+                    })
+                    .unwrap_or(200_000);
+            let sub_output_reserve: u64 = backend
+                .max_tokens
+                .map(|m| (m as u64).min(32_000))
+                .unwrap_or(16_384)
+                .min(sub_context_window / 3);
+            let sub_reserve_floor =
+                ((sub_context_window as f64 * 0.15) as u64).max(16_000);
+            let sub_working_budget = sub_context_window
+                .saturating_sub(sub_reserve_floor.saturating_add(sub_output_reserve).min(sub_context_window / 2));
+            let sub_tool_schema_tokens = estimate_tool_schema_tokens(&sub_tools);
+            let mut sub_overflow_recovered = false;
+
+            let mut turn = 0usize;
+            while turn < MAX_SUBAGENT_TURNS {
                 if cancel.is_cancelled() {
+                    let mut store = subagent_session_store().lock().await;
+                    if let Some(e) = store.iter_mut().find(|e| e.id == task_id) {
+                        e.running = false;
+                    }
                     return Err(anyhow!("Subagent cancelled"));
+                }
+                normalize_tool_call_ids(&mut sub_messages);
+                let sub_est = estimate_history_tokens(&system_prompt, &sub_messages, sub_tool_schema_tokens);
+                if sub_working_budget > 0 && sub_est >= sub_working_budget && sub_messages.len() > 6 {
+                    let _ = self
+                        .compact_messages_in_memory(
+                            backend,
+                            &mut sub_messages,
+                            sub_working_budget,
+                            false,
+                            None,
+                        )
+                        .await;
                 }
                 turns = turn + 1;
                 emit_sub_progress("thinking", turns, None, &recent_steps, total_tools);
@@ -2600,7 +2816,7 @@ impl AgentRunner {
                     tools: sub_tools.clone(),
                     thinking_level: backend.thinking_level.clone(),
                     thinking_profile: backend.thinking_profile.clone(),
-                    max_tokens: backend.max_tokens.or(Some(4096)),
+                    max_tokens: backend.max_tokens.or(Some(16_384)),
                     temperature: backend.temperature,
                     top_p: backend.top_p,
                     seed: backend.seed,
@@ -2631,6 +2847,10 @@ impl AgentRunner {
                 while let Some(ev) = llm_rx.recv().await {
                     if cancel.is_cancelled() {
                         handle.abort();
+                        let mut store = subagent_session_store().lock().await;
+                        if let Some(e) = store.iter_mut().find(|e| e.id == task_id) {
+                            e.running = false;
+                        }
                         return Err(anyhow!("Subagent cancelled"));
                     }
                     match ev {
@@ -2657,8 +2877,31 @@ impl AgentRunner {
                 let _ = handle.await;
 
                 if let Some(err_msg) = stream_err {
+                    if matches!(classify_llm_error(&err_msg), LlmErrorKind::ContextOverflow)
+                        && !sub_overflow_recovered
+                        && sub_messages.len() > 4
+                    {
+                        sub_overflow_recovered = true;
+                        prune_tool_outputs(&mut sub_messages, true);
+                        let _ = self
+                            .compact_messages_in_memory(
+                                backend,
+                                &mut sub_messages,
+                                sub_working_budget,
+                                true,
+                                None,
+                            )
+                            .await;
+                        continue;
+                    }
+                    let mut store = subagent_session_store().lock().await;
+                    if let Some(e) = store.iter_mut().find(|e| e.id == task_id) {
+                        e.running = false;
+                    }
                     return Err(anyhow!("Subagent LLM error: {err_msg}"));
                 }
+                sub_overflow_recovered = false;
+                turn += 1;
 
                 for id in tool_order {
                     if let Some((name, raw)) = tool_bufs.remove(&id) {
@@ -2757,11 +3000,14 @@ impl AgentRunner {
                     }
                     emit_sub_progress("tool", turns, Some(&tc.name), &recent_steps, total_tools);
 
-                    let clipped = if out_str.len() > 24000 {
-                        format!("{}… [truncated]", &out_str[..24000])
-                    } else {
-                        out_str
-                    };
+                    // OpenCode `tool-output.ts` parity (50 KiB / 2,000 lines inline,
+                    // UTF-8 safe spill to `.vcore/tool-output/`).
+                    let clipped = truncate_and_spill_tool_output(
+                        &sub_ctx.workspace_root,
+                        &out_str,
+                        50 * 1024,
+                        2_000,
+                    );
                     sub_messages.push(ChatMessage::tool(tc.id, clipped));
                 }
             }
@@ -2771,10 +3017,17 @@ impl AgentRunner {
             }
             {
                 let mut store = subagent_session_store().lock().await;
-                if let Some(pos) = store.iter().position(|(id, _)| id == &task_id) {
+                if let Some(pos) = store.iter().position(|e| e.id == task_id) {
                     store.remove(pos);
                 }
-                store.push((task_id.clone(), sub_messages));
+                store.push(SubagentSessionEntry {
+                    id: task_id.clone(),
+                    thread_id: parent_ctx.thread_id.clone(),
+                    agent: subagent_type.to_string(),
+                    description: description.to_string(),
+                    running: false,
+                    messages: sub_messages,
+                });
                 if store.len() > 64 {
                     store.remove(0);
                 }
@@ -2799,20 +3052,21 @@ impl AgentRunner {
         })
     }
 
-    /// OpenCode V2 in-run structured LLM compaction:
+    /// OpenCode V2 in-memory structured LLM compaction (shared by main agent
+    /// and subagents):
     /// - Token-based verbatim tail (~22% of working budget, clamped 12k..48k tokens,
     ///   at least 4 messages, never splitting tool_calls from their tool results).
     /// - Summary output floor 16k..32k tokens (`SUMMARY_OUTPUT_FLOOR` parity).
-    /// - Progressive shrink `[1.0, 0.85, 0.70, 0.50, 0.35]` if compaction itself
-    ///   overflows, with deterministic digest fallback if all attempts fail.
-    async fn compact_in_run(
+    /// - Progressive shrink `[1.0, 0.85, 0.70, 0.50, 0.35]` + one-shot `NUDGE`
+    ///   retry if the model omits required headings, with digest fallback.
+    async fn compact_messages_in_memory(
         &self,
-        thread_id: &str,
         backend: &ResolvedBackend,
         history: &mut Vec<ChatMessage>,
         working_budget_tokens: u64,
         reactive_overflow: bool,
-    ) -> Option<String> {
+        subagents_block: Option<&str>,
+    ) -> Option<(usize, String)> {
         if history.len() <= 4 {
             return None;
         }
@@ -2861,6 +3115,7 @@ impl AgentRunner {
             .map(|m| m.clamp(16_384, 32_000))
             .unwrap_or(16_384);
         const SHRINK_STEPS: [f64; 5] = [1.0, 0.85, 0.70, 0.50, 0.35];
+        const NUDGE: &str = "The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template.";
         let total_chars = transcript.chars().count();
         let mut llm_summary: Option<String> = None;
         for &ratio in &SHRINK_STEPS {
@@ -2883,7 +3138,7 @@ impl AgentRunner {
                 api_key: backend.api_key.clone(),
                 model_id: backend.model_id.clone(),
                 system_prompt: "You are a precise technical summarizer. Return only the requested Markdown sections.".into(),
-                messages: vec![ChatMessage::user(prompt)],
+                messages: vec![ChatMessage::user(prompt.clone())],
                 tools: Vec::new(),
                 thinking_level: Some("off".into()),
                 thinking_profile: backend.thinking_profile.clone(),
@@ -2900,18 +3155,57 @@ impl AgentRunner {
                     llm_summary = Some(text.trim().to_string());
                     break;
                 }
-                Ok(_) => break,
+                Ok(bad_text) => {
+                    // OpenCode `compaction.ts` parity: one NUDGE retry when the
+                    // model omits the required Markdown section headings.
+                    let nudge_req = LlmRequest {
+                        provider_type: backend.provider_type.clone(),
+                        api_type: backend.api_type,
+                        base_url: backend.base_url.clone(),
+                        use_full_url: backend.use_full_url,
+                        api_key: backend.api_key.clone(),
+                        model_id: backend.model_id.clone(),
+                        system_prompt: "You are a precise technical summarizer. Return only the requested Markdown sections.".into(),
+                        messages: vec![
+                            ChatMessage::user(prompt),
+                            ChatMessage::assistant(bad_text, None, None),
+                            ChatMessage::user(NUDGE),
+                        ],
+                        tools: Vec::new(),
+                        thinking_level: Some("off".into()),
+                        thinking_profile: backend.thinking_profile.clone(),
+                        max_tokens: Some(summary_max_tokens),
+                        temperature: Some(0.1),
+                        top_p: None,
+                        seed: None,
+                        timeout_ms: Some(60_000),
+                        custom_headers: backend.custom_headers.clone(),
+                        prompt_cache_key: None,
+                    };
+                    if let Ok(retry_text) = self.llm.complete_text(nudge_req).await {
+                        if compaction_has_headings(&retry_text) {
+                            llm_summary = Some(retry_text.trim().to_string());
+                        }
+                    }
+                    break;
+                }
                 Err(_) => continue,
             }
         }
 
-        let body = llm_summary.unwrap_or_else(|| {
+        let mut body = llm_summary.unwrap_or_else(|| {
             if prev_summary.is_empty() {
                 fallback_digest
             } else {
                 format!("{prev_summary}\n{fallback_digest}")
             }
         });
+        if let Some(sub_block) = subagents_block {
+            if !sub_block.is_empty() {
+                body.push_str("\n\n");
+                body.push_str(sub_block);
+            }
+        }
         let summary_text = format!(
             "[Compacted {compact_n} earlier messages automatically{}]\n{body}",
             if reactive_overflow { " after context overflow" } else { " to stay within context window" }
@@ -2920,6 +3214,27 @@ impl AgentRunner {
         *history = Vec::with_capacity(tail.len() + 1);
         history.push(ChatMessage::user(summary_text.clone()));
         history.extend(tail);
+        Some((compact_n, summary_text))
+    }
+
+    async fn compact_in_run(
+        &self,
+        thread_id: &str,
+        backend: &ResolvedBackend,
+        history: &mut Vec<ChatMessage>,
+        working_budget_tokens: u64,
+        reactive_overflow: bool,
+    ) -> Option<String> {
+        let subagents_block = format_subagents_checkpoint_block(thread_id).await;
+        let (compact_n, summary_text) = self
+            .compact_messages_in_memory(
+                backend,
+                history,
+                working_budget_tokens,
+                reactive_overflow,
+                subagents_block.as_deref(),
+            )
+            .await?;
 
         let comp_now = Utc::now().to_rfc3339();
         let comp_id = new_uuid_v7();
@@ -3064,17 +3379,17 @@ fn build_compaction_prompt(prev_summary: &str, transcript: &str) -> String {
     let mut out = String::new();
     if prev_summary.is_empty() {
         out.push_str(
-            "Summarize the conversation below into a structured checkpoint for another agent to resume work.\n\n",
+            "You MUST summarize the conversation below into a structured summary that will be given to another agent to resume the work.\n\n",
         );
     } else {
         out.push_str(
-            "Update the existing checkpoint with the newer conversation below into one consolidated summary. Newer history takes precedence.\n\n## Existing Checkpoint\n",
+            "Update the existing checkpoint with the newer conversation below into one consolidated summary. Newer history always takes precedence: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved work.\n\n## Existing Checkpoint\n",
         );
         out.push_str(prev_summary);
         out.push_str("\n\n");
     }
     out.push_str(
-        "Use these Markdown headings (omit non-applicable sections, use terse single-line bullets, preserve exact file paths, symbols, commands, and errors):\n\
+        "Use these Markdown headings (omit non-applicable sections):\n\
          ## Objective\n\
          ## Requirements\n\
          ## Decisions\n\
@@ -3085,6 +3400,13 @@ fn build_compaction_prompt(prev_summary: &str, transcript: &str) -> String {
          ## Next Move\n\
          ## Relevant Files\n\
          ## Important Context\n\n\
+         Rules:\n\
+         - Keep each section concise. Use terse, single-line bullets, not prose paragraphs or nested lists.\n\
+         - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.\n\
+         - Carry forward only unanswered user questions or pending requests (preserve exact wording).\n\
+         - Preserve workflow state (uncommitted, committed, pushed, under review, or merged).\n\
+         - Do not mention the summary process or that context was compacted.\n\
+         - Do not continue the task or call tools. Return only the structured summary.\n\n\
          ## Conversation\n",
     );
     out.push_str(transcript);
@@ -3104,48 +3426,80 @@ fn compaction_has_headings(text: &str) -> bool {
     text.lines().any(|l| HEADINGS.contains(&l.trim()))
 }
 
-/// Concise summary of persisted tool calls from an earlier assistant message so
-/// follow-up user turns retain cross-turn memory without bloating context.
-fn summarize_persisted_tools(raw_json: &str) -> Option<String> {
+/// Reconstruct exact `assistant(tool_calls)` + `tool(id, output)` messages from
+/// a persisted `cowork_messages.tool_calls_json` array (OpenCode `toLLMMessages`
+/// parity). Prefers `modelOutput` (the exact truncated/spilled output sent during
+/// the live run), falling back to `result` / `resultPreview` for older rows.
+fn replay_persisted_tool_calls(
+    raw_json: &str,
+    row_idx: usize,
+) -> Option<(Vec<ToolCallRef>, Vec<ChatMessage>)> {
     let arr = serde_json::from_str::<Value>(raw_json).ok()?;
     let calls = arr.as_array()?;
     if calls.is_empty() {
         return None;
     }
-    let mut lines: Vec<String> = Vec::new();
-    for tc in calls.iter().take(12) {
-        let name = tc.get("name").and_then(Value::as_str).unwrap_or("tool");
-        let status = tc.get("status").and_then(Value::as_str).unwrap_or("ok");
-        let args = tc.get("args").or_else(|| tc.get("arguments"));
-        let target = args
-            .and_then(|a| {
-                a.get("path")
-                    .or_else(|| a.get("command"))
-                    .or_else(|| a.get("pattern"))
-                    .or_else(|| a.get("query"))
-                    .or_else(|| a.get("url"))
-                    .and_then(Value::as_str)
-            })
-            .map(|s| s.chars().take(100).collect::<String>())
-            .unwrap_or_default();
-        let err = tc
-            .pointer("/result/error")
+
+    let mut tc_refs: Vec<ToolCallRef> = Vec::with_capacity(calls.len());
+    let mut tool_msgs: Vec<ChatMessage> = Vec::with_capacity(calls.len());
+
+    for (idx, tc) in calls.iter().enumerate() {
+        let name = tc
+            .get("name")
             .and_then(Value::as_str)
-            .map(|e| format!(" error={}", e.chars().take(100).collect::<String>()))
-            .unwrap_or_default();
-        if target.is_empty() {
-            lines.push(format!("- {name} [{status}]{err}"));
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("tool")
+            .to_string();
+        let id = tc
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("call_hist_{row_idx}_{idx}"));
+        let arguments = tc
+            .get("arguments")
+            .or_else(|| tc.get("args"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let status = tc.get("status").and_then(Value::as_str).unwrap_or("ok");
+
+        let output_str = if let Some(s) = tc.get("modelOutput").and_then(Value::as_str) {
+            s.to_string()
+        } else if let Some(res) = tc.get("result") {
+            let mut val = res.clone();
+            if matches!(
+                name.as_str(),
+                "apply_patch" | "edit" | "write_file" | "delete_file"
+            ) {
+                if let Some(obj) = val.as_object_mut() {
+                    obj.remove("diff");
+                }
+            }
+            val.to_string()
+        } else if let Some(prev) = tc.get("resultPreview").and_then(Value::as_str) {
+            prev.to_string()
+        } else if status == "running" {
+            json!({ "status": "interrupted", "note": "Tool execution did not complete." })
+                .to_string()
         } else {
-            lines.push(format!("- {name}({target}) [{status}]{err}"));
-        }
+            json!({ "status": status }).to_string()
+        };
+
+        tc_refs.push(ToolCallRef {
+            id: id.clone(),
+            name,
+            arguments,
+        });
+        tool_msgs.push(ChatMessage::tool(id, output_str));
     }
-    if calls.len() > 12 {
-        lines.push(format!("- ...and {} more tool calls", calls.len() - 12));
+
+    if tc_refs.is_empty() {
+        None
+    } else {
+        Some((tc_refs, tool_msgs))
     }
-    Some(format!(
-        "<prior_tool_activity>\n{}\n</prior_tool_activity>",
-        lines.join("\n")
-    ))
 }
 
 /// OpenCode / Cowork Web parity tool-output pruning.
@@ -3430,5 +3784,84 @@ mod background_regression {
         assert!(history[0].content.contains("jangan implement"));
         assert_eq!(history[0].role, "user");
         assert!(history[1].content.contains("lanjut"));
+    }
+
+    #[test]
+    fn replay_persisted_tool_calls_preserves_model_output_and_legacy_preview() {
+        let raw = json!([
+            {
+                "id": "call_1",
+                "name": "read_file",
+                "arguments": { "path": "big.txt" },
+                "status": "ok",
+                "modelOutput": "{\"content\":\"full-40kb-model-output\"}",
+                "resultPreview": "short-preview"
+            },
+            {
+                "id": "call_2",
+                "name": "edit",
+                "args": { "path": "a.rs" },
+                "status": "ok",
+                "result": { "ok": true, "diff": "huge-diff-for-ui-only" }
+            },
+            {
+                "id": "call_3",
+                "name": "read_file",
+                "args": { "path": "legacy.txt" },
+                "status": "ok",
+                "resultPreview": "legacy-2k-preview"
+            }
+        ])
+        .to_string();
+
+        let (refs, msgs) = replay_persisted_tool_calls(&raw, 0).expect("should replay");
+        assert_eq!(refs.len(), 3);
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(refs[0].id, "call_1");
+        assert_eq!(msgs[0].role, "tool");
+        assert_eq!(msgs[0].tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(msgs[0].content, "{\"content\":\"full-40kb-model-output\"}");
+
+        // edit strips UI-only diff when falling back to `result`
+        assert_eq!(msgs[1].tool_call_id.as_deref(), Some("call_2"));
+        assert!(!msgs[1].content.contains("huge-diff-for-ui-only"));
+        assert!(msgs[1].content.contains("\"ok\":true"));
+
+        // legacy row falls back to resultPreview
+        assert_eq!(msgs[2].tool_call_id.as_deref(), Some("call_3"));
+        assert_eq!(msgs[2].content, "legacy-2k-preview");
+    }
+
+    #[test]
+    fn normalize_tool_call_ids_shortens_oversized_ids_and_preserves_pairing() {
+        let long_id = "call_very_long_gemini_thought_signature_id_exceeding_40_characters_total";
+        let mut msgs = vec![
+            ChatMessage::assistant(
+                String::new(),
+                Some(vec![
+                    ToolCallRef {
+                        id: "call_short_ok".into(),
+                        name: "read_file".into(),
+                        arguments: json!({}),
+                    },
+                    ToolCallRef {
+                        id: long_id.into(),
+                        name: "read_file".into(),
+                        arguments: json!({}),
+                    },
+                ]),
+                None,
+            ),
+            ChatMessage::tool("call_short_ok", "ok1"),
+            ChatMessage::tool(long_id, "ok2"),
+        ];
+
+        normalize_tool_call_ids(&mut msgs);
+        let tcs = msgs[0].tool_calls.as_ref().unwrap();
+        assert_eq!(tcs[0].id, "call_short_ok");
+        assert!(tcs[1].id.len() <= 40);
+        assert!(tcs[1].id.starts_with("call_"));
+        assert_eq!(msgs[1].tool_call_id.as_deref(), Some("call_short_ok"));
+        assert_eq!(msgs[2].tool_call_id.as_deref(), Some(tcs[1].id.as_str()));
     }
 }
