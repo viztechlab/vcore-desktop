@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {ArcadeLibrary} from './ArcadeLibrary';
 import {
   Battery,
@@ -79,23 +80,23 @@ const titles: Record<string, string> = {
 function store<T>(table: 'games' | 'saves', op: (s: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
     const request = indexedDB.open('vcore-gaming', 1);
-    request.onupgradeneeded = () => {
+    request.addEventListener('upgradeneeded', () => {
       for (const name of ['games', 'saves']) request.result.createObjectStore(name);
-    };
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
+    });
+    request.addEventListener('error', () => reject(request.error));
+    request.addEventListener('success', () => {
       const db = request.result;
       const tx = db.transaction(table, 'readwrite');
       const res = op(tx.objectStore(table));
-      tx.oncomplete = () => {
+      tx.addEventListener('complete', () => {
         db.close();
         resolve(res.result);
-      };
-      tx.onabort = () => {
+      });
+      tx.addEventListener('abort', () => {
         db.close();
         reject(tx.error);
-      };
-    };
+      });
+    });
   });
 }
 const ports=[[497,545],[725,545],[949,545],[1176,545],[459,731],[715,731],[959,731],[1213,731]];
@@ -129,9 +130,8 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
   const [scenePan,setScenePan]=useState({x:0,y:0});
   const [sceneDragging,setSceneDragging]=useState(false);
   const sceneZoomRef=useRef(1);
-  const scenePanRef=useRef({x:0,y:0});
+  const scenePanRef = useCommittedRef(scenePan);
   sceneZoomRef.current=sceneZoom;
-  scenePanRef.current=scenePan;
   const sceneDragRef=useRef<{id:number;sx:number;sy:number;px:number;py:number;moved:boolean}|null>(null);
   const sceneTouchesRef=useRef<Map<number,{x:number;y:number}>>(new Map());
   const scenePinchRef=useRef<{startDist:number;startZoom:number;worldX:number;worldY:number}|null>(null);
@@ -202,7 +202,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     };
     scene.addEventListener('wheel',onWheel,{passive:false});
     return ()=>scene.removeEventListener('wheel',onWheel);
-  },[]);
+  },[scenePanRef]);
   useEffect(()=>{
     if(!active)return;
     const onKey=(e:KeyboardEvent)=>{
@@ -261,8 +261,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
   const [batteryOn,setBatteryOn]=useState(()=>localStorage.getItem('vcore.arcade.battery')!=='off');
   const [batteryStatus,syncStatus]=useState('');
   const [conflict,ask]=useState<Conflict>();
-  const autoSync=useRef(batteryOn);
-  autoSync.current=batteryOn;
+  const autoSync = useCommittedRef(batteryOn);
   const opening=useRef(0);
   const conflictRef=useRef<Conflict|undefined>(undefined);
   const importRef = useRef<HTMLInputElement>(null);
@@ -577,7 +576,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     });
     const script = doc.createElement('script');
     script.src = new URL('/emulatorjs/data/loader.js', location.href).href;
-    script.onerror = () => fail('Cannot load the local emulator runtime.');
+    script.addEventListener('error', () => fail('Cannot load the local emulator runtime.'));
     doc.body.appendChild(script);
     function press(e: Event) {
       const [p, k, down] = (e as CustomEvent).detail;
@@ -662,23 +661,23 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     const legacyId = current.key + '#' + slot;
     try {
       if (load) {
-        let state = await store<Uint8Array>('saves', (s) => s.get(id));
-        if (!state) state = await store<Uint8Array>('saves', (s) => s.get(legacyId));
-        if (!state) {
+        let savedBytes = await store<Uint8Array>('saves', (s) => s.get(id));
+        if (!savedBytes) savedBytes = await store<Uint8Array>('saves', (s) => s.get(legacyId));
+        if (!savedBytes) {
           const remote = await listUserStates(addr, activeGameId);
           const hit = remote.states.find((r) => r.slot === slot);
           if (hit) {
             const loaded = await loadUserState(addr, hit.id);
-            state = loaded.bytes;
+            savedBytes = loaded.bytes;
           }
         }
-        if (!state) throw Error('Empty save slot');
-        manager.current.loadState(state);
+        if (!savedBytes) throw Error('Empty save slot');
+        manager.current.loadState(savedBytes);
         fail('Loaded slot '+slot);
       } else {
-        const state = manager.current.getState().slice();
-        await store('saves', (s) => s.put(state, id));
-        if (state.length > 0 && state.length <= 32 * 1024 * 1024) {
+        const stateBytes = manager.current.getState().slice();
+        await store('saves', (s) => s.put(stateBytes, id));
+        if (stateBytes.length > 0 && stateBytes.length <= 32 * 1024 * 1024) {
           await saveUserState(addr, {
             game: activeGameId,
             core: current.core,
@@ -686,7 +685,7 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
             title,
             slot,
             label: 'Slot ' + slot,
-            bytes: state,
+            bytes: stateBytes,
             thumb: captureCanvasThumb(),
           });
           await listSaves().catch(() => {});

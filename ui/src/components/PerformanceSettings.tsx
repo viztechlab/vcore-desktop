@@ -3,11 +3,12 @@ import { changePerformance, releaseCaches, usePerformance, type Mode } from '../
 import { perfNative, isTauriDesktop } from '../lib/tauri';
 import { Combobox } from './ui/Combobox';
 
+const mib = (n: number) => (n / 1048576).toFixed(1) + ' MiB';
+
 export function PerformanceSettings() {
   const p = usePerformance();
   const [rows, setRows] = useState<Awaited<ReturnType<typeof perfNative.report>>>(null);
   const [status, setStatus] = useState('');
-  const mib = (n: number) => (n / 1048576).toFixed(1) + ' MiB';
   async function measure() {
     try {
       setRows(await perfNative.report());

@@ -166,7 +166,6 @@ export function BrowserPanel(props: BrowserPanelProps) {
 }
 
 function InternalBrowserPanel({
-  threadId,
   serverOnline,
   lane,
   onLaneChange,
@@ -246,6 +245,14 @@ function InternalBrowserPanel({
     if (activeTab) setUrlInput(activeTab.url === 'about:blank' ? '' : activeTab.url);
   }, [activeTabId]);
 
+  const recordHistory = (url: string, title?: string) => {
+    if (!url || url === 'about:blank') return;
+    setHistory((prev) => {
+      const filtered = prev.filter((h) => h.url !== url);
+      return [{ url, title: title || hostLabel(url), visitedAt: Date.now() }, ...filtered].slice(0, 60);
+    });
+  };
+
   useEffect(() => {
     if (!externalOpenRequest?.url) return;
     const clean = normalizeUrl(externalOpenRequest.url);
@@ -263,14 +270,6 @@ function InternalBrowserPanel({
     recordHistory(clean, title);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalOpenRequest?.nonce]);
-
-  const recordHistory = (url: string, title?: string) => {
-    if (!url || url === 'about:blank') return;
-    setHistory((prev) => {
-      const filtered = prev.filter((h) => h.url !== url);
-      return [{ url, title: title || hostLabel(url), visitedAt: Date.now() }, ...filtered].slice(0, 60);
-    });
-  };
 
   // Poll live URL from the native WebView2 child window so clicking links updates the address bar.
   useEffect(() => {
@@ -562,12 +561,12 @@ function InternalBrowserPanel({
     ws.binaryType = 'blob';
     cdpWsRef.current = ws;
 
-    ws.onopen = () => {
+    ws.addEventListener('open', () => {
       if (closed) return;
       setCdpConnected(true);
-    };
+    });
 
-    ws.onmessage = async (ev) => {
+    ws.addEventListener('message', async (ev) => {
       if (closed) return;
       if (ev.data instanceof Blob) {
         const canvas = cdpCanvasRef.current;
@@ -614,20 +613,20 @@ function InternalBrowserPanel({
           // ignore malformed control frame
         }
       }
-    };
+    });
 
-    ws.onerror = () => {
+    ws.addEventListener('error', () => {
       if (closed) return;
       setCdpConnecting(false);
       setCdpConnected(false);
       setCdpError('Host browser live stream disconnected.');
-    };
+    });
 
-    ws.onclose = () => {
+    ws.addEventListener('close', () => {
       if (closed) return;
       setCdpConnected(false);
       setCdpConnecting(false);
-    };
+    });
 
     return () => {
       closed = true;

@@ -227,14 +227,12 @@ export function AudioSettings() {
       });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
-      audio.onended = () => {
+      const finishPreview = () => {
         URL.revokeObjectURL(url);
         setPreviewingPackId((cur) => (cur === pack.id ? null : cur));
       };
-      audio.onerror = () => {
-        URL.revokeObjectURL(url);
-        setPreviewingPackId((cur) => (cur === pack.id ? null : cur));
-      };
+      audio.addEventListener('ended', finishPreview);
+      audio.addEventListener('error', finishPreview);
       await audio.play();
     } catch (e) {
       setPreviewingPackId(null);

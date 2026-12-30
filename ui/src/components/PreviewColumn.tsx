@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { usePerformance } from '../lib/performance-mode';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
@@ -26,7 +27,7 @@ import { Columns2, Timer } from 'lucide-react';
 import { getApiBase, vcoreApi } from '../lib/api';
 import { saveApiDownload, saveBlobDownload } from '../lib/downloads';
 import { openPreviewPopout, type PreviewTargetData } from '../lib/preview-popout';
-import { api, copyToClipboard } from './explorer-support';
+import { copyToClipboard } from './explorer-support';
 import { Markdown } from './ChatMarkdown';
 import { ChangeView } from './ChangeView';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -106,8 +107,7 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
     );
     setActive(id);
   }
-  const onOpenPathsRef = useRef(onOpenPathsChange);
-  onOpenPathsRef.current = onOpenPathsChange;
+  const onOpenPathsRef = useCommittedRef(onOpenPathsChange);
   useEffect(() => {
     const cb = onOpenPathsRef.current;
     if (!cb) return;
@@ -115,7 +115,7 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
       new Set(tabs.filter((tab) => tab.target.kind === 'file').map((tab) => tab.target.path)),
     );
     cb(paths);
-  }, [tabs]);
+  }, [onOpenPathsRef, tabs]);
   useEffect(() => {
     if (target) open(target);
   }, [target]);

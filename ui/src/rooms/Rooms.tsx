@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -1073,7 +1074,7 @@ export function Rooms({
             cursor: 'pointer',
           };
           const item = (
-            label: string,
+            actionLabel: string,
             icon: import('react').ReactNode,
             action: () => void,
             danger = false,
@@ -1090,7 +1091,7 @@ export function Rooms({
               style={{ ...itemStyle, color: danger ? 'var(--error)' : 'var(--text)' }}
             >
               {icon}
-              <span>{label}</span>
+              <span>{actionLabel}</span>
             </button>
           );
           return createPortal(
@@ -1181,19 +1182,17 @@ function Room({
     return () => clearTimeout(timeout);
   }, [tab, info?.lastPost, info?.posts.at(-1)?.[2]]);
   const resizeRef = useRef<{ startX: number; startW: number } | null>(null),
-    panelWidthRef = useRef(panelWidth);
-  panelWidthRef.current = panelWidth;
+    panelWidthRef = useCommittedRef(panelWidth);
   // Keep the last opened panel mounted while the spring collapses the pane so
   // its content stays visible during the close animation (instead of blanking).
-  const knownPanelRef = useRef<Exclude<Panel, null>>('Chat');
-  if (panel) knownPanelRef.current = panel;
-  const shownPanel = panel ?? knownPanelRef.current;
+  const [lastPanel, setLastPanel] = useState<Exclude<Panel, null>>('Chat');
+  if (panel && panel !== lastPanel) setLastPanel(panel);
+  const shownPanel = panel ?? lastPanel;
   const media = useRef<MediaHandle>(null),
     movement = useRef<object>({}),
-    latest = useRef({ tab, sharing }),
+    latest = useCommittedRef({ tab, sharing }),
     seq = useRef(0),
     cache = useRef<Info | undefined>(undefined);
-  latest.current = { tab, sharing };
   const addr = useMemo(() => ({ via: row.via, room: row.id }), [row]);
   const misses=useRef(0);
   const poll = useCallback(async () => {
@@ -1218,7 +1217,7 @@ function Room({
       if(cache.current?.state.game && /failed to fetch|networkerror|timed? ?out|connection reset/i.test(String(e)) && ++misses.current<4)return;
       disconnect(String(e));
     }
-  }, [addr]);
+  }, [latest, addr]);
   useEffect(() => {
     let live = true,
       timer: number;
@@ -1304,7 +1303,7 @@ function Room({
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
     };
-  }, []);
+  }, [panelWidthRef]);
   if (!info || offline)
     return (
       <div className="rs rs-stack">
@@ -1399,9 +1398,9 @@ function Room({
               });
             if (mentionedBots.length > 0) {
               const results = await Promise.all(
-                mentionedBots.map((bot, idx) =>
+                mentionedBots.map((mentionedBot, idx) =>
                   act('ask', {
-                    code: bot.id,
+                    code: mentionedBot.id,
                     text,
                     mode: opts?.mode,
                     permissionMode: opts?.permissionMode,
@@ -1522,9 +1521,9 @@ function Room({
                   setResident({ kind: 'room' });
                   return;
                 }
-                const bot = info.assistants.find((b) => b.id === id);
-                if (bot) {
-                  setResident({ kind: 'assistant', id: bot.id, code: bot.code });
+                const selectedBot = info.assistants.find((b) => b.id === id);
+                if (selectedBot) {
+                  setResident({ kind: 'assistant', id: selectedBot.id, code: selectedBot.code });
                 } else {
                   setResident({ kind: 'user', id });
                 }
@@ -1770,11 +1769,11 @@ function Chat({
             <MessageSquare /> Start the conversation
           </div>
         )}
-        {info.posts.map(([author, text, at], i) => (
+        {info.posts.map(([author, postText, at], i) => (
           <div key={at + i} className="rs-post">
             <strong>{author}</strong>{' '}
             <small>{new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
-            <p>{text}</p>
+            <p>{postText}</p>
           </div>
         ))}
       </div>

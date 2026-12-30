@@ -269,7 +269,7 @@ function playersText(entry: Entry): string | null {
 function splitGenres(raw?: string | null): string[] {
   if (!raw) return [];
   return raw
-    .split(/[\/,]/)
+    .split(/[/,]/)
     .map((s) => s.trim())
     .filter(Boolean);
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import { useCommittedRef } from "../lib/use-committed-ref";
+import React, { useEffect } from "react";
 
 /**
  * Keyboard navigation for dialog action buttons (Windows parity):
@@ -17,10 +18,7 @@ export function useDialogKeyboardNav(
     opts?: { defaultIndex?: number; active?: boolean; initialFocusDelay?: number }
 ) {
     const { defaultIndex = -1, active = true, initialFocusDelay = 200 } = opts ?? {};
-    const refsRef = useRef(refs);
-    refsRef.current = refs;
-    const optsRef = useRef({ defaultIndex, initialFocusDelay });
-    optsRef.current = { defaultIndex, initialFocusDelay };
+    const refsRef = useCommittedRef(refs);
 
     useEffect(() => {
         if (!active) return;
@@ -35,7 +33,7 @@ export function useDialogKeyboardNav(
         };
         // Delay the initial focus until the dialog entry animation finishes -
         // focusing mid-animation makes the focus ring paint/flash inconsistently.
-        const timer = setTimeout(focusStart, optsRef.current.initialFocusDelay);
+        const timer = setTimeout(focusStart, initialFocusDelay);
         const onKey = (e: KeyboardEvent) => {
             const cur = list();
             if (!cur.length) return;
@@ -56,6 +54,5 @@ export function useDialogKeyboardNav(
             clearTimeout(timer);
             document.removeEventListener('keydown', onKey);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active, defaultIndex]);
+    }, [active, defaultIndex, initialFocusDelay, refsRef]);
 }

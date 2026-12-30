@@ -1,3 +1,4 @@
+import { lastPathSegment } from '../lib/path-segment';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../lib/ui-state';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -279,13 +280,33 @@ function MenuItem({
   );
 }
 
+const EMPTY_STREAMING_THREADS: Record<string, boolean> = {};
+const EMPTY_WAITING_THREADS: Record<string, boolean> = {};
+const EMPTY_ROOMS: SidebarRoom[] = [];
+
+function isPinned(t: ThreadDto): boolean {
+  return Boolean((t.settingsJson as Record<string, unknown> | undefined)?.pinned);
+}
+
+function isArchived(t: ThreadDto): boolean {
+  return Boolean((t.settingsJson as Record<string, unknown> | undefined)?.archived);
+}
+
+function kindOf(t: ThreadDto): ThreadKind {
+  const raw = (t.threadType || 'ai').toLowerCase();
+  if (raw === 'space') return 'space';
+  if (raw === 'team' || raw === 'channel') return 'team';
+  if (raw === 'dm' || raw === 'direct') return 'direct';
+  return 'ai';
+}
+
 export function SessionSidebar({
   width,
   threads,
   activeThreadId,
   chatActive = true,
-  streamingThreads = {},
-  waitingThreads = {},
+  streamingThreads = EMPTY_STREAMING_THREADS,
+  waitingThreads = EMPTY_WAITING_THREADS,
   unreadThreadIds,
   onMarkThreadRead,
   onMarkThreadUnread,
@@ -293,15 +314,11 @@ export function SessionSidebar({
   assistants,
   projects,
   currentUser,
-  modeStatus,
-  serverOnline,
   canGoBack,
   canGoForward,
   onGoBack,
   onGoForward,
   onToggleSidebar,
-  onHeaderMouseDown,
-  onHeaderDoubleClick,
   onSelectThread,
   onNewThread,
   onNewDirect,
@@ -319,7 +336,7 @@ export function SessionSidebar({
   onEditTeam,
   onCreateScheduleTask,
   onOpenGeneral,
-  rooms = [],
+  rooms = EMPTY_ROOMS,
   activeRoomId = null,
   onOpenRoom,
   onOpenRoomsList,
@@ -344,7 +361,6 @@ export function SessionSidebar({
   myPresence,
   onSetPresenceStatus,
   onSaveStatusMessage,
-  onStartResize,
 }: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -446,8 +462,8 @@ export function SessionSidebar({
       const footer = footerRef.current;
       if (!footer) return;
       const rect = footer.getBoundingClientRect();
-      const width = Math.min(280, window.innerWidth - 16);
-      const left = Math.max(8, Math.min(rect.left + 8, window.innerWidth - width - 8));
+      const popoverWidth = Math.min(280, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left + 8, window.innerWidth - popoverWidth - 8));
       const bottom = Math.max(8, window.innerHeight - rect.top + 8);
       setProfilePopupPos((prev) =>
         prev && prev.left === left && prev.bottom === bottom ? prev : { left, bottom }
@@ -516,22 +532,6 @@ export function SessionSidebar({
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
-  function kindOf(t: ThreadDto): ThreadKind {
-    const raw = (t.threadType || 'ai').toLowerCase();
-    if (raw === 'space') return 'space';
-    if (raw === 'team' || raw === 'channel') return 'team';
-    if (raw === 'dm' || raw === 'direct') return 'direct';
-    return 'ai';
-  }
-
-  function isArchived(t: ThreadDto): boolean {
-    return Boolean((t.settingsJson as Record<string, unknown> | undefined)?.archived);
-  }
-
-  function isPinned(t: ThreadDto): boolean {
-    return Boolean((t.settingsJson as Record<string, unknown> | undefined)?.pinned);
-  }
-
   function projectIdOf(t: ThreadDto): string | null {
     if (isPinned(t) || isArchived(t)) return null;
     const pid = (t.settingsJson as Record<string, unknown> | undefined)?.projectId;
@@ -592,7 +592,7 @@ export function SessionSidebar({
   }, [projects, projectQuery]);
 
   const submenuPositionFor = useCallback(
-    (width: number): {
+    (menuWidth: number): {
       left: number;
       width: number;
       maxHeight: number;
@@ -601,17 +601,17 @@ export function SessionSidebar({
     } | null => {
       if (!menuAnchor) return null;
       const preferredLeft = menuAnchor.left + menuAnchor.width + 6;
-      const flip = preferredLeft + width > window.innerWidth - 6;
+      const flip = preferredLeft + menuWidth > window.innerWidth - 6;
       const left = Math.max(
         6,
-        Math.min(flip ? menuAnchor.left - width - 6 : preferredLeft, window.innerWidth - width - 6),
+        Math.min(flip ? menuAnchor.left - menuWidth - 6 : preferredLeft, window.innerWidth - menuWidth - 6),
       );
       const available = menuAnchor.top !== undefined
         ? window.innerHeight - menuAnchor.top - 12
         : window.innerHeight - (menuAnchor.bottom ?? 12) - 12;
       return {
         left,
-        width,
+        width: menuWidth,
         ...(menuAnchor.top !== undefined ? { top: menuAnchor.top } : { bottom: menuAnchor.bottom }),
         maxHeight: Math.max(180, Math.min(340, available)),
       };
@@ -737,14 +737,14 @@ export function SessionSidebar({
   function showThreadMenu(
     t: ThreadDto,
     anchor: { left: number; top?: number; bottom?: number },
-    width = 208,
+    menuWidth = 208,
   ) {
     setRoomMenu(null);
     setProjectSubmenuOpen(false);
     setCopySubmenuOpen(false);
     setProjectQuery('');
     setCopiedField(null);
-    setMenuAnchor({ ...anchor, width });
+    setMenuAnchor({ ...anchor, width: menuWidth });
     setMenuThreadId(t.id);
   }
 
@@ -761,9 +761,9 @@ export function SessionSidebar({
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    const width = 190;
+    const menuWidth = 190;
     const height = roomMenuHeight(room);
-    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const top =
       rect.bottom + 4 + height <= window.innerHeight - 8
         ? rect.bottom + 4
@@ -777,9 +777,9 @@ export function SessionSidebar({
     if (!roomMenuCapabilities(room).any) return;
     e.preventDefault();
     e.stopPropagation();
-    const width = 190;
+    const menuWidth = 190;
     const height = roomMenuHeight(room);
-    const left = Math.max(8, Math.min(e.clientX, window.innerWidth - width - 8));
+    const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
     const top =
       e.clientY + height <= window.innerHeight - 8
         ? e.clientY
@@ -2031,7 +2031,7 @@ export function SessionSidebar({
                 for (const t of liveAll) {
                   const rawWs = String(t.workspaceKey || (t.settingsJson as any)?.workspace || '').trim();
                   const label = rawWs
-                    ? rawWs.replace(/\\/g, '/').split('/').filter(Boolean).pop() || rawWs
+                    ? lastPathSegment(rawWs.replace(/\\/g, '/')) || rawWs
                     : 'Default workspace';
                   const list = byWs.get(label) ?? [];
                   list.push(t);

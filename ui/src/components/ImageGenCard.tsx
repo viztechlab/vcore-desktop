@@ -66,7 +66,8 @@ export function ImageGenCard({ tool }: { tool: UiToolCall }) {
       ? tool.startedAt
       : argsStartedAt;
 
-  const startedRef = useRef(startedAt ?? Date.now());
+  const [mountedAt] = useState(Date.now);
+  const startedRef = useRef(startedAt ?? mountedAt);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [shown, setShown] = useState(() => {
     const elapsed = startedAt ? Math.max(0, (Date.now() - startedAt) / 1000) : 0;

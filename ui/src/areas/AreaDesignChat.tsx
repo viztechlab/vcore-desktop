@@ -101,7 +101,7 @@ export default function AreaDesignChat({ thread, base, plan, apply, close }: Pro
   function reference(file?: File) {
     if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) return;
     const reader = new FileReader();
-    reader.onload = () => attach(String(reader.result));
+    reader.addEventListener('load', () => attach(String(reader.result)));
     reader.readAsDataURL(file);
   }
   async function send() {
@@ -306,13 +306,13 @@ export default function AreaDesignChat({ thread, base, plan, apply, close }: Pro
               vision-capable backend with image support.
             </p>
             <div className="flex flex-wrap gap-1.5">
-              {STARTER_PROMPTS.map((text) => (
+              {STARTER_PROMPTS.map((promptText) => (
                 <button
-                  key={text}
+                  key={promptText}
                   className="rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-left text-xs hover:border-[var(--accent)]"
-                  onClick={() => setText(text)}
+                  onClick={() => setText(promptText)}
                 >
-                  {text}
+                  {promptText}
                 </button>
               ))}
             </div>

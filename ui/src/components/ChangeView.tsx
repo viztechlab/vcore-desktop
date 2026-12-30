@@ -60,6 +60,14 @@ function highlight(line: Line, other?: Line) {
   );
 }
 
+function jump(button: HTMLButtonElement, direction: number) {
+  const area = button.closest('section')!.querySelector<HTMLElement>('[data-scroll]')!;
+  const hunks = Array.from(area.querySelectorAll<HTMLElement>('[data-hunk]'));
+  if (direction < 0) hunks.reverse();
+  const target = hunks.find((el) => (el.offsetTop - area.scrollTop) * direction > 2) ?? hunks[0];
+  if (target) area.scrollTop = target.offsetTop;
+}
+
 export function ChangeView({
   patch,
   compact = false,
@@ -124,13 +132,6 @@ export function ChangeView({
       {r.text}
     </div>
   );
-  function jump(button: HTMLButtonElement, direction: number) {
-    const area = button.closest('section')!.querySelector<HTMLElement>('[data-scroll]')!;
-    const hunks = Array.from(area.querySelectorAll<HTMLElement>('[data-hunk]'));
-    if (direction < 0) hunks.reverse();
-    const target = hunks.find((el) => (el.offsetTop - area.scrollTop) * direction > 2) ?? hunks[0];
-    if (target) area.scrollTop = target.offsetTop;
-  }
   return (
     <section
       className={

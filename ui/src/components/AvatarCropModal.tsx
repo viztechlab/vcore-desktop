@@ -12,11 +12,11 @@ const ZOOM_STEP = 0.05;
 export function readImageFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.onload = () => {
+    reader.addEventListener('error', () => reject(new Error('Could not read image file.')));
+    reader.addEventListener('load', () => {
       if (typeof reader.result === 'string') resolve(reader.result);
       else reject(new Error('Could not read image data.'));
-    };
+    });
     reader.readAsDataURL(file);
   });
 }

@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {req as musicRequest} from '../lib/api';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronsUp, Crosshair, LocateFixed, Minus, Plus, Scan, Smile } from 'lucide-react';
@@ -651,7 +652,7 @@ function drawCustomWorld(
     let img = cache.get(src);
     if (img === undefined) {
       const image = new Image();
-      image.onload = () => cache.set(src, image);
+      image.addEventListener('load', () => cache.set(src, image));
       image.src = src;
       cache.set(src, null);
       img = null;
@@ -718,10 +719,26 @@ export function Resident({
   return <canvas className="rs-resident" width={64} height={64} ref={canvas} />;
 }
 
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+const drivable = (b: Body): boolean => b.kind === 'self' || b.kind === 'assistant' || b.kind === 'agent';
+
+function fitZoomOf(vp: HTMLElement, scene: SceneDescriptor): number {
+  const vw = vp.clientWidth;
+  const vh = vp.clientHeight;
+  if (!vw || !vh) return 1;
+  const w = scene.cols * T;
+  const h = scene.rows * T;
+  return Math.max(0.2, Math.min(vw / w, vh / h, ZOOM_MAX));
+}
+
+function baseOf(list: SceneDescriptor[], f: number): number {
+  return list.slice(0, f).reduce((n, x) => n + x.agentSlots.length, 0);
+}
+
 export function Office({
   address,
   info,
-  act,
   move,
   focus,
   onClear,
@@ -738,8 +755,7 @@ export function Office({
   chatOpen?: boolean;
 }) {
   const [song,playing]=useState('');
-  const jukeboxOn=useRef(false);
-  jukeboxOn.current=!!song;
+  const jukeboxOn = useCommittedRef(!!song);
   const listeners=useRef(new Set<string>());
   useEffect(()=>{
     listeners.current.clear();
@@ -795,8 +811,7 @@ export function Office({
    * panning pauses the camera through `followHoldRef` instead.
    */
   const [followOn, setFollowOn] = useState<boolean>(readRoomFollow);
-  const followRef = useRef(followOn);
-  followRef.current = followOn;
+  const followRef = useCommittedRef(followOn);
   /** Set while the user pans by hand: following resumes on the next drive key. */
   const followHoldRef = useRef(false);
 
@@ -807,6 +822,8 @@ export function Office({
     if (on) followHoldRef.current = false;
   }
 
+  const infoRef = useCommittedRef(info);
+  const floorsRef = useCommittedRef(floors);
   useEffect(() => {
     if (!focusRequest?.id) return;
     const targetId = focusRequest.id;
@@ -826,10 +843,8 @@ export function Office({
       const targetFloor = floorsRef.current.findIndex((f) => (n += f.agentSlots.length) > home);
       if (targetFloor >= 0) setFloor(targetFloor);
     }
-  }, [focusRequest?.id, focusRequest?.nonce]);
+  }, [focusRequest?.id, focusRequest?.nonce, floorsRef, infoRef]);
 
-  const infoRef = useRef(info);
-  infoRef.current = info;
   const lastPostRef = useRef<number | null>(null);
   const lastPostAtRef = useRef<string | null>(null);
   useEffect(() => {
@@ -869,14 +884,9 @@ export function Office({
       target.bubble = bubble;
     }
   }, [info.lastPost, info.posts]);
-  const floorsRef = useRef(floors);
-  floorsRef.current = floors;
-  const floorRef = useRef(floor);
-  floorRef.current = floor;
-  const selectedRef = useRef(selectedId);
-  selectedRef.current = selectedId;
-  const meRef = useRef(info.me);
-  meRef.current = info.me;
+  const floorRef = useCommittedRef(floor);
+  const selectedRef = useCommittedRef(selectedId);
+  const meRef = useCommittedRef(info.me);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -887,8 +897,7 @@ export function Office({
   const panRef = useRef({ x: 0, y: 0 });
   const manualViewRef = useRef(false);
   const viewRestoredRef = useRef(false);
-  const roomIdRef = useRef(info.id);
-  roomIdRef.current = info.id;
+  const roomIdRef = useCommittedRef(info.id);
   const keysRef = useRef<Set<string>>(new Set());
   /** Throttle stamp for the debug `data-people` attribute (4x per second). */
   const peopleStampRef = useRef(0);
@@ -918,10 +927,6 @@ export function Office({
 
   /* ── Scene switching helpers ─────────────────────────────────────────────── */
 
-  function baseOf(list: SceneDescriptor[], f: number): number {
-    return list.slice(0, f).reduce((n, x) => n + x.agentSlots.length, 0);
-  }
-
   function clampPan(pan: { x: number; y: number }, zoom: number, scene: SceneDescriptor): { x: number; y: number } {
     const vp = viewportRef.current;
     if (!vp) return pan;
@@ -935,15 +940,6 @@ export function Office({
     if (h <= vh) y = (vh - h) / 2;
     else y = Math.max(vh - h, Math.min(0, y));
     return { x, y };
-  }
-
-  function fitZoomOf(vp: HTMLElement, scene: SceneDescriptor): number {
-    const vw = vp.clientWidth;
-    const vh = vp.clientHeight;
-    if (!vw || !vh) return 1;
-    const w = scene.cols * T;
-    const h = scene.rows * T;
-    return Math.max(0.2, Math.min(vw / w, vh / h, ZOOM_MAX));
   }
 
   function fitView(): void {
@@ -1091,7 +1087,7 @@ export function Office({
       }
     }
 
-    for (const id of [...sim.bodies.keys()]) {
+    for (const id of sim.bodies.keys()) {
       if (!seen.has(id)) sim.bodies.delete(id);
     }
 
@@ -1164,8 +1160,6 @@ export function Office({
     b.jump = { ms: JUMP_DURATION_MS, facing, move: !!dir, run: keysRef.current.has('shift') };
     b.animator.setAnimation(`jump_${facing}` as AnimationName, { restart: true });
   }
-
-  const drivable = (b: Body): boolean => b.kind === 'self' || b.kind === 'assistant' || b.kind === 'agent';
 
   /** Insert: sit on the floor (WASD then only turns the pose), or stand back up. */
   function toggleManualSit(): void {
@@ -1490,7 +1484,6 @@ export function Office({
       const infoNow = infoRef.current;
       const me = sim.bodies.get(infoNow.me);
       if (!me) return;
-      const round3 = (n: number) => Math.round(n * 1000) / 1000;
       let emote = '';
       if (me.jump) emote = `jump_${me.jump.facing}`;
       else if (me.emote) emote = me.emote.name;

@@ -14,7 +14,7 @@ import { getApiBase, vcoreApi } from '../lib/api';
 import { saveApiDownload, saveBlobDownload } from '../lib/downloads';
 import { readTheme } from '../lib/ui-state';
 import type { PreviewPopoutPayload, PreviewTargetData } from '../lib/preview-popout';
-import { api, copyToClipboard } from './explorer-support';
+import { copyToClipboard } from './explorer-support';
 import { Markdown } from './ChatMarkdown';
 import { OfficePreview } from './OfficePreview';
 import { GuardedDiffView, isOffice } from './PreviewColumn';

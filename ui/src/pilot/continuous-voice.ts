@@ -1,4 +1,4 @@
-import { vcoreApi, type VoiceCapabilitiesDto } from '../lib/api';
+import { type VoiceCapabilitiesDto } from '../lib/api';
 import { pilotApi, type PilotSettingsDto, type PilotStateDto } from '../lib/pilot-api';
 import {
   BrowserSpeechSession, getVoicePrefs, VOICE_PREFS_EVENT, playVoiceCue, StreamingSpeechChunker,

@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Copy,
   Gauge,
-  Lock,
   Minimize,
   RefreshCw,
   Scan,

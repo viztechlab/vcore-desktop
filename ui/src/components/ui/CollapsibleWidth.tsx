@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../../lib/use-committed-ref';
 import {
   useCallback,
   useEffect,
@@ -101,8 +102,7 @@ export function CollapsibleWidth({
 
 function useCollapsibleWidth(open: boolean, width: number, fade: boolean, resyncKey: unknown) {
   const reduced = prefersReducedMotion();
-  const reducedRef = useRef(reduced);
-  reducedRef.current = reduced;
+  const reducedRef = useCommittedRef(reduced);
 
   const [mounted, setMounted] = useState<boolean>(open);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -111,10 +111,8 @@ function useCollapsibleWidth(open: boolean, width: number, fade: boolean, resync
   const rafRef = useRef<number | null>(null);
   const lastTsRef = useRef(0);
   const flyingRef = useRef(false);
-  const widthRef = useRef(width);
-  widthRef.current = width;
-  const fadeRef = useRef(fade);
-  fadeRef.current = fade;
+  const widthRef = useCommittedRef(width);
+  const fadeRef = useCommittedRef(fade);
 
   const apply = useCallback((value: number) => {
     const wrap = wrapRef.current;
@@ -130,7 +128,7 @@ function useCollapsibleWidth(open: boolean, width: number, fade: boolean, resync
         inner.style.opacity = '';
       }
     }
-  }, []);
+  }, [widthRef, fadeRef]);
 
   const stop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -162,7 +160,7 @@ function useCollapsibleWidth(open: boolean, width: number, fade: boolean, resync
       rafRef.current = requestAnimationFrame(frame);
     };
     rafRef.current = requestAnimationFrame(frame);
-  }, [apply]);
+  }, [reducedRef, apply]);
 
   useLayoutEffect(() => {
     if (reduced) {

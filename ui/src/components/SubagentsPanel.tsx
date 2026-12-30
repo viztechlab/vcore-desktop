@@ -8,8 +8,6 @@ import {
   ChevronRight,
   Copy,
   Loader2,
-  Maximize2,
-  Minimize2,
   Square,
   Trash2,
   X,

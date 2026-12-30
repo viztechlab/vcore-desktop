@@ -391,7 +391,7 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
         const socket=new WebSocket(getWsBase()+'/ai-cowork/browser/ws?'+new URLSearchParams({ws:workspace,key:thread}));
         ws.current=socket;
         socket.binaryType='blob';
-        socket.onmessage=async ev=>{
+        socket.addEventListener('message', async ev=>{
           if(stopped)return;
           if(typeof ev.data==='string'){
             try{const m=JSON.parse(ev.data);if(m.type==='error')setError(m.message);if(m.cursor&&surface.current)surface.current.style.cursor=m.cursor;}catch{}
@@ -410,8 +410,8 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
             setConnected(true);setError('');attempt=0;
           }
           img.close();
-        };
-        socket.onclose=()=>{if(stopped)return;setConnected(false);if(++attempt<=4)timer=window.setTimeout(connect,1000*attempt);else setError('Remote browser disconnected.')};
+        });
+        socket.addEventListener('close', ()=>{if(stopped)return;setConnected(false);if(++attempt<=4)timer=window.setTimeout(connect,1000*attempt);else setError('Remote browser disconnected.')});
       }catch(e){if(!stopped)setError(String(e))}
     };
     void connect();
@@ -480,8 +480,8 @@ export function RemoteBrowser({thread,workspace,name,visible,local,expand,close,
     {!workspace||!thread?<p className="p-4">Choose a remote workspace in this chat to connect.</p>:paused?
       <button className="m-auto underline" onClick={()=>pause(false)}>Connect browser</button>:<>
     <div className="flex items-center gap-1 overflow-x-auto p-1">
-      {state?.tabs.map(({profile,index,title,url},i)=><div key={profile+index} className={'flex items-center rounded '+(i===state.activeIndex?'bg-[var(--bg-active)]':'')}>
-        <button title={url} className="px-2 py-1 truncate max-w-40" onClick={()=>act('tab',{op:'select',index,profile})}>{title||url||'New tab'}</button>
+      {state?.tabs.map(({profile,index,title,url: tabUrl},i)=><div key={profile+index} className={'flex items-center rounded '+(i===state.activeIndex?'bg-[var(--bg-active)]':'')}>
+        <button title={tabUrl} className="px-2 py-1 truncate max-w-40" onClick={()=>act('tab',{op:'select',index,profile})}>{title||tabUrl||'New tab'}</button>
         <button className={btn} title="Close tab" onClick={()=>act('tab',{op:'close',index,profile})}><X size={12}/></button>
       </div>)}
       <button className={btn} title="New tab" onClick={()=>act('tab',{op:'new'})}><Plus size={14}/></button>

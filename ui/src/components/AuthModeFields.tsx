@@ -67,7 +67,6 @@ export function AuthModeFields({
   onOAuthAttemptChange,
   onClearStoredOAuth,
   serverOnline = true,
-  variant = 'panel',
 }: AuthModeFieldsProps) {
   const modes = providerAuthModes(providerType);
   const supportsOAuth = modes.includes('oauth');

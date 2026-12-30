@@ -54,12 +54,12 @@ function formatBytes(n?: number | null): string {
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-    reader.onload = () => {
+    reader.addEventListener('error', () => reject(new Error(`Failed to read ${file.name}`)));
+    reader.addEventListener('load', () => {
       const s = String(reader.result || '');
       const comma = s.indexOf(',');
       resolve(comma >= 0 ? s.slice(comma + 1) : s);
-    };
+    });
     reader.readAsDataURL(file);
   });
 }

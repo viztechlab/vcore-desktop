@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useRealtimeWork } from '../lib/performance-mode';
 import {activePorts,applyFrame,type InputFrame} from './game-controls';
 import {NO_PAD} from '../lib/game-pad';
@@ -66,9 +67,8 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
   const mic = useRef<MediaStream | undefined>(undefined),
     screen = useRef<MediaStream | undefined>(undefined),
     map = useRef(new Map<string, Peer>()),
-    latest = useRef(info),
+    latest = useCommittedRef(info),
     alive = useRef(true);
-  latest.current = info;
   const me = info.me;
   const target=useRef({fps:60,height:720});
   const tuned=useRef(new WeakSet<RTCRtpSender>());
@@ -277,8 +277,8 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
       const stream = new MediaStream();
       const padChannel = pc.createDataChannel('controller', { negotiated: true, id: 0 });
       padChannel.binaryType='arraybuffer';
-      padChannel.onmessage = e => {if(peers.get(key)?.pc===pc)receive(key,e.data);};
-      padChannel.onclose = ()=>{if(peers.get(key)?.pc===pc)release(key);};
+      padChannel.addEventListener('message', e => {if(peers.get(key)?.pc===pc)receive(key,e.data);});
+      padChannel.addEventListener('close', ()=>{if(peers.get(key)?.pc===pc)release(key);});
       // Allocate both audio lanes before negotiation. Screen and mic can then
       // start and stop independently, including for a listen-only participant.
       pc.ontrack = (e) => stream.addTrack(e.track);
@@ -374,7 +374,7 @@ export const Media = forwardRef<MediaHandle, Props>(function Media(
       peers.clear();
       void post({ leave: true }).catch(() => {});
     };
-  }, [joined, address, me]);
+  }, [latest, joined, address, me]);
   const sources = local?.getVideoTracks().length ? { ...screens, [me]: local } : screens;
   const focus = select ? (sources[select] ? select : undefined)
     : cinema ? hosts?.find(id => sources[id]) : undefined;

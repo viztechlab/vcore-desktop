@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useEffect, useRef, useState } from 'react';
 import { getVoicePrefs, setVoicePrefs, VOICE_PREFS_EVENT } from '../lib/voice-engine';
 import { Combobox } from './ui/Combobox';
@@ -25,8 +26,7 @@ export function useVoiceIdle(mode: 'idle' | 'hold' | 'reset', onExpire: () => vo
   const [minutes, setMinutes] = useState(() => getVoicePrefs().idleMinutes);
   const [seconds, setSeconds] = useState(0);
   const deadline = useRef(0);
-  const expire = useRef(onExpire);
-  expire.current = onExpire;
+  const expire = useCommittedRef(onExpire);
   const keep = () => { deadline.current = 0; setSeconds(0); };
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export function useVoiceIdle(mode: 'idle' | 'hold' | 'reset', onExpire: () => vo
     check();
     const timer = window.setInterval(check, 1000);
     return () => window.clearInterval(timer);
-  }, [mode, minutes]);
+  }, [expire, mode, minutes]);
 
   return seconds ? (
     <button type="button" onClick={keep} className="text-xs font-medium underline underline-offset-2 whitespace-nowrap"

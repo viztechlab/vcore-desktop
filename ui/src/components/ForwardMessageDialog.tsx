@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronRight, Loader2, MessageSquare, Paperclip, Search, Send, X } from 'lucide-react';
+import { Check, ChevronRight, Loader2, MessageSquare, Search, Send, X } from 'lucide-react';
 import { MessageDto, ThreadDto, vcoreApi } from '../lib/api';
 import { Markdown } from './ChatMarkdown';
 

@@ -9,7 +9,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint:encoding": "python ../scripts/check-encoding.py",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint": "oxlint src",
+    "lint:fix": "oxlint src --fix"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -78,6 +80,7 @@
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^6.4.0",
     "esbuild": "^0.28.2",
+    "oxlint": "^1.100.0",
     "tailwindcss": "^4.1.8",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"

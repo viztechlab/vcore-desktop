@@ -39,19 +39,19 @@ async function readIconAsDataUrl(file: File): Promise<string> {
   if (file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
     return await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Failed to read SVG file.'));
-      reader.onload = () => resolve(String(reader.result || ''));
+      reader.addEventListener('error', () => reject(new Error('Failed to read SVG file.')));
+      reader.addEventListener('load', () => resolve(String(reader.result || '')));
       reader.readAsDataURL(file);
     });
   }
   return await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.onload = () => {
+    reader.addEventListener('error', () => reject(new Error('Failed to read image file.')));
+    reader.addEventListener('load', () => {
       const raw = String(reader.result || '');
       const img = new Image();
-      img.onerror = () => resolve(raw);
-      img.onload = () => {
+      img.addEventListener('error', () => resolve(raw));
+      img.addEventListener('load', () => {
         const size = 128;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -67,9 +67,9 @@ async function readIconAsDataUrl(file: File): Promise<string> {
         ctx.clearRect(0, 0, size, size);
         ctx.drawImage(img, Math.round((size - w) / 2), Math.round((size - h) / 2), w, h);
         resolve(canvas.toDataURL('image/png'));
-      };
+      });
       img.src = raw;
-    };
+    });
     reader.readAsDataURL(file);
   });
 }

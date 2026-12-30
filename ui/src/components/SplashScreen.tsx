@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface SplashScreenProps {
   ready: boolean;
@@ -9,14 +9,14 @@ const READY_HOLD_MS = 220;
 const EXIT_DURATION_MS = 380;
 
 export function SplashScreen({ ready }: SplashScreenProps) {
-  const mountedAtRef = useRef<number>(Date.now());
+  const [mountedAt] = useState(Date.now);
   const [settled, setSettled] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [gone, setGone] = useState(false);
 
   useEffect(() => {
     if (!ready) return;
-    const elapsed = Date.now() - mountedAtRef.current;
+    const elapsed = Date.now() - mountedAt;
     const settleDelay = Math.max(0, MIN_REVEAL_MS - elapsed);
     const exitDelay = settleDelay + READY_HOLD_MS;
     const goneDelay = exitDelay + EXIT_DURATION_MS;
@@ -30,7 +30,7 @@ export function SplashScreen({ ready }: SplashScreenProps) {
       window.clearTimeout(tExit);
       window.clearTimeout(tGone);
     };
-  }, [ready]);
+  }, [ready, mountedAt]);
 
   if (gone) return null;
 

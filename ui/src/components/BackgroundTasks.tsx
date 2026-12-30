@@ -40,7 +40,7 @@ export function BackgroundTasks({ threadId }: { threadId: string | null }) {
   const [outputs, setOutputs] = useState<Record<string, TaskOutput>>({});
   const [stopBusy, setStopBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState(Date.now);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
 
@@ -103,7 +103,7 @@ export function BackgroundTasks({ threadId }: { threadId: string | null }) {
   const tasks = sessions;
   useEffect(() => {
     if (tasks.length === 0) return;
-    const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [tasks.length]);
 
@@ -248,7 +248,7 @@ export function BackgroundTasks({ threadId }: { threadId: string | null }) {
                   {command}
                 </span>
                 <span className="shrink-0 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  {since === null ? '' : formatElapsed((Date.now() - since) / 1000)}
+                  {since === null ? '' : formatElapsed((now - since) / 1000)}
                 </span>
                 <button
                   type="button"

@@ -47,7 +47,7 @@ export function AudioRecordBar({
   const captureRef = useRef<WavAudioCapture | null>(null);
   const browserSttRef = useRef<BrowserSpeechSession | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const historyRef = useRef<number[]>(new Array<number>(WAVE_BAR_COUNT).fill(0.06));
+  const historyRef = useRef<number[]>(Array.from({ length: WAVE_BAR_COUNT }, () => 0.06));
   const rafRef = useRef<number>(0);
   const lastSampleAtRef = useRef<number>(0);
   const closedRef = useRef(false);

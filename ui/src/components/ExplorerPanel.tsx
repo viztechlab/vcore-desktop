@@ -1,3 +1,4 @@
+import { lastPathSegment } from '../lib/path-segment';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useDialogKeyboardNav } from './use-dialog-keyboard-nav';
@@ -223,6 +224,13 @@ function PasteConflictDialog({
     );
 }
 
+const hasOsFiles = (e: React.DragEvent): boolean => {
+    try {
+        if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) return true;
+    } catch { /* ignore */ }
+    return (e.dataTransfer?.files?.length ?? 0) > 0;
+};
+
 export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, onToggleExpand, panelExpanded, workspaceKey, onAddToChat, agentActive, refreshKey, onFocusChange, notConnected, revealPath, revealNonce, onRevealHandled, localWorkspace = false, readOnly = false }: ExplorerPanelProps) {
     const apiBasePath = '/api/ai-cowork/threads/' + encodeURIComponent(threadId) + '/fm';
     const [notice, setNotice] = useState<{message:string; error?:boolean} | null>(null);
@@ -372,7 +380,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                 setChildrenMap((prev) => {
                     const next = new Map(prev);
                     next.delete(dir);
-                    for (const k of [...next.keys()]) {
+                    for (const k of next.keys()) {
                         if (k === dir || k.startsWith(dir + '/')) next.delete(k);
                     }
                     return next;
@@ -380,7 +388,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                 setExpanded((prev) => {
                     const next = new Set(prev);
                     next.delete(dir);
-                    for (const k of [...next]) {
+                    for (const k of next) {
                         if (k.startsWith(dir + '/')) next.delete(k);
                     }
                     return next;
@@ -917,13 +925,6 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
         await uploadFiles(dropped, '');
     };
 
-    const hasOsFiles = (e: React.DragEvent): boolean => {
-        try {
-            if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) return true;
-        } catch { /* ignore */ }
-        return (e.dataTransfer?.files?.length ?? 0) > 0;
-    };
-
     const canDropOn = (to: string) => {
         if (!dragPaths?.length || moving) return false;
         for (const p of dragPaths) {
@@ -941,7 +942,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
             const existing = await getDirNames(to);
             const conflicts = paths.filter((from) => {
-                const name = from.split('/').filter(Boolean).pop() ?? '';
+                const name = lastPathSegment(from);
                 return existing.has(name.toLowerCase());
             });
             if (conflicts.length) {
@@ -949,7 +950,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                     mode: 'move',
                     dir: to,
                     paths,
-                    conflicts: conflicts.map((from) => ({ from, name: from.split('/').filter(Boolean).pop() ?? '' })),
+                    conflicts: conflicts.map((from) => ({ from, name: lastPathSegment(from) })),
                     applyToAll: true,
                 });
                 return; // dialog resumes via resolvePasteConflict
@@ -1026,7 +1027,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
             const existing = await getDirNames(dir);
             const conflicts = paths.filter((from) => {
-                const name = from.split('/').filter(Boolean).pop() ?? '';
+                const name = lastPathSegment(from);
                 return existing.has(name.toLowerCase());
             });
             if (conflicts.length) {
@@ -1034,7 +1035,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                     mode: 'paste',
                     dir,
                     paths,
-                    conflicts: conflicts.map((from) => ({ from, name: from.split('/').filter(Boolean).pop() ?? '' })),
+                    conflicts: conflicts.map((from) => ({ from, name: lastPathSegment(from) })),
                     applyToAll: true,
                 });
                 return; // dialog resumes via resolvePasteConflict
@@ -1141,7 +1142,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
 
     const isDirPath = (p: string): boolean => {
         const parent = parentPath(p);
-        const name = p.split('/').filter(Boolean).pop() ?? '';
+        const name = lastPathSegment(p);
         return childrenMap.get(parent)?.some((en) => en.name === name && en.type === 'dir') ?? false;
     };
 
@@ -1212,8 +1213,8 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
             } else if (mod && e.key.toLowerCase() === 'v') {
                 if (readOnly || !clipboard) return;
                 e.preventDefault();
-                const t = pasteTarget();
-                if (t !== null) void pasteInto(t);
+                const pasteDir = pasteTarget();
+                if (pasteDir !== null) void pasteInto(pasteDir);
             } else if (e.key === 'Delete') {
                 if (readOnly || !selectedPaths.length) return;
                 e.preventDefault();
@@ -1685,7 +1686,7 @@ export function ExplorerPanel({ threadId, workspacePath, onOpenFile, onClose, on
                     title={workspacePath || 'Workspace root - paste here'}
                 >
                     <Folder className="w-3.5 h-3.5 text-amber-400/90 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text)]">{workspacePath?.split(/[\\/]/).filter(Boolean).pop() || 'Workspace root'}</span>
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text)]">{lastPathSegment(workspacePath?.replace(/\\/g, '/') ?? '') || 'Workspace root'}</span>
                     {clipboard && selectedPaths.length === 0 && (
                         <span className="text-[10px] text-[var(--text-muted)] shrink-0">Paste here</span>
                     )}

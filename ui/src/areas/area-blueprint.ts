@@ -508,6 +508,15 @@ export interface CompiledBlueprint {
     };
 }
 
+function qyKey(kx: number, ky: number, width: number) { return ky * width + kx; }
+
+const isBlockingTile = (t: string) =>
+    t === 'empty' || t.startsWith('wall_') || t.startsWith('parapet_') || t.startsWith('railing_') || t === 'window' || t === 'shoji';
+
+const isVBarrier = (t?: string) => t === 'wall_v' || t === 'parapet_v' || t === 'railing_v';
+
+const isHBarrier = (t?: string) => t === 'wall_h' || t === 'window' || t === 'shoji' || t === 'parapet_h' || t === 'railing_h';
+
 export function compileDrawing(b: Blueprint): CompiledBlueprint {
     const { cols, rows, elements, entranceX: ex, entranceY: ey } = b;
     const env: BlueprintEnvironment = b.environment ?? 'indoor';
@@ -518,7 +527,7 @@ export function compileDrawing(b: Blueprint): CompiledBlueprint {
     };
 
     const tiles: { type: string }[][] = Array.from({ length: rows }, (_, y) =>
-        Array.from({ length: cols }, (_, x) => {
+        Array.from({ length: cols }, (_cell, x) => {
             if (env === 'open') return { type: 'floor' };
             if (env === 'rooftop') {
                 if (y < 3 || x === 0 || x === cols - 1) return { type: 'empty' };
@@ -604,8 +613,6 @@ export function compileDrawing(b: Blueprint): CompiledBlueprint {
     }
 
     // 3. Cut doors through continuous walls, windows, shoji, parapets, or railings.
-    const isHBarrier = (t?: string) => t === 'wall_h' || t === 'window' || t === 'shoji' || t === 'parapet_h' || t === 'railing_h';
-    const isVBarrier = (t?: string) => t === 'wall_v' || t === 'parapet_v' || t === 'railing_v';
     for (const door of elements.filter(o => o.kind === 'door')) {
         const axis = tiles[door.y]?.[door.x]?.type;
         const h = isHBarrier(axis);
@@ -637,8 +644,6 @@ export function compileDrawing(b: Blueprint): CompiledBlueprint {
         const t = tiles[y]?.[x]?.type;
         return t === 'wall_h' || t === 'wall_v' || t === 'wall_corner';
     };
-    const isBlockingTile = (t: string) =>
-        t === 'empty' || t.startsWith('wall_') || t.startsWith('parapet_') || t.startsWith('railing_') || t === 'window' || t === 'shoji';
     const walkableMask: boolean[][] = tiles.map(row =>
         row.map(tile => !isBlockingTile(tile.type)),
     );
@@ -892,7 +897,7 @@ export function compileDrawing(b: Blueprint): CompiledBlueprint {
             accessAny.push({ id, candidates: [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] });
         } else if (kind === 'bench') {
             const offsets = width >= 4 ? [1, width - 2] : [Math.floor(width / 2)];
-            for (const ox of [...new Set(offsets)]) {
+            for (const ox of new Set(offsets)) {
                 restZones.push({ id: id + '-' + ox, x: x + ox, y, capacity: 1, type: 'sofa', animType: 'sit', facing: dir });
             }
             const candidates: [number, number][] = [];
@@ -942,7 +947,6 @@ export function compileDrawing(b: Blueprint): CompiledBlueprint {
         queue.push([qx - 1, qy], [qx + 1, qy], [qx, qy - 1], [qx, qy + 1]);
     }
     const reachable = (rx: number, ry: number) => !!navMask[ry]?.[rx] && visited.has(qyKey(rx, ry, cols));
-    function qyKey(kx: number, ky: number, width: number) { return ky * width + kx; }
 
     for (const req of access) {
         if (!reachable(req.x, req.y)) pushIssue(req.id + ' is unreachable at ' + req.x + ',' + req.y);
@@ -997,7 +1001,7 @@ function formatBlueprintAscii(
 ): string {
     const { cols, rows, entranceX: ex, entranceY: ey } = b;
     const grid: string[][] = Array.from({ length: rows }, (_, y) =>
-        Array.from({ length: cols }, (_, x) => {
+        Array.from({ length: cols }, (_cell, x) => {
             const t = scene.tiles[y][x].type;
             if (t === 'empty') return ' ';
             if (t === 'door') return '+';
@@ -1071,10 +1075,11 @@ export interface PresetConvertOptions {
     expandNorth?: number;
 }
 
+const flipDir = (dir?: BlueprintItem['facing']): BlueprintItem['facing'] | undefined =>
+    dir === 'left' ? 'right' : dir === 'right' ? 'left' : dir;
+
 function mirrorBlueprint(bp: Blueprint): Blueprint {
     const flip = (x: number, w = 1) => bp.cols - w - x;
-    const flipDir = (dir?: BlueprintItem['facing']): BlueprintItem['facing'] | undefined =>
-        dir === 'left' ? 'right' : dir === 'right' ? 'left' : dir;
     return {
         ...bp,
         entranceX: (bp.entranceX === 0 || bp.entranceX === bp.cols - 1)
@@ -1112,7 +1117,7 @@ function expandBlueprint(bp: Blueprint, opts: PresetConvertOptions): Blueprint {
 
     const shiftX = Math.min(west, cols - bp.cols);
     const shiftY = Math.min(north, rows - bp.rows);
-    const newZones: BlueprintZone[] = [...(bp.zones ?? []).map(z => ({ ...z, x: z.x + shiftX, y: z.y + shiftY }))];
+    const newZones: BlueprintZone[] = (bp.zones ?? []).map(z => ({ ...z, x: z.x + shiftX, y: z.y + shiftY }));
     const newElements: BlueprintItem[] = bp.elements.map(el => ({ ...el, x: el.x + shiftX, y: el.y + shiftY }));
 
     const isClearTile = (tx: number, ty: number) => {

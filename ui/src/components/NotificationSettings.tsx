@@ -75,7 +75,7 @@ async function show(title: string, body: string) {
   if (isTauriDesktop()) return window.__TAURI_INTERNALS__!.invoke('desktop_notification', { title, body });
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted')
     throw new Error('Enable notifications for this app first.');
-  new Notification(title, { body });
+  void new Notification(title, { body });
 }
 
 export function notifyDesktop(kind: keyof typeof labels, title: string, body: string) {

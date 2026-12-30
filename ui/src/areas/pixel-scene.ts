@@ -964,8 +964,8 @@ export function findPath(
     /** A substituted target still needs the full BFS to find the nearest reached tile. */
     const exploreAll = targetBlocked && !goalOnBlockedTile;
 
-    const visited = Array.from({ length: rows }, () => new Array(cols).fill(false));
-    const prev = Array.from({ length: rows }, () => new Array<[number, number] | null>(cols).fill(null));
+    const visited = Array.from({ length: rows }, () => Array.from({ length: cols }, () => false));
+    const prev = Array.from({ length: rows }, () => Array.from({ length: cols }, (): [number, number] | null => null));
     const queue: Array<[number, number]> = [[fromX, fromY]];
     visited[fromY][fromX] = true;
 

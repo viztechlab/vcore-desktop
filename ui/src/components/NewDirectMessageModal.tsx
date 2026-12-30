@@ -44,10 +44,12 @@ function presenceLabel(status?: string | null, message?: string | null): string 
   }
 }
 
+const EMPTY_INITIAL_USERS: UserDto[] = [];
+
 export function NewDirectMessageModal({
   open,
   currentUser,
-  users: initialUsers = [],
+  users: initialUsers = EMPTY_INITIAL_USERS,
   serverOnline,
   onClose,
   onCreated,

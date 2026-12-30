@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Eye, Layers, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import {
@@ -62,10 +63,8 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
   const [filter, setFilter] = useState('');
   const [removeMissing, setRemoveMissing] = useState(false);
 
-  const existingModelsRef = useRef(existingModels);
-  existingModelsRef.current = existingModels;
-  const groupRef = useRef(group);
-  groupRef.current = group;
+  const existingModelsRef = useCommittedRef(existingModels);
+  const groupRef = useCommittedRef(group);
   const groupId = group?.id ?? null;
 
   useEffect(() => {
@@ -115,7 +114,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
       setDiscovered([]);
       setSelectedIds(new Set());
     }
-  }, [open, groupId]);
+  }, [existingModelsRef, groupRef, open, groupId]);
 
   const catEntry = useMemo(
     () =>
@@ -140,7 +139,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
       const customHeaders: Record<string, string> | undefined =
         providerType === 'opencode_go'
           ? {
-              ...(group?.customHeaders || {}),
+              ...group?.customHeaders,
               ...(group?.customHeaders?.['x-opencode-session']
                 ? {}
                 : { 'x-opencode-session': generateSessionId() }),
@@ -222,7 +221,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
     const customHeaders: Record<string, string> | undefined =
       providerType === 'opencode_go'
         ? {
-            ...(group?.customHeaders || {}),
+            ...group?.customHeaders,
             ...(group?.customHeaders?.['x-opencode-session']
               ? {}
               : { 'x-opencode-session': generateSessionId() }),

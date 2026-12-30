@@ -114,8 +114,8 @@ export function AgentSetup({
       setCheckingTools(false);
     }
   }
-  async function openExternalUrl(url: string) {
-    const target = url || 'https://nodejs.org/en/download';
+  async function openExternalUrl(targetUrl: string) {
+    const target = targetUrl || 'https://nodejs.org/en/download';
     try {
       if (isTauriDesktop()) await nativeBrowser.openExternal(target);
       else window.open(target, '_blank', 'noopener,noreferrer');

@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {
   ArrowDown,
   ArrowLeft,
@@ -129,11 +130,11 @@ function colorValue(p: AvatarPalette, key: ColorKey): string {
 }
 
 /** Animations that keep playing after the movement keys are released (web parity). */
-const PERSISTENT_ANIMS: AnimationName[] = [
+const PERSISTENT_ANIMS = new Set<AnimationName>([
   'working', 'sleeping', 'thinking', 'alert', 'error', 'offline',
   'rushing_down', 'rushing_up', 'rushing_left', 'rushing_right',
   'wave', 'talk', 'celebrate', 'point', 'carry', 'carry_down', 'carry_up', 'carry_left', 'carry_right', 'operate',
-];
+]);
 /** The playground chip groups, exactly as Cowork web's AvatarEditor lists them. */
 const ANIM_GROUPS: { title: string; items: AnimationName[] }[] = [
   { title: 'Movement', items: ['idle', 'idle_up', 'idle_left', 'idle_right', 'walk_down', 'walk_up', 'walk_left', 'walk_right'] },
@@ -313,10 +314,7 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
   const lastTimeRef = useRef(0);
   const keysRef = useRef<Set<string>>(new Set());
   const currentAnimRef = useRef<AnimationName>('idle');
-  const playingRef = useRef(true);
-  const paletteRef = useRef(palette);
-  paletteRef.current = palette;
-  playingRef.current = playing;
+  const playingRef = useCommittedRef(playing);
   const carryRef = useRef(false);
   const sitRef = useRef<PlaygroundFacing | null>(null);
   const lastFacingRef = useRef<PlaygroundFacing>('down');
@@ -470,7 +468,7 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
         );
       } else if (carryRef.current) {
         anim.setAnimation(`carry_${lastFacingRef.current}` as AnimationName);
-      } else if (!PERSISTENT_ANIMS.includes(anim.anim)) {
+      } else if (!PERSISTENT_ANIMS.has(anim.anim)) {
         // Nothing held and no pose chosen: settle to the matching idle.
         anim.setAnimation(idleAnimFor(lastFacingRef.current));
       }
@@ -500,18 +498,7 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
     };
     rafRef.current = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafRef.current);
-  }, []);
-
-  /** Back to a clean playground: no keys held, no carry, no seat, no jump. */
-  function resetPlayground() {
-    keysRef.current.clear();
-    jumpRef.current = 0;
-    sitRef.current = null;
-    setSitting(null);
-    carryRef.current = false;
-    setCarryOn(false);
-    lastFacingRef.current = 'down';
-  }
+  }, [playingRef]);
 
   /** Space (or a Jump chip): one arc, then back to whatever the body was doing. */
   function beginJump(facing?: PlaygroundFacing) {
@@ -546,9 +533,9 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
     setCarryOn(carryRef.current);
   }
 
-  function setAnim(name: AnimationName) {
-    if (isJumpAnimation(name)) {
-      beginJump(name.slice('jump_'.length) as PlaygroundFacing);
+  function setAnim(animationName: AnimationName) {
+    if (isJumpAnimation(animationName)) {
+      beginJump(animationName.slice('jump_'.length) as PlaygroundFacing);
       return;
     }
     // A chip is a POSE, so it releases the toggles it would fight with.
@@ -556,9 +543,9 @@ export function AvatarStudio({ serverOnline }: AvatarStudioProps) {
     setSitting(null);
     carryRef.current = false;
     setCarryOn(false);
-    currentAnimRef.current = name;
-    setCurrentAnim(name);
-    animRef.current?.setAnimation(name, { restart: true });
+    currentAnimRef.current = animationName;
+    setCurrentAnim(animationName);
+    animRef.current?.setAnimation(animationName, { restart: true });
   }
 
   const animDef = ANIMATION_CATALOGUE.find((d) => d.name === currentAnim);

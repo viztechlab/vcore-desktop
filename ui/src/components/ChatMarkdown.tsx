@@ -1,3 +1,4 @@
+import { lastPathSegment } from '../lib/path-segment';
 import { memo, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -83,7 +84,7 @@ export function resolveMediaUrl(raw: string, rawBase?: string | null): string {
 
 function fileNameFromUrl(raw: string): string {
   const clean = raw.split('#')[0].split('?')[0];
-  const last = clean.split('/').filter(Boolean).pop() || 'download';
+  const last = lastPathSegment(clean) || 'download';
   try {
     return decodeURIComponent(last);
   } catch {
@@ -139,7 +140,7 @@ function looksLikeFilePath(token: string): boolean {
   const path = unescapeToken(token);
   if (!path || /[\r\n]/.test(path)) return false;
   if (path.startsWith('..') || path.startsWith('/')) return false;
-  const base = path.split('/').filter(Boolean).pop()?.toLowerCase() ?? '';
+  const base = lastPathSegment(path).toLowerCase();
   if (KNOWN_FILE_BASENAMES.has(base)) return true;
   // Folder or nested relative paths like `src/components` or `crates/vcore-server`
   if (path.includes('/') && /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+$/.test(path)) return true;
@@ -277,7 +278,7 @@ function hasKnownFileExt(path: string): boolean {
 }
 
 function isKnownFileName(path: string): boolean {
-  const base = path.split('/').filter(Boolean).pop()?.toLowerCase() ?? '';
+  const base = lastPathSegment(path).toLowerCase();
   return KNOWN_FILE_BASENAMES.has(base);
 }
 

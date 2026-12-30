@@ -1,5 +1,6 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useRealtimeWork } from '../lib/performance-mode';
-import {createContext,useContext,type ReactNode} from 'react';
+import {createContext,useCallback,useContext,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {ListPlus,Heart} from 'lucide-react';
 import {inspectMusic,type MusicInfo} from '../lib/music-files';
@@ -7,7 +8,7 @@ import {MusicOutput,enableAudio,useMix} from '../lib/music-mixer';
 import {Queue, Playlists, Mixer, FocusPanel, useFocusSession, type Social} from './MusicTools';
 import type {PresenceSnapshot} from '../lib/api';
 import { defaultTrack, defaultTracks } from './room-audio-defaults';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MediaDrawer } from './MediaDrawer';
 import { Shuffle, Tag, Trash2, Upload, Info, Volume2, VolumeX, Music2, Download, X, Play, Pause, SkipForward, SkipBack, Repeat, Repeat1, Loader2 } from 'lucide-react';
 import { req, getApiBase, vcoreApi } from '../lib/api';
@@ -21,7 +22,7 @@ function call<T>(team: string, op: 'music' | 'asset', cmd: string, data = {}) {
   });
 }
 export async function uploadAsset(team: string, file: File, music = false, global = false) {
-  const name = file.name.replace(/[\[\]\\/:]/g, '_');
+  const name = file.name.replace(/[[\]\\/:]/g, '_');
   const op = music ? 'music' : 'asset';
   const { id } = await call<{ id: string }>(team, op, 'begin', { name, mime: file.type, global, ...(music ? await inspectMusic(file) : {}) });
   try {
@@ -29,8 +30,8 @@ export async function uploadAsset(team: string, file: File, music = false, globa
     for (let offset = 0; offset < file.size; offset += partSize) {
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onerror = () => reject(reader.error);
-        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.addEventListener('error', () => reject(reader.error));
+        reader.addEventListener('load', () => resolve(String(reader.result).split(',')[1]));
         reader.readAsDataURL(file.slice(offset, offset + partSize));
       });
       await call(team, op, 'append', { id, offset, data });
@@ -141,7 +142,10 @@ const MusicContext=createContext<((props:MusicProps)=>void)|null>(null);
 export function MusicProvider({children,user,notify}:Host & {children:ReactNode}) {
   const [session,set]=useState<(MusicProps & {user?:string;nonce:number})>();
   useEffect(()=>set(undefined),[user]);
-  return <MusicContext.Provider value={props=>set(prev=>({...props,user,nonce:(prev?.nonce||0)+1}))}>
+  const launch = useCallback((props: MusicProps) => {
+    set(prev => ({ ...props, user, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, [user]);
+  return <MusicContext.Provider value={launch}>
     {children}
     {session && session.user===user && <MusicPlayer key={JSON.stringify([user,session.team,session.member])} {...session} notify={notify}/>}
   </MusicContext.Provider>;
@@ -304,19 +308,18 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
   const current = state?.tracks.find((t) => t[0] === state.id);
   useEffect(() => {setSeek(null);clock(state?.position||0);}, [state?.id]);
   const writing=useRef(0);
-  const listening=useRef(false);
-  listening.current=joined;
+  const listening = useCommittedRef(joined);
   async function refresh(cmd = 'state', data = {}) {
     if(cmd==='state' && writing.current)return;
     if(cmd!=='state') writing.current++;
 
     const n = ++seq.current;
     try {
-      const next = await call<Player>(team, 'music', cmd, {...data,listening:listening.current});
+      const nextPlayer = await call<Player>(team, 'music', cmd, {...data,listening:listening.current});
       if (seq.current !== n) return;
-      set(next);
-      target.current = { pos: next.position, at: performance.now(), play: next.playing };
-      if (!listening.current) clock(next.position);
+      set(nextPlayer);
+      target.current = { pos: nextPlayer.position, at: performance.now(), play: nextPlayer.playing };
+      if (!listening.current) clock(nextPlayer.position);
     } catch (e) {
       if (seq.current !== n) return;
       if(cmd==='set' && String(e).includes('playback changed'))return;
@@ -358,6 +361,7 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
   useEffect(() => {
     if (!joined || !current) {output.clearTail();return;}
     const el=new Audio();
+    const events = new AbortController();
     el.dataset.music='true';
     el.crossOrigin='anonymous';
     const unbindOutput = bindAudioOutput(el);
@@ -368,10 +372,10 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
       audio.current=el;
       mount.current?.append(el);
       output.attach(el);
-      el.onloadedmetadata=()=>{length(el.duration);sync();};
-      el.ontimeupdate=()=>{clock(el.currentTime);advance.current(true);};
-      el.onended=()=>advance.current(false);
-      el.onerror=()=>{fail('Audio format not supported.');join(false);};
+      el.addEventListener('loadedmetadata', ()=>{length(el.duration);sync();}, { signal: events.signal });
+      el.addEventListener('timeupdate', ()=>{clock(el.currentTime);advance.current(true);}, { signal: events.signal });
+      el.addEventListener('ended', ()=>advance.current(false), { signal: events.signal });
+      el.addEventListener('error', ()=>{fail('Audio format not supported.');join(false);}, { signal: events.signal });
       el.src=f.url;
       el.load();
     }).catch(e=>{if(live){fail(String(e));join(false);}});
@@ -379,7 +383,7 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
       live=false;
       unbindOutput();
       audio.current=null;
-      el.onloadedmetadata=el.ontimeupdate=el.onended=el.onerror=null;
+      events.abort();
       output.release(true);
     };
   }, [joined, state?.id, team]);
@@ -397,11 +401,11 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
   }
   useEffect(() => {
     if (seek === null || !current || state?.control===false) return;
-    const timer = setTimeout(() => {
+    const loadTimer = setTimeout(() => {
       setTrack(current[0], !!state?.playing, seek);
       setSeek(null);
     }, 220);
-    return () => clearTimeout(timer);
+    return () => clearTimeout(loadTimer);
   }, [seek, state?.id]);
   function dequeue(id:string){join(true);void refresh('dequeue',{id,anchor:state?.anchor});}
   function next(delta = 1, ended = false,early=false) {
@@ -431,13 +435,16 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
     setTrack(track?.[0] ?? current[0], !!track, 0, playlist);
   }
   const advanced=useRef<number|undefined>(undefined);
-  advance.current=early=>{
-    const el=audio.current;
-    if(!state?.playing || !state.control || !el || writing.current)return;
-    if(early && (!mix.fade || el.paused || el.duration<=mix.fade*2 || el.duration-el.currentTime>mix.fade || advanced.current===state.anchor))return;
-    advanced.current=state.anchor;
-    next(1,true,early);
-  };
+  useLayoutEffect(() => {
+    advance.current=early=>{
+      const el=audio.current;
+      if(!state?.playing || !state.control || !el || writing.current)return;
+      if(early && (!mix.fade || el.paused || el.duration<=mix.fade*2 || el.duration-el.currentTime>mix.fade || advanced.current===state.anchor))return;
+      advanced.current=state.anchor;
+      next(1,true,early);
+    };
+  });
+
   const title=(id:string)=>titleOf(id,state?.tracks.find(t=>t[0]===id)?.[1]||'Unavailable');
   const info=current && state?.metadata?.[current[0]];
   const heading=current?title(current[0]):'Choose a track';
@@ -665,7 +672,7 @@ function MusicPlayer({team, member, owner, nonce,user,notify}: MusicProps & Host
                   if (files.length > 1) report('Uploading ' + (index+1) + ' of ' + files.length);
                   try {await uploadAsset(team,file,true,global);}catch(err){fail(file.name+': '+String(err));}
                 }
-              } catch(e) {fail(String(e));}
+              } catch(loadError) {fail(String(loadError));}
               finally {
                 report('');
                 await refresh();

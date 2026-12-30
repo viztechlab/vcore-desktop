@@ -20,6 +20,11 @@ function Choice({ label, value, options, onChange, disabled, searchable }: {
   );
 }
 
+const deviceOptions = (list: AudioDeviceLists['inputs']) => [
+  { value: '', label: 'System default' },
+  ...list.map(d => ({ value: d.deviceId, label: d.label })),
+];
+
 export function QuickVoiceSettings({ settings, update, active, native, belowBackend }: {
   settings: PilotSettingsDto; update: (patch: Partial<PilotSettingsDto>) => void;
   active: boolean; native: boolean; belowBackend?: ReactNode;
@@ -67,10 +72,6 @@ export function QuickVoiceSettings({ settings, update, active, native, belowBack
     }
     return opts;
   }, [providers, localModel?.installed]);
-  const deviceOptions = (list: AudioDeviceLists['inputs']) => [
-    { value: '', label: 'System default' },
-    ...list.map(d => ({ value: d.deviceId, label: d.label })),
-  ];
   return (
     <>
       <div className="flex items-center justify-between gap-2">

@@ -322,8 +322,8 @@ export function RemoteAgentsPanel({
         await onRefresh();
         if (transport === 'ssh') void installLinuxAgent(res.workspace);
       }
-    } catch (e) {
-      setError(String(e));
+    } catch (saveError) {
+      setError(String(saveError));
     } finally {
       setCreating(false);
     }

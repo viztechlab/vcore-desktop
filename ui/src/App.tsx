@@ -1,3 +1,4 @@
+import { useCommittedRef } from './lib/use-committed-ref';
 import { useRealtimeWork } from './lib/performance-mode';
 import { badgeTimer } from './lib/performance-mode';
 import { TeamMusic, MusicProvider } from './components/TeamMedia';
@@ -48,7 +49,6 @@ import {
   readSelectedAssistant,
   readSidebarOpen,
   readSidebarWidth,
-  readTheme,
   readThreadManualUnreadIds,
   readThreadPanel,
   readThreadReadAtMap,
@@ -223,7 +223,9 @@ export function App() {
   }, [serverOnline]);
   const [assistants, setAssistants] = useState<AssistantDto[]>([]);
   const [threads, setThreads] = useState<ThreadDto[]>([]);
+  const startFreshRef = useRef<((opts?: { projectId?: string | null; assistantCode?: string | null }) => void) | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const threadRef = useCommittedRef(activeThreadId);
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [liveTools, setLiveTools] = useState<Record<string, LiveToolChip[]>>({});
   const [liveFocusByThread, setLiveFocusByThread] = useState<Record<string, string>>({});
@@ -259,9 +261,6 @@ export function App() {
     const tid = threadIdOverride || previewThreadOverride || activeThreadId;
     if (tid) setPreviews((prev) => ({ ...prev, [tid]: target }));
   }
-  useEffect(() => {
-    setPreviewThreadOverride(null);
-  }, [activeThreadId]);
   const [newTeam,showNewTeam]=useState(false)
   const [dmCreateOpen, setDmCreateOpen] = useState(false);
   const [embeddedPilotOpen, setEmbeddedPilotOpen] = useState(false);
@@ -422,20 +421,6 @@ export function App() {
   const [gitChangeCount, setGitChangeCount] = useState(0);
   const [bgRunningCount, setBgRunningCount] = useState(0);
   const [selectedSubagentId, setSelectedSubagentId] = useState<string | null>(null);
-  useEffect(() => {
-    setSelectedSubagentId(null);
-  }, [activeThreadId]);
-  useEffect(() => {
-    const onInspect = (e: Event) => {
-      const detail = (e as CustomEvent<{ id?: string }>).detail;
-      setSelectedSubagentId(detail?.id ?? null);
-      setRightTab('subagents');
-      setRightOpen(true);
-      setRightExpanded(false);
-    };
-    window.addEventListener('vcore:inspect-subagent', onInspect);
-    return () => window.removeEventListener('vcore:inspect-subagent', onInspect);
-  }, []);
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const [focusComposerSignal, setFocusComposerSignal] = useState(0);
   const [pendingQuestionByThread, setPendingQuestionByThread] = useState<
@@ -446,6 +431,7 @@ export function App() {
     setPendingQuestionByThread((prev) => ({ ...prev, [activeKey]: val }));
   };
   const [isStreaming, setIsStreaming] = useState(false);
+  const [runningTeamSlotByThread, setRunningTeamSlotByThread] = useState<Record<string, string | null>>({});
   const [streamingThreads, setStreamingThreads] = useState<Record<string, boolean>>({});
   useRealtimeWork(Object.values(streamingThreads).some(Boolean));
   const [waitingThreads, setWaitingThreads] = useState<Record<string, boolean>>({});
@@ -461,8 +447,8 @@ export function App() {
   }, [activeThreadId]);
 
   // Knowledge state
-  const [knowledgeTab, setKnowledgeTab] = useState<KnowledgeTab>(() => readKnowledgeTab());
-  const [notes, setNotes] = useState<NoteDto[]>([]);
+  const [knowledgeTab] = useState<KnowledgeTab>(() => readKnowledgeTab());
+  const [, setNotes] = useState<NoteDto[]>([]);
   const [todos, setTodos] = useState<TodoDto[]>([]);
   // Card dismiss is stored PER THREAD as the exact todo-list signature the
   // user dismissed (id + text + completed + note). The chat card stays hidden
@@ -487,8 +473,7 @@ export function App() {
     !!activeThreadId &&
     dismissedTodoSigs[activeThreadId] !== undefined &&
     dismissedTodoSigs[activeThreadId] === todoSignature(todos);
-  const [plans, setPlans] = useState<PlanDto[]>([]);
-  const [knowledgeInput, setKnowledgeInput] = useState('');
+  const [, setPlans] = useState<PlanDto[]>([]);
 
   const [selectedAssistant, setSelectedAssistant] = useState<string>(() => readSelectedAssistant());
   const [execMode, setExecMode] = useState<ExecMode>(() => readExecMode());
@@ -498,10 +483,8 @@ export function App() {
   // Per-thread read state (sidebar unread dot + Mark as read/unread).
   const [threadReadAt, setThreadReadAt] = useState<Record<string, string>>(() => readThreadReadAtMap());
   const [manualUnreadIds, setManualUnreadIds] = useState<Set<string>>(() => new Set(readThreadManualUnreadIds()));
-  const threadsRef = useRef<ThreadDto[]>([]);
-  threadsRef.current = threads;
-  const manualUnreadRef = useRef<Set<string>>(manualUnreadIds);
-  manualUnreadRef.current = manualUnreadIds;
+  const threadsRef = useCommittedRef<ThreadDto[]>(threads);
+  const manualUnreadRef = useCommittedRef<Set<string>>(manualUnreadIds);
   const readBaselineRef = useRef(false);
   const [attentionNonce, setAttentionNonce] = useState(0);
 
@@ -545,7 +528,7 @@ export function App() {
         return next;
       });
     }
-  }, []);
+  }, [threadsRef]);
 
   const markThreadUnread = useCallback((id: string) => {
     setManualUnreadIds((prev) => {
@@ -596,7 +579,7 @@ export function App() {
     if (typeof document === 'undefined' || document.visibilityState !== 'visible' || !document.hasFocus()) return;
     if (manualUnreadRef.current.has(activeThreadId)) return;
     markThreadRead(activeThreadId, false);
-  }, [activeThreadId, viewMode, activeThreadLastMessageAt, attentionNonce, markThreadRead]);
+  }, [manualUnreadRef, activeThreadId, viewMode, activeThreadLastMessageAt, attentionNonce, markThreadRead]);
 
   useEffect(() => {
     const bump = () => {
@@ -635,6 +618,17 @@ export function App() {
     typeof window !== 'undefined' && window.innerWidth >= 240 && window.innerWidth < 768 ? false : readRightOpen(),
   );
   const [rightExpanded, setRightExpanded] = useState<boolean>(() => readRightExpanded());
+  useEffect(() => {
+    const onInspect = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string }>).detail;
+      setSelectedSubagentId(detail?.id ?? null);
+      setRightTab('subagents');
+      setRightOpen(true);
+      setRightExpanded(false);
+    };
+    window.addEventListener('vcore:inspect-subagent', onInspect);
+    return () => window.removeEventListener('vcore:inspect-subagent', onInspect);
+  }, []);
   const [revealRequest, setRevealRequest] = useState<{ path: string; nonce: number } | null>(null);
   const [localFileMenu, setLocalFileMenu] = useState<{ x: number; y: number; path: string } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
@@ -683,7 +677,14 @@ export function App() {
   },[activeThreadId]);
   const [composerText, setComposerText] = useState('');
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
-  useEffect(() => { setWorkspaceFiles([]); }, [activeThreadId]);
+  // Reset thread-local selections before the next thread can render them.
+  const [selectionThread, setSelectionThread] = useState(activeThreadId);
+  if (selectionThread !== activeThreadId) {
+    setSelectionThread(activeThreadId);
+    setWorkspaceFiles([]);
+    setSelectedSubagentId(null);
+    setPreviewThreadOverride(null);
+  }
   const [statusErrorByThread, setStatusErrorByThread] = useState<Record<string, string | null>>({});
   const [clearConfirm, setClearConfirm] = useState<{
     title: string;
@@ -711,12 +712,9 @@ export function App() {
   const maxRafRef = useRef<number | null>(null);
   const maxValueRef = useRef(0);
   const maxInitRef = useRef(false);
-  const rightWidthForMaxRef = useRef(rightWidth);
-  rightWidthForMaxRef.current = rightWidth;
-  const sidebarOpenRef = useRef(sidebarOpen);
-  const sidebarWidthRef = useRef(sidebarWidth);
-  sidebarOpenRef.current = sidebarOpen;
-  sidebarWidthRef.current = sidebarWidth;
+  const rightWidthForMaxRef = useCommittedRef(rightWidth);
+  const sidebarOpenRef = useCommittedRef(sidebarOpen);
+  const sidebarWidthRef = useCommittedRef(sidebarWidth);
   const socketRef = useRef<Socket | null>(null);
   const joinedThreadRef = useRef<string | null>(null);
   const joinedWaitersRef = useRef<Map<string, Array<() => void>>>(new Map());
@@ -753,8 +751,8 @@ export function App() {
         const liveThinking = typeof live.metadataJson?.thinking === 'string' ? live.metadataJson.thinking : '';
         const rowThinking = typeof row.metadataJson?.thinking === 'string' ? row.metadataJson.thinking : '';
         const mergedMeta = {
-          ...(live.metadataJson ?? {}),
-          ...(row.metadataJson ?? {}),
+          ...live.metadataJson,
+          ...row.metadataJson,
           ...(liveThinking.length > rowThinking.length ? { thinking: liveThinking } : {}),
           ...(live.metadataJson?.stepStartedAt && !row.metadataJson?.stepStartedAt
             ? { stepStartedAt: live.metadataJson.stepStartedAt }
@@ -1548,7 +1546,7 @@ export function App() {
             ...(tk
               ? {
                   metadataJson: {
-                    ...(m.metadataJson ?? {}),
+                    ...m.metadataJson,
                     thinking: (m.metadataJson?.thinking || '') + tk,
                   },
                 }
@@ -1938,7 +1936,7 @@ export function App() {
       bgSock.disconnect();
       bgSocketRef.current = null;
     };
-  }, [serverOnline]);
+  }, [threadRef, serverOnline]);
 
   useEffect(() => {
     const bgSock = bgSocketRef.current;
@@ -2052,7 +2050,7 @@ export function App() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, []);
+  }, [sidebarWidthRef, sidebarOpenRef]);
 
   /**
    * Persist the active thread's composer selection (model, thinking effort,
@@ -2065,7 +2063,7 @@ export function App() {
     const entries = Object.entries(patch);
     if (entries.length === 0) return;
     const merge = (base: Record<string, unknown> | undefined) => {
-      const next: Record<string, unknown> = { ...(base ?? {}) };
+      const next: Record<string, unknown> = { ...base };
       for (const [key, value] of entries) {
         if (value == null || value === '') delete next[key];
         else next[key] = value;
@@ -2103,7 +2101,7 @@ export function App() {
   const [teamEditOpen, setTeamEditOpen] = useState(false);
   const [teamViewMode, setTeamViewMode] = useState<TeamViewMode>('single');
   const [teamSlot, setTeamSlot] = useState<string>(TEAM_AGG_SLOT);
-  const [runningTeamSlotByThread, setRunningTeamSlotByThread] = useState<Record<string, string | null>>({});
+
 
   const activeIsTeam = threads.find((t) => t.id === activeThreadId)?.threadType === 'team';
   const activeIsDirect = threads.find((t) => t.id === activeThreadId)?.threadType === 'direct';
@@ -2146,7 +2144,7 @@ export function App() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [activeIsDirect, activeThreadId, serverOnline]);
+  }, [threadRef, activeIsDirect, activeThreadId, serverOnline]);
   const { info: teamInfo, error: teamInfoError, refresh: refreshTeamInfo } = useTeamChannelInfo(
     activeIsTeam ? activeThreadId : null,
     Boolean(activeIsTeam && serverOnline),
@@ -2178,10 +2176,7 @@ export function App() {
       }
     }
   };
-  const threadRef=useRef(activeThreadId)
-  const streamingRefForTeam=useRef(activeStreaming)
-  threadRef.current=activeThreadId
-  streamingRefForTeam.current=activeStreaming
+  const streamingRefForTeam = useCommittedRef(activeStreaming);
   const {errors:channelErrors,unread}=useChannels(serverOnline&&modeStatus.mode!=='local',activeThreadId,()=>{
     const id=activeThreadId
     if(id)void vcoreApi.listMessages(id).then(rows=>{
@@ -2277,7 +2272,7 @@ export function App() {
               ? {
                   ...t,
                   settingsJson: {
-                    ...(t.settingsJson ?? {}),
+                    ...t.settingsJson,
                     activeGoal: { objective: obj, status: 'active', round: 1, maxRounds: 8 },
                   },
                 }
@@ -2850,22 +2845,6 @@ export function App() {
     }
   }
 
-  async function handleAddKnowledge() {
-    if (!knowledgeInput.trim() || !activeThreadId || !serverOnline) return;
-    const txt = knowledgeInput.trim();
-    setKnowledgeInput('');
-    if (knowledgeTab === 'notes') {
-      const n = await vcoreApi.createNote(activeThreadId, txt);
-      setNotes((prev) => [n, ...prev]);
-    } else if (knowledgeTab === 'todos') {
-      const t = await vcoreApi.createTodo(activeThreadId, txt);
-      setTodos((prev) => [...prev, t]);
-    } else {
-      const p = await vcoreApi.createPlan(activeThreadId, txt, `# ${txt}\n`);
-      setPlans((prev) => [p, ...prev]);
-    }
-  }
-
   const rightRailItems: Array<{ id: RightTab; label: string; icon: typeof Folder }> = [
     { id: 'context', label: 'Context', icon: ChartPie },
     { id: 'explorer', label: 'Explorer', icon: Folder },
@@ -2885,97 +2864,98 @@ export function App() {
     if (isMobile) setSidebarOpen(false);
   }
 
-  // Keep global shortcut callbacks bound to live render state.
-  globalShortcutActionsRef.current = {
-    openAutomations,
-    selectAdjacentThread: (delta) => {
-      const visible = threads
-        .filter((t) => !(t.settingsJson as Record<string, unknown> | undefined)?.archived)
-        .sort((a, b) => {
-          const ap = (a.settingsJson as Record<string, unknown> | undefined)?.pinned ? 1 : 0;
-          const bp = (b.settingsJson as Record<string, unknown> | undefined)?.pinned ? 1 : 0;
-          if (ap !== bp) return bp - ap;
-          return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
-        });
-      if (visible.length === 0) return;
-      const idx = visible.findIndex((t) => t.id === activeThreadId);
-      const nextIdx =
-        idx < 0
-          ? 0
-          : (idx + delta + visible.length) % visible.length;
-      navigateTo('chat', visible[nextIdx].id);
-    },
-    cycleRightTab: (delta) => {
-      const order = rightRailItems.map((i) => i.id);
-      if (!rightOpen) {
-        setRightOpen(true);
-        return;
-      }
-      const idx = order.indexOf(rightTab);
-      const nextIdx = idx < 0 ? 0 : (idx + delta + order.length) % order.length;
-      setRightTab(order[nextIdx]);
-    },
-    pinActiveThread: () => {
-      if (!activeThreadId || !serverOnline) return;
-      const cur = threads.find((t) => t.id === activeThreadId);
-      if (!cur) return;
-      const nextPinned = !Boolean((cur.settingsJson as Record<string, unknown> | undefined)?.pinned);
-      void vcoreApi
-        .updateThread(cur.id, { pinned: nextPinned })
-        .then((updated) => {
-          setThreads((prev) => prev.map((x) => (x.id === cur.id ? updated : x)));
-          toast.info(nextPinned ? 'Conversation pinned' : 'Conversation unpinned');
-        })
-        .catch(() => {});
-    },
-    archiveActiveThread: () => {
-      if (!activeThreadId || !serverOnline) return;
-      const cur = threads.find((t) => t.id === activeThreadId);
-      if (!cur) return;
-      void vcoreApi
-        .updateThread(cur.id, { archived: true })
-        .then((updated) => {
-          setThreads((prev) => prev.map((x) => (x.id === cur.id ? updated : x)));
-          toast.info('Conversation archived');
-        })
-        .catch(() => {});
-    },
-    toggleMaximizeSidePanel: () => {
-      if (!rightOpen) {
-        setRightOpen(true);
-        setRightExpanded(true);
-      } else {
-        setRightExpanded((v) => !v);
-      }
-    },
-    toggleOverviewPanel: () => {
-      if (rightOpen && rightTab === 'context') {
-        setRightOpen(false);
-      } else {
-        setRightOpen(true);
-        setRightTab('context');
-        setRightExpanded(false);
-      }
-    },
-    toggleTerminal: () => {
-      if (rightOpen && rightTab === 'terminal') {
-        setRightOpen(false);
-      } else {
+  // Publish shortcut handlers only after React commits their render.
+  useLayoutEffect(() => {
+    globalShortcutActionsRef.current = {
+      openAutomations,
+      selectAdjacentThread: (delta) => {
+        const visible = threads
+          .filter((t) => !(t.settingsJson as Record<string, unknown> | undefined)?.archived)
+          .sort((a, b) => {
+            const ap = (a.settingsJson as Record<string, unknown> | undefined)?.pinned ? 1 : 0;
+            const bp = (b.settingsJson as Record<string, unknown> | undefined)?.pinned ? 1 : 0;
+            if (ap !== bp) return bp - ap;
+            return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
+          });
+        if (visible.length === 0) return;
+        const idx = visible.findIndex((t) => t.id === activeThreadId);
+        const nextIdx =
+          idx < 0
+            ? 0
+            : (idx + delta + visible.length) % visible.length;
+        navigateTo('chat', visible[nextIdx].id);
+      },
+      cycleRightTab: (delta) => {
+        const order = rightRailItems.map((i) => i.id);
+        if (!rightOpen) {
+          setRightOpen(true);
+          return;
+        }
+        const idx = order.indexOf(rightTab);
+        const nextIdx = idx < 0 ? 0 : (idx + delta + order.length) % order.length;
+        setRightTab(order[nextIdx]);
+      },
+      pinActiveThread: () => {
+        if (!activeThreadId || !serverOnline) return;
+        const cur = threads.find((t) => t.id === activeThreadId);
+        if (!cur) return;
+        const nextPinned = !(cur.settingsJson as Record<string, unknown> | undefined)?.pinned;
+        void vcoreApi
+          .updateThread(cur.id, { pinned: nextPinned })
+          .then((updated) => {
+            setThreads((prev) => prev.map((x) => (x.id === cur.id ? updated : x)));
+            toast.info(nextPinned ? 'Conversation pinned' : 'Conversation unpinned');
+          })
+          .catch(() => {});
+      },
+      archiveActiveThread: () => {
+        if (!activeThreadId || !serverOnline) return;
+        const cur = threads.find((t) => t.id === activeThreadId);
+        if (!cur) return;
+        void vcoreApi
+          .updateThread(cur.id, { archived: true })
+          .then((updated) => {
+            setThreads((prev) => prev.map((x) => (x.id === cur.id ? updated : x)));
+            toast.info('Conversation archived');
+          })
+          .catch(() => {});
+      },
+      toggleMaximizeSidePanel: () => {
+        if (!rightOpen) {
+          setRightOpen(true);
+          setRightExpanded(true);
+        } else {
+          setRightExpanded((v) => !v);
+        }
+      },
+      toggleOverviewPanel: () => {
+        if (rightOpen && rightTab === 'context') {
+          setRightOpen(false);
+        } else {
+          setRightOpen(true);
+          setRightTab('context');
+          setRightExpanded(false);
+        }
+      },
+      toggleTerminal: () => {
+        if (rightOpen && rightTab === 'terminal') {
+          setRightOpen(false);
+        } else {
+          setRightOpen(true);
+          setRightTab('terminal');
+          setRightExpanded(false);
+        }
+      },
+      newTerminalTab: () => {
         setRightOpen(true);
         setRightTab('terminal');
         setRightExpanded(false);
-      }
-    },
-    newTerminalTab: () => {
-      setRightOpen(true);
-      setRightTab('terminal');
-      setRightExpanded(false);
-      pendingTerminal.current = {thread:activeThreadId,count:pendingTerminal.current.thread===activeThreadId ? pendingTerminal.current.count+1 : 1};
-      requestTerminal(n=>n+1);
-    },
-  };
+        pendingTerminal.current = {thread:activeThreadId,count:pendingTerminal.current.thread===activeThreadId ? pendingTerminal.current.count+1 : 1};
+        requestTerminal(n=>n+1);
+      },
+    };
+  });
 
-  const startFreshRef = useRef<((opts?: { projectId?: string | null; assistantCode?: string | null }) => void) | null>(null);
   function startFreshConversation(opts?: { projectId?: string | null; assistantCode?: string | null }) {
     const targetProject = opts?.projectId ? projects.find((p) => p.id === opts.projectId) ?? null : null;
     const nextAssistantCode =
@@ -3009,7 +2989,9 @@ export function App() {
     navigateTo('chat', null);
     setFocusComposerSignal((n) => n + 1);
   }
-  startFreshRef.current = startFreshConversation;
+  useLayoutEffect(() => {
+    startFreshRef.current = startFreshConversation;
+  });
 
   const canGoBack = navIndex > 0;
   const canGoForward = navIndex < navHistory.length - 1;
@@ -3075,7 +3057,9 @@ export function App() {
     setActiveThreadId(target.threadId);
     if (target.threadId === null) setMessages([]);
   }
-  navHistoryActionsRef.current = { back: handleGoBack, forward: handleGoForward };
+  useLayoutEffect(() => {
+    navHistoryActionsRef.current = { back: handleGoBack, forward: handleGoForward };
+  });
 
   function handleDragMouseDown(e: ReactMouseEvent<HTMLElement>) {
     if (!inTauri || e.button !== 0 || e.detail !== 1) return;
@@ -3288,7 +3272,7 @@ export function App() {
       maxRafRef.current = requestAnimationFrame(frame);
     };
     maxRafRef.current = requestAnimationFrame(frame);
-  }, [rightMaximized, rightPanelAllowed, rightOpen]);
+  }, [rightWidthForMaxRef, rightMaximized, rightPanelAllowed, rightOpen]);
 
   useEffect(
     () => () => {
@@ -3739,7 +3723,7 @@ export function App() {
     const me =
       authUser?.displayName || authUser?.username || users[0]?.displayName || users[0]?.username || '';
     const meKey = me.trim().toLowerCase();
-    const messages: MessageDto[] = feed.posts.map(([author, text, at], i) => {
+    const roomMessages: MessageDto[] = feed.posts.map(([author, text, at], i) => {
       const authorKey = author.trim().toLowerCase();
       const matchedAsst = assistants.find(
         (a) => a.name.trim().toLowerCase() === authorKey || a.code.trim().toLowerCase() === authorKey,
@@ -3805,7 +3789,7 @@ export function App() {
             : undefined
         }
         threadId={null}
-        messages={messages}
+        messages={roomMessages}
         liveTools={NO_LIVE_TOOLS}
         assistants={assistants}
         selectedAssistant=""
@@ -4432,10 +4416,10 @@ export function App() {
                 // was deleted.
                 setSelectedProviderId((prev) => {
                   if (prev && next.some((x) => x.id === prev)) return prev;
-                  const activeThread = activeThreadId
+                  const selectedThread = activeThreadId
                     ? threads.find((t) => t.id === activeThreadId)
                     : undefined;
-                  const savedRaw = activeThread?.settingsJson?.modelId;
+                  const savedRaw = selectedThread?.settingsJson?.modelId;
                   const saved = typeof savedRaw === 'string' ? savedRaw.trim() : '';
                   if (saved && next.some((x) => x.id === saved)) return saved;
                   const def = next.find((x) => x.isDefault) || next[0];

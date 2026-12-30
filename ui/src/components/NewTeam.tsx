@@ -824,8 +824,8 @@ export function NewTeam({
                       options={ROLE_OPTIONS}
                       onChange={(v) =>
                         invite(
-                          guests.map((item, k) =>
-                            i === k ? { ...g, role: v as Person['role'] } : item,
+                          guests.map((guestItem, k) =>
+                            i === k ? { ...g, role: v as Person['role'] } : guestItem,
                           ),
                         )
                       }

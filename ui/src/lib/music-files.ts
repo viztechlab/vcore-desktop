@@ -47,13 +47,15 @@ export async function inspectMusic(file: File) {
       const done = () => {
         clearTimeout(timeout);
         if(Number.isFinite(media.duration)) info.duration=media.duration;
-        media.onerror = media.onloadedmetadata = null;
+        media.removeEventListener('error', done);
+        media.removeEventListener('loadedmetadata', done);
         media.removeAttribute('src');
         resolve();
       };
       const timeout = setTimeout(done, 3500);
       media.preload='metadata';
-      media.onloadedmetadata=media.onerror=done;
+      media.addEventListener('loadedmetadata', done);
+      media.addEventListener('error', done);
       media.src=url;
     });
   } finally { URL.revokeObjectURL(url); }

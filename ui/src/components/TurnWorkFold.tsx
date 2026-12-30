@@ -108,7 +108,8 @@ function deriveLiveActivity(
 /** Hold each live status briefly so fast tool hand-offs never flicker. */
 function useSteadyLiveActivity(live: boolean, raw: LiveActivityState): LiveActivityState | null {
   const [shown, setShown] = useState<LiveActivityState | null>(() => (live ? raw : null));
-  const shownAtRef = useRef<number>(Date.now());
+  const [mountedAt] = useState(Date.now);
+  const shownAtRef = useRef(mountedAt);
   const rawKey = `${raw.kind}|${raw.label}|${raw.heading ?? ''}|${raw.shellSessionId ?? ''}`;
 
   useEffect(() => {
@@ -244,12 +245,13 @@ function stripInternalControlTags(raw?: string | null): string {
   return raw.replace(PRIOR_TOOL_ACTIVITY_RE, '').trim();
 }
 
+const isTaskCard = (msg: MessageDto) => Boolean((msg.metadataJson as Record<string, any> | null | undefined)?.task);
+
 export function buildDesktopTurnFeed(
   messages: MessageDto[],
   liveTools?: Record<string, UiToolCall[]>,
 ): TurnFeedItem[] {
   const out: TurnFeedItem[] = [];
-  const isTaskCard = (msg: MessageDto) => Boolean((msg.metadataJson as Record<string, any> | null | undefined)?.task);
   let i = 0;
   while (i < messages.length) {
     const m = messages[i];

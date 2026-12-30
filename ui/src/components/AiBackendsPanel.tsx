@@ -368,7 +368,10 @@ function dtoToDraft(p: ProviderDto): DraftState {
   };
 }
 
-export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, users = [], shares = [], onSharesChange }: Props) {
+const EMPTY_USERS: UserDto[] = [];
+const EMPTY_SHARES: ShareGrantDto[] = [];
+
+export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, users = EMPTY_USERS, shares = EMPTY_SHARES, onSharesChange }: Props) {
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [shareTarget, setShareTarget] = useState<ProviderDto | null>(null);
@@ -505,14 +508,6 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
       vcoreApi.listProviderGroups().then(setGroups).catch(() => undefined),
     ]);
   }
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return providers;
-    return providers.filter((p) =>
-      `${p.name} ${p.providerType} ${p.modelId} ${p.code || ''}`.toLowerCase().includes(q)
-    );
-  }, [providers, search]);
 
   const activeCount = useMemo(() => providers.filter((p) => p.isActive).length, [providers]);
 

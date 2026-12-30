@@ -96,17 +96,20 @@ export function workspaceLabel(key: string | null, threads: WorkspaceThreadOptio
   return workspaceFolderName(k);
 }
 
+const EMPTY_THREADS: WorkspaceThreadOption[] = [];
+const EMPTY_PROJECT_FOLDERS: string[] = [];
+
 export function WorkspaceFootnote({
   value,
   onChange,
   disabled,
-  threads = [],
+  threads = EMPTY_THREADS,
   currentThreadId,
   variant = 'chat',
   locked,
   lockedProjectName,
   resolvedPath,
-  projectFolders = [],
+  projectFolders = EMPTY_PROJECT_FOLDERS,
   projectDefaultFolder = null,
   projectName = null,
   allowRemote = false,

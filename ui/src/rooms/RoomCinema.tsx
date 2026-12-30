@@ -1,5 +1,6 @@
 // Adapted from Cowork web room-cinema.tsx. Keep the hall geometry in sync.
 
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Crown, Film, LockKeyhole, Mountain, Sparkles } from 'lucide-react';
 import { paletteFromNameV3, renderAvatarFrame, type AvatarPalette } from '../lib/pixel-avatar';
@@ -86,7 +87,9 @@ function SeatedAvatar({ name, palette }: { name: string; palette?: AvatarPalette
     return <canvas ref={ref} width={64} height={64} aria-hidden="true" className="pointer-events-none absolute bottom-[25px] left-1/2 h-16 w-16 -translate-x-1/2 drop-shadow-[0_1px_0_#1c182480] [image-rendering:pixelated]" />;
 }
 
-export function RoomCinema({ snapshot, selfId, hostUserId, bubbles = {}, error, onPick, onSelectUser, selectedUserId = null, lightsOn = true, screenRef, screenFallback, paletteFor, zoom = 1, onFit, onZoomChange }: {
+const EMPTY_BUBBLES: Record<string, string> = {};
+
+export function RoomCinema({ snapshot, selfId, hostUserId, bubbles = EMPTY_BUBBLES, error, onPick, onSelectUser, selectedUserId = null, lightsOn = true, screenRef, screenFallback, paletteFor, zoom = 1, onFit, onZoomChange }: {
     snapshot: CinemaSnapshot | null;
     selfId: string;
     /** The room owner, marked on their plate like a `kind` in the office. */
@@ -291,10 +294,8 @@ export function RoomCinema({ snapshot, selfId, hostUserId, bubbles = {}, error, 
      */
     const [fitVal, setFitVal] = useState(1);
     const fitRef = useRef(1);
-    const zoomRef = useRef(zoom || 1);
-    zoomRef.current = zoom || 1;
-    const onZoomChangeRef = useRef(onZoomChange);
-    onZoomChangeRef.current = onZoomChange;
+    const zoomRef = useCommittedRef(zoom || 1);
+    const onZoomChangeRef = useCommittedRef(onZoomChange);
 
     useEffect(() => {
         const hall = hallRef.current;
@@ -341,7 +342,7 @@ export function RoomCinema({ snapshot, selfId, hostUserId, bubbles = {}, error, 
         };
         vp.addEventListener('wheel', onWheel, { passive: false });
         return () => vp.removeEventListener('wheel', onWheel);
-    }, []);
+    }, [zoomRef, onZoomChangeRef]);
 
     // Two-finger pinch zooms the hall around the midpoint (phone gesture).
     useEffect(() => {
@@ -408,7 +409,7 @@ export function RoomCinema({ snapshot, selfId, hostUserId, bubbles = {}, error, 
             vp.removeEventListener('gesturestart', preventGesture);
             vp.removeEventListener('gesturechange', preventGesture);
         };
-    }, []);
+    }, [zoomRef, onZoomChangeRef]);
 
     /**
      * Centre the hall in its box, the same way the office's fit centres the

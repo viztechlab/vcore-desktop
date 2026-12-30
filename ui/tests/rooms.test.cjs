@@ -120,6 +120,8 @@ async function ready(port, child) {
     const offline=await post(hostPort,'studio',localConfig);
     if(offline.scope!=='local'||!offline.editor)throw Error('Local library unavailable');
     fs.writeFileSync(path.join(localConfig.roms,'nes/offline.nes'),Buffer.alloc(32));
+    // A plain list reuses the on-disk catalog, including after switching modes.
+    await post(hostPort, 'studio', {cmd:'arcade', via:'local', room:localRoom, op:'scan'});
     await post(hostPort, 'mode', { mode: 'host', port: tlsPort });
     await post(joinPort, 'mode', { mode: 'join', joinUrl: '127.0.0.1:' + tlsPort });
     const ticket = await post(hostPort, 'studio', { cmd: 'ticket', name: 'Guest' });
@@ -129,9 +131,9 @@ async function ready(port, child) {
     const btn = (name) => page.getByRole('button', { name, exact: true });
     const snap = (name) => page.screenshot({ path: file(name + '.png') });
     try {
-      await btn('Enter Room').click();
+      await page.locator('.rs-row button').filter({ hasText: 'General' }).click();
       await page.locator('.rs-stage').waitFor();
-      await other.getByText('Enter Room').click();
+      await other.locator('.rs-row button').filter({ hasText: 'General' }).click();
       await other.locator('.rs-stage').waitFor();
       // Desks are painted on the scene canvas (no DOM desk buttons): seat the
       // host through the room API instead of clicking a chair.
@@ -196,7 +198,7 @@ async function ready(port, child) {
       console.log('Cinema capture', file('cinema.png'));
       await page.getByTitle('Lights off - darken the hall').click();
       await page.getByTitle('Lights on', {exact:true}).click();
-      await page.getByTitle('Zoom in',{exact:true}).click();
+      await page.getByTitle('Zoom in (Ctrl+Scroll)', { exact: true }).click();
       await page.getByTitle('Fit cinema').click();
       await other.getByText('Join audio', { exact: true }).click();
       await btn('Mic off').click();
@@ -393,7 +395,7 @@ async function ready(port, child) {
       await page.waitForFunction(roms=>document.getElementById('arc-path-roms').value===roms,roms);
       if(await page.locator('#arc-path-bios').inputValue()!==file('RetroBat/bios'))throw Error('Parent folder mapping');
       await page.getByLabel('BIOS folder',{exact:true}).fill(bios);
-      await btn('Create RetroBat folders').click();
+      await btn('Create folders').click();
       await page.getByText(/Folders ready/).waitFor();
       await snap('arcade-setup');
       await page.evaluate(()=>delete window.__TAURI_INTERNALS__);
@@ -401,6 +403,9 @@ async function ready(port, child) {
       fs.writeFileSync(path.join(roms,'nes/gamelist.xml'),'<gameList><game><path>./test.nes</path><name>Hardware test</name><genre>Diagnostics</genre></game></gameList>');
       fs.writeFileSync(path.join(roms,'nds/System probe.nds'),Buffer.alloc(16));
       await btn('Rescan').click();
+      await btn('Library').click();
+      // The 1060px library needs a wider viewport to expose the backdrop.
+      await page.setViewportSize({width: 1320, height: 765});
       const searchBox=await page.getByLabel('Search the library').boundingBox();
       await page.mouse.move(searchBox.x+30,searchBox.y+12);
       await page.mouse.down();
@@ -410,8 +415,9 @@ async function ready(port, child) {
       await page.mouse.click(30,240);
       await btn('Close Game library').waitFor({state:'hidden'});
       await btn('Game library').click();
+      await page.setViewportSize({width: 1040, height: 765});
       await page.locator('.al-list').getByText('System probe').click();
-      if(await btn('Play game').isEnabled())throw Error('Missing firmware not enforced');
+      if(await btn('Play on this screen').isEnabled())throw Error('Missing firmware not enforced');
       await page.locator('.al-list').getByText('Hardware test').click();
       await snap('arcade-library');
       const second=await post(hostPort,'studio',{cmd:'create',via:'local',name:'Second room',access:'OPEN',areas:[]});
@@ -423,23 +429,23 @@ async function ready(port, child) {
       if(await other.locator('#arc-path-roms').count())throw Error('Guest folder editor');
       await other.getByRole('button',{name:'Request game',exact:true}).click();
       await btn('Review').click();
-      await btn('Play game').click();
+      await btn('Play on this screen').click();
       await page.waitForFunction(
         () => !!document.querySelector('.rs-games iframe')?.contentWindow?.EJS_emulator?.gameManager,
         undefined,
         { timeout: 16000 },
       );
       await btn('Game saves').click();
-      await btn('Save').click();
-      await page.getByText('Saved to slot 1').waitFor();
-      await btn('Load').click();
+      await btn('Quick save').click();
+      await page.getByText('Saved slot 1 to your account').waitFor();
+      await btn('Quick load').click();
       await page.getByText('Loaded slot 1').waitFor();
-      await page.getByPlaceholder('Save name').fill('Session checkpoint');
-      await btn('Save to room').click();
+      await page.getByPlaceholder('Label (e.g. Before boss fight)').fill('Session checkpoint');
+      await btn('Save snapshot').click();
       await page.getByText('Session checkpoint',{exact:true}).waitFor();
-      await btn('Load room save').click();
-      await btn('Confirm load').click();
-      await page.getByText('Loaded room save').waitFor();
+      await page.locator('.vc-card').filter({hasText:'Session checkpoint'}).getByRole('button',{name:'Load',exact:true}).click();
+      await btn('Confirm').click();
+      await page.getByText('Loaded Session checkpoint').waitFor();
       await btn('Close Game saves').click();
       const joining=other.waitForRequest(r=>r.url().endsWith('/api/studio') && r.method()==='POST' && r.postDataJSON().cmd==='ports');
       await other.getByRole('button',{name:'P2 · Join',exact:true}).click();
@@ -463,9 +469,9 @@ async function ready(port, child) {
         window.addEventListener('room-pad', (e) => inputs.push(e.detail));
       });
       await other.getByTitle('On-screen controller').click();
-      await other.locator('.rs-pad').getByText('A', { exact: true }).click();
+      await other.locator('[data-virtual-pad]').getByText('A', { exact: true }).click({delay: 120});
       await page.waitForFunction(() => inputs.some(([port, key, down]) => port === 1 && key === 8 && down));
-      console.log('Local core, local and room saves, remote game stream and P2 input passed');
+      console.log('Local core, account saves, remote game stream and P2 input passed');
       await other.evaluate(()=>{
         const pad={index:0,id:'test pad',mapping:'standard',connected:true,buttons:[],axes:[1,-1,0,0]};
         Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[pad]});
@@ -481,7 +487,7 @@ async function ready(port, child) {
       await other.keyboard.down('ArrowRight');
       await page.waitForFunction(()=>inputs.some(([p,k,v])=>p===1 && k===7 && v));
       await btn('Couch').click();
-      await page.locator('.ga-sheet .vc-row').nth(1).getByText('Block',{exact:true}).click();
+      await page.locator('.ga-sheet .vc-row').filter({hasText: 'Guest'}).getByText('Block',{exact:true}).click();
       await page.waitForFunction(()=>inputs.some(([p,k,v])=>p===1 && k===7 && !v));
       await other.keyboard.up('ArrowRight');
       await btn('Allow').click();
@@ -546,20 +552,24 @@ async function ready(port, child) {
       const game=hash('fceumm:'+hash(rom));
       const battery=await localArc('batteryRead',{game});
       if(!battery.data || Buffer.from(battery.data,'base64')[0]!==69)throw Error('No battery marker');
-      if((await localArc('batteryRead',{game,room:second.id})).revision)throw Error('Battery leaked across rooms');
+      const sameOwner = await localArc('batteryRead', {game, room: second.id});
+      if (sameOwner.revision !== battery.revision || sameOwner.data !== battery.data) throw Error('Account battery save unavailable in second room');
       const changed=Buffer.from(battery.data,'base64');
       changed[19]=57;
       await localArc('batteryWrite',{...battery,game,data:changed.toString('base64')});
       await btn('Game library').click();
       await page.locator('.al-list').getByText('Hardware test').click();
-      await btn('Play game').click();
-      await page.locator('button[aria-label="Game saves"]:enabled').waitFor();
+      await page.getByRole('button', { name: /^(Continue|Play on this screen)$/ }).click();
+      // The drawer can open before the WASM core is ready to read save files.
+      await btn('Game saves').click();
+      await page.getByRole('button', { name: 'Quick save', disabled: false }).waitFor();
+      await btn('Close Game saves').click();
       await page.waitForFunction(()=>document.querySelector('.rs-games iframe')?.contentWindow?.EJS_emulator?.gameManager?.getSaveFile()?.[19]===57,undefined,{timeout:12000});
       await btn('Stop the game').click();
       await page.getByText('No game running').waitFor();
       const stale=await localArc('batteryWrite',{...battery,game}).then(()=>'',e=>String(e));
       if(!stale.includes('newer battery save'))throw Error('Stale save replaced recent progress');
-      console.log('Room battery save, restore and guest restrictions passed');
+      console.log('Account battery save, restore and guest restrictions passed');
       // Marker bytes exercise filename matching and host-only transport, never boot a DS.
       for(const name of ['BIOS7.BIN','bios9.bin','firmware.bin'])fs.writeFileSync(path.join(bios,name),Buffer.from([9,7]));
       const updated=await localArc('scan');

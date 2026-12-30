@@ -8,7 +8,6 @@ import { ArrowLeft, Camera, Check, ChevronRight, Compass, Cpu, Database, Downloa
 import { AppearanceSettings } from './AppearanceSettings';
 import { AudioSettings } from './AudioSettings';
 import { AvatarPicker } from './ui/AvatarPicker';
-import { Combobox } from './ui/Combobox';
 import { DownloadSettings } from './DownloadSettings';
 import { ShortcutsSettings } from './ShortcutsSettings';
 import { buildDynamicSettingsIndex, searchSettingsIndex, type SettingSearchResult } from '../lib/settings-search';

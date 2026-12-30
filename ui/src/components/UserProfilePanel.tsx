@@ -16,11 +16,11 @@ interface UserProfilePanelProps {
 export function resizeAvatarFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.onload = () => {
+    reader.addEventListener('error', () => reject(new Error('Could not read image file.')));
+    reader.addEventListener('load', () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Unsupported image format.'));
-      img.onload = () => {
+      img.addEventListener('error', () => reject(new Error('Unsupported image format.')));
+      img.addEventListener('load', () => {
         const size = 256;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -35,9 +35,9 @@ export function resizeAvatarFile(file: File): Promise<string> {
         const sy = (img.height - side) / 2;
         ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
         resolve(canvas.toDataURL('image/jpeg', 0.88));
-      };
+      });
       img.src = String(reader.result);
-    };
+    });
     reader.readAsDataURL(file);
   });
 }

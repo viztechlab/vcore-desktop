@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, ExternalLink, FolderTree, Loader2, MessageSquarePlus, RefreshCw, Users, X } from 'lucide-react';
@@ -163,8 +164,7 @@ export function RoomPanel({ info, chat, team, general, target, onClose, address,
    *  the full New Conversation page. */
   const [startingChat, setStartingChat] = useState(false);
   const autoChatRef = useRef<string | null>(null);
-  const newChatWithRef = useRef(chat?.newChatWith);
-  newChatWithRef.current = chat?.newChatWith;
+  const newChatWithRef = useCommittedRef(chat?.newChatWith);
 
   const dmThread =
     target.kind === 'user'

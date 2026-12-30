@@ -16,7 +16,6 @@ import {
   ClipboardList,
   Copy,
   CornerUpLeft,
-  Cpu,
   FileText,
   Forward,
   GitFork,
@@ -71,16 +70,16 @@ const chatScrollCache = new DisplayCache<{ pinned: boolean; scrollTop: number }>
 function fileToResizedDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image'));
-    reader.onload = () => {
+    reader.addEventListener('error', () => reject(new Error('Failed to read image')));
+    reader.addEventListener('load', () => {
       const raw = String(reader.result);
       if (file.size <= 160 * 1024) {
         resolve(raw);
         return;
       }
       const img = new Image();
-      img.onerror = () => resolve(raw);
-      img.onload = () => {
+      img.addEventListener('error', () => resolve(raw));
+      img.addEventListener('load', () => {
         const maxDim = 1280;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
@@ -98,9 +97,9 @@ function fileToResizedDataUrl(file: File): Promise<string> {
         }
         ctx.drawImage(img, 0, 0, width, height);
         resolve(canvas.toDataURL('image/jpeg', 0.85));
-      };
+      });
       img.src = raw;
-    };
+    });
     reader.readAsDataURL(file);
   });
 }
@@ -392,6 +391,8 @@ function fmtHoverTime(iso: string): string {
   }
 }
 
+const isRunningStatus = (s?: string) => s === 'running' || s === 'streaming';
+
 function mergeToolCalls(m: MessageDto, live: LiveToolChip[] | undefined): UiToolCall[] {
   const persisted: UiToolCall[] = (m.toolCallsJson ?? []).map((tc) => ({
     id: tc.id,
@@ -415,7 +416,6 @@ function mergeToolCalls(m: MessageDto, live: LiveToolChip[] | undefined): UiTool
   }));
   if (persisted.length === 0) return liveMapped;
   const persistedIds = new Set(persisted.map((p) => p.id));
-  const isRunningStatus = (s?: string) => s === 'running' || s === 'streaming';
   return [
     ...persisted.map((p) => {
       const mapped = live.find((x) => x.id === p.id);
@@ -714,32 +714,6 @@ const MessageRow = memo(function MessageRow({
   const paced = usePacedContent(content, Boolean(isAssistant && streaming));
   const displayContent = paced.text;
 
-  if (isSystem && /^\[Compacted \d+ earlier messages?\]/i.test(content)) {
-    const [headline, ...rest] = content.split('\n');
-    const details = rest.join('\n').trim();
-    return (
-      <div id={`msg-${m.id}`} className="my-2 flex flex-col items-center">
-        <button
-          type="button"
-          onClick={() => setCompactOpen((v) => !v)}
-          className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-          style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
-          title="Click to toggle compacted summary"
-        >
-          <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--accent)' }} />
-          <span>{headline.replace(/^\[|\]$/g, '')}</span>
-        </button>
-        {compactOpen && details && (
-          <div
-            className="mt-2 w-full max-w-2xl rounded-xl border p-3 text-[11.5px] whitespace-pre-wrap font-mono"
-            style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
-          >
-            {details}
-          </div>
-        )}
-      </div>
-    );
-  }
   const handleCopy = () => {
     if (!content) return;
     navigator.clipboard
@@ -810,6 +784,33 @@ const MessageRow = memo(function MessageRow({
       },
     });
   }, [canOpenActions, onOpenMobileMenu, m, displayName, isMine, canEdit, canDelete]);
+
+  if (isSystem && /^\[Compacted \d+ earlier messages?\]/i.test(content)) {
+    const [headline, ...rest] = content.split('\n');
+    const details = rest.join('\n').trim();
+    return (
+      <div id={`msg-${m.id}`} className="my-2 flex flex-col items-center">
+        <button
+          type="button"
+          onClick={() => setCompactOpen((v) => !v)}
+          className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+          style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+          title="Click to toggle compacted summary"
+        >
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--accent)' }} />
+          <span>{headline.replace(/^\[|\]$/g, '')}</span>
+        </button>
+        {compactOpen && details && (
+          <div
+            className="mt-2 w-full max-w-2xl rounded-xl border p-3 text-[11.5px] whitespace-pre-wrap font-mono"
+            style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+          >
+            {details}
+          </div>
+        )}
+      </div>
+    );
+  }
   const cancelEdit = () => {
     setEditing(false);
     setEditDraft(m.content ?? '');
@@ -2605,8 +2606,8 @@ export function ChatStage(props: Props) {
             try {
               const dataUrl = await new Promise<string>((resolve, reject) => {
                 const reader = new FileReader();
-                reader.onerror = () => reject(new Error('Failed to read audio'));
-                reader.onload = () => resolve(String(reader.result || ''));
+                reader.addEventListener('error', () => reject(new Error('Failed to read audio')));
+                reader.addEventListener('load', () => resolve(String(reader.result || '')));
                 reader.readAsDataURL(att.file);
               });
               refs.push(`![${att.file.name}](${dataUrl})`);

@@ -54,12 +54,14 @@ export function encode(bytes: Uint8Array) {
     raw += String.fromCharCode(...bytes.subarray(i, i + 16384));
   return btoa(raw);
 }
+
+const hex = async (bytes: BufferSource) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+
 export async function fingerprint(file: File, core: string) {
   const data = await file.arrayBuffer();
-  const hex = async (bytes: BufferSource) =>
-    Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
-      b.toString(16).padStart(2, '0'),
-    ).join('');
   return hex(new TextEncoder().encode(core + ':' + (await hex(data))));
 }
 export type Conflict = {
@@ -247,12 +249,14 @@ export const fetchArcadeVideoBlobUrl = async (
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   let mime = 'video/mp4';
-  while (!signal?.aborted) {
+  for (;;) {
+    if (signal?.aborted) return null;
     const r = await arcade<{ size: number; mime?: string; data: string }>(addr, 'videoPart', {
       id,
       version,
       offset,
     });
+    if (signal?.aborted) return null;
     const bytes = decode(r.data);
     if (!bytes.length) break;
     if (r.mime) mime = r.mime;

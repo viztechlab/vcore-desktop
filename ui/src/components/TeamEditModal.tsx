@@ -27,13 +27,16 @@ const DEFAULT_MODE: ModeStatus = {
   mdnsEnabled: false,
 };
 
+const EMPTY_USERS: UserDto[] = [];
+const EMPTY_THREADS: WorkspaceThreadOption[] = [];
+
 export function TeamEditModal({
   open,
   threadId,
   info,
   assistants,
-  users = [],
-  threads = [],
+  users = EMPTY_USERS,
+  threads = EMPTY_THREADS,
   mode = DEFAULT_MODE,
   onClose,
   onSaved,

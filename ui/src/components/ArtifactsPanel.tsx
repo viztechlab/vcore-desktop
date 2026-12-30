@@ -168,6 +168,7 @@ export function ArtifactsPanel({
   share: (item: Item) => void;
   thread: string | null;
 }) {
+  const [error, setError] = useState('');
   const [remotes, setRemotes] = useState<string[][]>([]);
   const [remote, setRemote] = useState('');
   const remoteArgs = remote ? { threadId: remote, remote: true } : {};
@@ -192,7 +193,6 @@ export function ArtifactsPanel({
   const [width, setWidth] = useState('100%');
   const [output, setOutput] = useState<OutputView | null>(null);
   const [showRawOutput, setShowRawOutput] = useState(false);
-  const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');

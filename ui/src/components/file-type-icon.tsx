@@ -38,14 +38,14 @@ export function fileTypeIcon(name: string, opts: { isDir?: boolean; expanded?: b
     }
     // A query is not "a source file". Same colour family as the database icon,
     // different glyph, so the two read as related but never get confused.
-    if (/\.sql$/.test(n)) {
+    if (n.endsWith('.sql')) {
         return <FileCode2 className={`${ICON} text-teal-400`} />;
     }
     if (/\.(xlsx?|csv|ods)$/.test(n)) return <FileSpreadsheet className={`${ICON} text-emerald-400`} />;
     if (/\.(zip|rar|7z|tar|gz|bz2)$/.test(n)) return <Archive className={`${ICON} text-[var(--text-muted)]`} />;
     if (/\.(docx?|rtf|odt)$/.test(n)) return <FileType className={`${ICON} text-sky-500`} />;
     if (/\.(pptx?|odp)$/.test(n)) return <Presentation className={`${ICON} text-orange-400`} />;
-    if (/\.pdf$/.test(n)) return <FileText className={`${ICON} text-red-400`} />;
+    if (n.endsWith('.pdf')) return <FileText className={`${ICON} text-red-400`} />;
     if (IMAGE_EXTS.has(n.split('.').pop() ?? '')) return <Image className={`${ICON} text-violet-400`} />;
     if (/\.(json|xml|yaml|yml|toml)$/.test(n)) return <FileJson className={`${ICON} text-sky-400`} />;
     if (/\.(js|ts|jsx|tsx|py|java|cs|cpp|c|h|sh|bat|ps1|mjs|cjs)$/.test(n)) return <FileCode className={`${ICON} text-sky-400`} />;

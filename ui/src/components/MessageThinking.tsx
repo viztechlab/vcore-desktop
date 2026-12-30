@@ -22,7 +22,6 @@ export function MessageThinking({
   isStreaming,
   isFailed = false,
   durationMs,
-  startedAt,
 }: {
   text: string;
   isStreaming: boolean;

@@ -1,3 +1,4 @@
+import { lastPathSegment } from './path-segment';
 import { getApiBase } from './api';
 import { saveBlobDownload, saveUrlDownload } from './downloads';
 
@@ -58,7 +59,7 @@ export function imageFileName(alt: string, src: string, mime = ''): string {
   if (!name) {
     try {
       const url = src.startsWith('data:') ? '' : new URL(src, window.location.href).pathname;
-      const last = url.split('/').filter(Boolean).pop() ?? '';
+      const last = lastPathSegment(url);
       name = decodeURIComponent(last);
     } catch {
       name = '';
@@ -76,8 +77,8 @@ async function blobToPng(blob: Blob): Promise<Blob> {
     const img = new Image();
     img.decoding = 'async';
     await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Could not decode the image.'));
+      img.addEventListener('load', () => resolve());
+      img.addEventListener('error', () => reject(new Error('Could not decode the image.')));
       img.src = url;
     });
     const width = img.naturalWidth || img.width;

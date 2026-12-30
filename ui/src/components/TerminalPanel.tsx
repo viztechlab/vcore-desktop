@@ -19,7 +19,7 @@ import {
   RefreshCcw,
   Layers,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   getWsBase,req,
   RemoteWorkspaceDto,
@@ -119,7 +119,7 @@ function releaseLabel(scope: string, sessionId: string) {
 function pruneLabels(scope: string, liveIds: Set<string>, keepIds: Set<string>) {
   const map = readLabels(scope);
   let changed = false;
-  for (const id of [...map.keys()]) {
+  for (const id of map.keys()) {
     if (liveIds.has(id) || keepIds.has(id)) continue;
     map.delete(id);
     changed = true;
@@ -441,17 +441,17 @@ export function TerminalPanel({
     wsRef.current = ws;
 
     let alive = true;
-    ws.onclose = () => {
+    ws.addEventListener('close', () => {
       if (alive) setStatus('Disconnected');
-    };
-    ws.onopen = () => {
+    });
+    ws.addEventListener('open', () => {
       if (!alive) return;
       setStatus('Connected');
       fit.fit();
       ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-    };
+    });
 
-    ws.onmessage = (ev) => {
+    ws.addEventListener('message', (ev) => {
       if (!alive) return;
       if (ev.data instanceof ArrayBuffer) {
         term.write(new Uint8Array(ev.data));
@@ -482,7 +482,7 @@ export function TerminalPanel({
           term.write(ev.data);
         }
       }
-    };
+    });
 
     const dataSub = term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -544,21 +544,23 @@ export function TerminalPanel({
     selectAll: () => void;
     addToChat: () => void;
   }>({ newTab: () => {}, selectAll: () => {}, addToChat: () => {} });
-  terminalActionRef.current = {
-    newTab: () => {
-      void handleNewShell().catch(fail);
-    },
-    selectAll: () => {
-      termRef.current?.selectAll();
-    },
-    addToChat: () => {
-      const picked = termRef.current?.getSelection() || selection;
-      if (!picked.trim()) return;
-      onSelection(picked);
-      const el = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
-      el?.focus();
-    },
-  };
+  useLayoutEffect(() => {
+    terminalActionRef.current = {
+      newTab: () => {
+        void handleNewShell().catch(fail);
+      },
+      selectAll: () => {
+        termRef.current?.selectAll();
+      },
+      addToChat: () => {
+        const picked = termRef.current?.getSelection() || selection;
+        if (!picked.trim()) return;
+        onSelection(picked);
+        const el = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
+        el?.focus();
+      },
+    };
+  });
 
   // Consume once after the lazy panel has mounted, even on a slow disk.
   useEffect(() => {
@@ -690,7 +692,9 @@ export function TerminalPanel({
   });
   const running = tabs.filter((t) => t.info?.background && !t.exited).length;
   const find = (back = false) => {
-    if (search) back ? searchRef.current?.findPrevious(search) : searchRef.current?.findNext(search);
+    if (!search) return;
+    if (back) searchRef.current?.findPrevious(search);
+    else searchRef.current?.findNext(search);
   };
   const button =
     'h-6 px-1.5 rounded flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-40';

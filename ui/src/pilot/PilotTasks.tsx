@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useEffect, useRef, useState } from 'react';
 import { Combobox } from '../components/ui/Combobox';
 import { Switch } from '../components/ui/Switch';
@@ -64,8 +65,7 @@ export function usePilotTaskActivity(
   const [completed, setCompleted] = useState<{ id: string; thread: string; title: string; status: string } | undefined>(undefined);
   const [signal, setSignal] = useState('');
   const owner = useRef('');
-  const voice = useRef(announce);
-  voice.current = announce;
+  const voice = useCommittedRef(announce);
   const lastTurn = useRef(-1);
   useEffect(() => {
     if (!enabled) {
@@ -129,7 +129,7 @@ export function usePilotTaskActivity(
       window.removeEventListener('pilot-job-submitted', sync);
       window.removeEventListener('storage', reset);
     };
-  }, [enabled]);
+  }, [voice, enabled]);
   useEffect(() => {
     if (!enabled || !owner.current || !state?.lastRequest || state.liveActive ||
         state.status !== 'reply' || !state.replyText || state.epoch === lastTurn.current) return;

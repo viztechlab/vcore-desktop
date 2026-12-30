@@ -77,7 +77,7 @@ export function generateRooftopScene(agentCount: number): SceneDescriptor {
     const rows = Math.max(29, workTop + deskRows * 6 + 3);
 
     const tiles: SceneDescriptor['tiles'] = Array.from({ length: rows }, (_, y) =>
-        Array.from({ length: cols }, (_, x) => {
+        Array.from({ length: cols }, (_cell, x) => {
             if (y < 3 || x === 0 || x === cols - 1) return { type: 'empty' };
             if (x === 1 || x === cols - 2) return { type: 'parapet_v' };
             if (y === 3 || y === rows - 1) return { type: 'parapet_h' };

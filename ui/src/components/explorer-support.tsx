@@ -22,10 +22,12 @@ export function uploadFile(path:string, file:File, progress:(loaded:number)=>voi
     if (token) xhr.setRequestHeader('Authorization','Bearer ' + token);
     xhr.setRequestHeader('Content-Type','application/octet-stream');
     xhr.responseType = 'json';
-    xhr.upload.onprogress = e => progress(e.loaded);
-    xhr.onerror = xhr.onabort = () => reject(new Error('Upload interrupted'));
-    xhr.onload = () => xhr.status >= 200 && xhr.status < 300
-      ? resolve() : reject(new Error(xhr.response?.error || xhr.statusText));
+    xhr.upload.addEventListener('progress', e => progress(e.loaded));
+    const interrupt = () => reject(new Error('Upload interrupted'));
+    xhr.addEventListener('error', interrupt);
+    xhr.addEventListener('abort', interrupt);
+    xhr.addEventListener('load', () => xhr.status >= 200 && xhr.status < 300
+      ? resolve() : reject(new Error(xhr.response?.error || xhr.statusText)));
     xhr.send(file);
   });
 }

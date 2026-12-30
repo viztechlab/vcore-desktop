@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
@@ -57,7 +58,7 @@ export function PilotBar({
   const [settings, setSettings] = useState<PilotSettingsDto | null>(null);
   useEffect(() => {
     const channel = new BroadcastChannel('vcore-pilot-access');
-    channel.onmessage = () => void pilotApi.getSettings().then(res => setSettings(res.settings)).catch(() => {});
+    channel.addEventListener('message', () => void pilotApi.getSettings().then(res => setSettings(res.settings)).catch(() => {}));
     return () => channel.close();
   }, []);
   const [input, setInput] = useState('');
@@ -109,8 +110,7 @@ export function PilotBar({
   }, [providers, thinkingProfiles, settings?.providerId]);
   const speaking = phase === 'speaking' || nativeSpeaking;
   const session = continuous.current ?? liveAudio.current;
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const stateRef = useCommittedRef(state);
   const working = Boolean(state && ['working', 'asking', 'recording'].includes(state.status));
   const interruptible = speaking || working || phase === 'thinking' || phase === 'transcribing';
   const interruptWork = useCallback(() => {
@@ -119,7 +119,7 @@ export function PilotBar({
     void pilotApi.interrupt(current.epoch, current.round)
       .then(next => setState(prev => prev && prev.epoch > next.epoch ? prev : next))
       .catch(err => setLocalError(err instanceof Error ? err.message : 'Could not interrupt Pilot.'));
-  }, []);
+  }, [stateRef]);
   useEffect(() => {
     if (liveAudio.current) liveAudio.current.working = working;
   }, [working, state?.round]);
@@ -218,12 +218,12 @@ export function PilotBar({
     const overlays = new BroadcastChannel('vcore-pilot-overlay');
     let ready = false;
     let waiting: PilotOverlayCommand[] = [];
-    overlays.onmessage = ({ data }) => {
+    overlays.addEventListener('message', ({ data }) => {
       if (data !== 'ready') return;
       ready = true;
       waiting.forEach(cmd => overlays.postMessage(cmd));
       waiting = [];
-    };
+    });
     overlays.postMessage('ping');
     const pairToken = localStorage.getItem('vcore.pairToken');
     const sock = io(`${getApiBase()}/cowork`, {
@@ -429,12 +429,12 @@ export function PilotBar({
         const clip = await engine.stopAndEncode();
         if (turn !== voiceTurn.current) return;
         if (!clip || clip.durationMs < 200) throw new Error("Didn't catch that. Try again.");
-        const { text: transcript } = await transcribeRecording({ wavBase64: clip.base64, browserTranscript: browserText });
+        const { text: recordedText } = await transcribeRecording({ wavBase64: clip.base64, browserTranscript: browserText });
         if (turn !== voiceTurn.current) return;
-        if (transcript.trim()) {
-          setTranscript(transcript.trim());
+        if (recordedText.trim()) {
+          setTranscript(recordedText.trim());
           setPhase('thinking');
-          await submitCommand(transcript.trim(), true);
+          await submitCommand(recordedText.trim(), true);
         } else {
           setLocalError("Didn't catch that. Try again.");
         }
@@ -491,22 +491,22 @@ export function PilotBar({
     setPhase('connecting');
     setInlineSettingsOpen(false);
     try {
-      const [caps, providers] = await Promise.all([
+      const [caps, availableProviders] = await Promise.all([
         vcoreApi.getVoiceCapabilities(),
         settings.providerId || settings.liveProviderId || settings.conversationEngine === 'continuous' ||
           settings.oneWindowOnly || state?.pinnedWindowTitle ? Promise.resolve([]) : vcoreApi.listProviders(),
       ]);
       if (turn !== voiceTurn.current) return;
-      const candidates = providers.filter(p => p.isActive && p.providerType !== 'orchestrator' && (p.isVision || p.visionProxyBackendId));
+      const candidates = availableProviders.filter(p => p.isActive && p.providerType !== 'orchestrator' && (p.isVision || p.visionProxyBackendId));
       const selected = settings.providerId || (candidates.find(p => p.isDefault) ?? candidates.sort((a,b) => a.name.localeCompare(b.name))[0])?.id;
       const native = chooseConversation(settings, Boolean(state?.pinnedWindowTitle), selected, caps.liveBackends);
       if (!native) {
-        const session = new ContinuousVoice(caps, {
+        const voiceSession = new ContinuousVoice(caps, {
           phase: setPhase, transcript: text => { setTranscript(text); setLocalError(null); },
           state: next => setState(prev => prev && prev.epoch > next.epoch ? prev : next), error: setLocalError, end: closeLive,
         });
-        continuous.current = session;
-        await session.start();
+        continuous.current = voiceSession;
+        await voiceSession.start();
         return;
       }
       if (!settings.liveConversation) {

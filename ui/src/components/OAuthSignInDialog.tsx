@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -43,10 +44,8 @@ export function OAuthSignInDialog({
 
   const attemptIdRef = useRef<string | null>(null);
   const completedRef = useRef(false);
-  const onConnectedRef = useRef(onConnected);
-  onConnectedRef.current = onConnected;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const onConnectedRef = useCommittedRef(onConnected);
+  const onCloseRef = useCommittedRef(onClose);
 
   const handleCancel = useCallback(() => {
     const id = attemptIdRef.current;
@@ -55,7 +54,7 @@ export function OAuthSignInDialog({
     }
     attemptIdRef.current = null;
     onCloseRef.current();
-  }, []);
+  }, [onCloseRef]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,7 +131,7 @@ export function OAuthSignInDialog({
       }
       attemptIdRef.current = null;
     };
-  }, [open, providerType]);
+  }, [onConnectedRef, open, providerType]);
 
   useEffect(() => {
     if (!open) return;

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCommittedRef } from '../lib/use-committed-ref';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
 import { pilotApi, type LocalWhisperStatusDto } from '../lib/pilot-api';
 import { toast } from '../lib/toast';
@@ -8,8 +9,7 @@ export function WhisperModels({ status, onChange }: {
   onChange: (status: LocalWhisperStatusDto) => void;
 }) {
   const [installingWhisper, setInstallingWhisper] = useState(false);
-  const update = useRef(onChange);
-  update.current = onChange;
+  const update = useCommittedRef(onChange);
   useEffect(() => {
     if (!installingWhisper && !status?.downloading) return;
     const timer = window.setInterval(() => {
@@ -26,7 +26,7 @@ export function WhisperModels({ status, onChange }: {
         .catch(() => {});
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [installingWhisper, status?.downloading]);
+  }, [update, installingWhisper, status?.downloading]);
 
   async function handleInstallLocalWhisper(modelId?: string) {
     setInstallingWhisper(true);

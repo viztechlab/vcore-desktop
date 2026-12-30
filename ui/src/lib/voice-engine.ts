@@ -286,12 +286,12 @@ export function encodePcmToWav(samples: Float32Array, sampleRate = TARGET_SAMPLE
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to encode audio recording'));
-    reader.onload = () => {
+    reader.addEventListener('error', () => reject(new Error('Failed to encode audio recording')));
+    reader.addEventListener('load', () => {
       const str = String(reader.result || '');
       const idx = str.indexOf(',');
       resolve(idx >= 0 ? str.slice(idx + 1) : str);
-    };
+    });
     reader.readAsDataURL(blob);
   });
 }
@@ -518,7 +518,7 @@ export class WavAudioCapture {
 
   /** Live normalized spectrum bars (0..1) focused on vocal frequencies. */
   getSpectrum(barCount: number): number[] {
-    const out = new Array<number>(barCount).fill(0);
+    const out = Array.from({ length: barCount }, () => 0);
     if (!this.analyser || this.muted) return out;
     this.analyser.getByteFrequencyData(this.freqData);
     // Focus on lower ~55% of FFT bins (human speech fundamentals & harmonics)
@@ -735,7 +735,7 @@ export interface SmartTranscribeResult {
 // sound annotations for ambient noise, e.g. "(suara air)" or "[bunyi notifikasi]".
 // Speech does not normally contain bracketed segments, so strip every "(...)"
 // / "[...]" segment; if nothing outside brackets remains it's not speech.
-const BRACKETED_SEGMENT = /[\[(][^()[\]\n]*[\])]/g;
+const BRACKETED_SEGMENT = /[[(][^()[\]\n]*[\])]/g;
 const PLACEHOLDER_TRANSCRIPT_RE = /^(?:_?transcriber_placeholder|no\s*speech\s*detected\.?|silence\.?|empty\.?)$/i;
 
 export function sanitizeVoiceTranscript(raw: string): string {
@@ -1846,7 +1846,7 @@ export class NativeLiveVoiceClient {
     const ws = new WebSocket(url);
     this.ws = ws;
 
-    ws.onmessage = (ev) => {
+    ws.addEventListener('message', (ev) => {
       if (this.closed) return;
       try {
         const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
@@ -1889,21 +1889,21 @@ export class NativeLiveVoiceClient {
       } catch {
         // ignore malformed frames
       }
-    };
+    });
 
-    ws.onerror = () => {
+    ws.addEventListener('error', () => {
       if (!this.closed) {
         this.cbs.onError?.('Live voice connection error.');
       }
-    };
+    });
 
-    ws.onclose = () => {
+    ws.addEventListener('close', () => {
       if (!this.closed) {
         this.closed = true;
         this.cleanupAudio();
         this.cbs.onClose?.();
       }
-    };
+    });
   }
 
   private startMicStreaming(AudioCtx: typeof AudioContext) {
@@ -1967,7 +1967,7 @@ export class NativeLiveVoiceClient {
       this.cbs.onSpeakingChange?.(true);
     }
 
-    src.onended = () => {
+    src.addEventListener('ended', () => {
       this.activeSources = this.activeSources.filter((s) => s !== src);
       if (this.activeSources.length === 0) {
         if (this.speakIdleTimer !== null) window.clearTimeout(this.speakIdleTimer);
@@ -1978,7 +1978,7 @@ export class NativeLiveVoiceClient {
           }
         }, 180);
       }
-    };
+    });
   }
 
   flushPlayback(): void {

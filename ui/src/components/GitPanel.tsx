@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -162,14 +163,10 @@ export function GitPanel({
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const refreshSeq = useRef(0);
-  const graphBranchesRef = useRef<string[]>([]);
-  graphBranchesRef.current = graphBranches;
-  const logLimitRef = useRef(logLimit);
-  logLimitRef.current = logLimit;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  const refreshingRef = useRef(refreshing);
-  refreshingRef.current = refreshing;
+  const graphBranchesRef = useCommittedRef<string[]>(graphBranches);
+  const logLimitRef = useCommittedRef(logLimit);
+  const busyRef = useCommittedRef(busy);
+  const refreshingRef = useCommittedRef(refreshing);
 
   function flashNotice(message: string): void {
     setNotice(message);
@@ -405,7 +402,6 @@ export function GitPanel({
   const unstagedAll: GitFileEntry[] = status ? [...status.unstaged, ...status.untracked] : [];
   const stagedAll: GitFileEntry[] = status?.staged ?? [];
   const changeCount = changeCountOf(status);
-  const hasRemote = Boolean(status?.remoteUrl || (status?.remotes && status.remotes.length > 0));
   const canCommit = Boolean(commitMsg.trim()) && stagedAll.length > 0;
 
   async function runAction(fn: () => Promise<unknown>, okMsg?: string): Promise<void> {

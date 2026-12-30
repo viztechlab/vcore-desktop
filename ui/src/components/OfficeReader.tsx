@@ -91,15 +91,15 @@ export default function OfficeReader({ file }: { file: File }) {
                 catch {e.ports[0].postMessage('outline')}
               });
             </script>`;
-          frame.onload = () => {
-            frame.onload = null;
+          frame.addEventListener('load', () => {
             const { port1, port2 } = new MessageChannel();
-            port1.onmessage = () => {
+            port1.addEventListener('message', () => {
               if (active) setOutline(true);
               port1.close();
-            };
+            });
+            port1.start();
             frame.contentWindow?.postMessage(file, '*', [port2]);
-          };
+          }, { once: true });
           host.current.replaceChildren(frame);
         }
       } else if (/\.(xlsx?|xlsm|ods)$/i.test(file.name)) {
@@ -129,7 +129,7 @@ export default function OfficeReader({ file }: { file: File }) {
       setMore(range.e.r > end);
       setRows(
         Array.from({ length: Math.max(0, end - start + 1) }, (_, r) =>
-          Array.from({ length: Math.min(range.e.c + 1, 256) }, (_, c) =>
+          Array.from({ length: Math.min(range.e.c + 1, 256) }, (_cell, c) =>
             utils.format_cell(ws[utils.encode_cell({ r: r + start, c })]),
           ),
         ),

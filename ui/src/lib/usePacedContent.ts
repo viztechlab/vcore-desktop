@@ -1,3 +1,4 @@
+import { useCommittedRef } from './use-committed-ref';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import {
   createDripState,
@@ -39,11 +40,9 @@ export function usePacedContent(content: string, streaming: boolean): PacedConte
   const lastEmitRef = useRef(0);
   const pendingEmitRef = useRef(false);
   const reportedRef = useRef<string | null>(null);
-  const pacedRef = useRef(false);
   const [, force] = useReducer((n: number) => n + 1, 0);
 
-  const latestRef = useRef({ content, streaming });
-  latestRef.current = { content, streaming };
+  const latestRef = useCommittedRef({ content, streaming });
 
   const reduced = Boolean((streaming || dripRef.current) && prefersReducedMotion());
 
@@ -74,7 +73,6 @@ export function usePacedContent(content: string, streaming: boolean): PacedConte
     display = drip.shownText;
     ink = streaming || drip.phase === 'draining';
   }
-  pacedRef.current = ink;
 
   const schedule = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -121,7 +119,7 @@ export function usePacedContent(content: string, streaming: boolean): PacedConte
       if (pending) rafRef.current = window.requestAnimationFrame(loop);
     };
     rafRef.current = window.requestAnimationFrame(loop);
-  }, []);
+  }, [latestRef]);
 
   // Restart the frame loop after any render that produced new text or status.
   useEffect(() => {
@@ -150,7 +148,7 @@ export function usePacedContent(content: string, streaming: boolean): PacedConte
     }
     if (display !== reportedRef.current) {
       reportedRef.current = display;
-      if (ink || pacedRef.current) emitStreamGrowth();
+      if (ink) emitStreamGrowth();
     }
   }, [display, ink]);
 

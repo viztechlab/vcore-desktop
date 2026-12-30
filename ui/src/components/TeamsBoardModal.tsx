@@ -1,5 +1,6 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { Voice } from './Voice';
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { req, vcoreApi, type AssistantDto, type TeamDto, type ModeStatus, type UserDto } from '../lib/api';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
 import { notifyDesktop } from './NotificationSettings';
@@ -54,8 +55,7 @@ type Feed = {
   events: { id: string; name: string; text: string; at: string; incoming: boolean }[];
 };
 export function useChannels(enabled: boolean, active: string | null, refresh: () => void) {
-  const current = useRef({ active, refresh });
-  current.current = { active, refresh };
+  const current = useCommittedRef({ active, refresh });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -111,7 +111,7 @@ export function useChannels(enabled: boolean, active: string | null, refresh: ()
       stop = true;
       clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [current, enabled]);
   return { errors, unread };
 }
 export function ChannelBar({

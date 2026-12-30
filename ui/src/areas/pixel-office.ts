@@ -264,6 +264,8 @@ export function renderWorkChair(ctx: CanvasRenderingContext2D, p: Prop, scale = 
     if (scale !== 1) ctx.restore();
 }
 
+const hexColor = (value?: string) => (value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : undefined);
+
 /** Integer-pixel sprites, drawn in local 16px tile coordinates. No image assets. */
 export function renderOfficeScene(ctx: CanvasRenderingContext2D, scene: SceneDescriptor, offsetX = 0, offsetY = 0, scale = 2, frame = 0, highlight?: string): void {
     ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale); ctx.imageSmoothingEnabled = false;
@@ -428,7 +430,6 @@ export function renderOfficeScene(ctx: CanvasRenderingContext2D, scene: SceneDes
         R(x * 16, y * 16, 16, 1, warm ? '#c3b6a2' : '#8397a0'); R(x * 16, y * 16, 1, 16, warm ? '#b9ac9b' : '#778e99');
         R(x * 16 + 3, y * 16 + 8, 2, 1, '#ffffff09'); R(x * 16 + 11, y * 16 + 4, 1, 2, '#172c3910');
     }
-    const hexColor = (value?: string) => (value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : undefined);
     for (const zone of scene.zones ?? []) {
         const minX = isOpenAir ? 0 : 1;
         const minY = isOpenAir ? 0 : isRooftop ? 3 : 2;
@@ -1111,9 +1112,9 @@ export function renderOfficeScene(ctx: CanvasRenderingContext2D, scene: SceneDes
             renderWorkChair(ctx, p);
         } else if (p.type === 'chair') {
             const tint = hexColor(p.color);
-            const lounge = p.role === 'lounge', color = tint ?? (lounge ? C.teal : p.role === 'work' ? '#697687' : '#d5a24f');
+            const isLounge = p.role === 'lounge', color = tint ?? (isLounge ? C.teal : p.role === 'work' ? '#697687' : '#d5a24f');
             R(x + 3, y + h - 1, w - 6, 3, C.ink); R(x + 1, y + h - 3, 3, 3, C.ink); R(x + w - 4, y + h - 3, 3, 3, C.ink);
-            box(x + 1, y + 1, w - 2, h - 3, color, tint ? '#ffffff66' : lounge ? C.tealLight : '#f4d28b');
+            box(x + 1, y + 1, w - 2, h - 3, color, tint ? '#ffffff66' : isLounge ? C.tealLight : '#f4d28b');
             if (p.facing === 'left' || p.facing === 'right') {
                 box(x + (p.facing === 'left' ? w - 6 : 0), y, 6, h - 5, color);
             } else box(x + 2, y + (p.facing === 'back' ? 0 : h - 8), w - 4, 6, color);

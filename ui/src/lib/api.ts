@@ -1126,7 +1126,7 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const res = await fetch(`${getApiBase()}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...authHeader, ...(init?.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...authHeader, ...init?.headers },
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

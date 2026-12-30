@@ -177,6 +177,12 @@ function migrateLegacySpritePaths(layout: CustomLayout) {
     });
 }
 
+function isWallTile(sc: SceneDescriptor, x: number, y: number) {
+    const type = sc.tiles[y]?.[x]?.type;
+    return type === 'wall_h' || type === 'wall_v' || type === 'wall_corner';
+}
+
+
 /**
  * Setup > Working Areas.
  *
@@ -726,7 +732,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
 
                         if (!(finalSrc in spriteImgCache.current)) {
                             const img = new Image();
-                            img.onload = () => { spriteImgCache.current[finalSrc] = img; };
+                            img.addEventListener('load', () => { spriteImgCache.current[finalSrc] = img; });
                             img.src = finalSrc;
                             spriteImgCache.current[finalSrc] = null; // placeholder to avoid re-create
                         }
@@ -975,10 +981,6 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
         return { x: tx, y: ty };
     }
 
-    function isWallTile(sc: SceneDescriptor, x: number, y: number) {
-        const type = sc.tiles[y]?.[x]?.type;
-        return type === 'wall_h' || type === 'wall_v' || type === 'wall_corner';
-    }
 
     function pushZoneUndo() {
         const current = zoneStateRef.current;
@@ -2073,11 +2075,11 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                                     <div className="max-h-[66vh] space-y-2 overflow-y-auto pr-0.5">
                                         {scene?.agentSlots.map((slot: AgentSlot, local: number) => {
                                             const i = offset + local;
-                                            const cfg: AgentBehaviorConfig = { ...DEFAULT_BEHAVIOR_CONFIG, ...(behaviorConfigs[i] ?? {}) };
+                                            const cfg: AgentBehaviorConfig = { ...DEFAULT_BEHAVIOR_CONFIG, ...behaviorConfigs[i] };
                                             const isExpanded = expandedBehavior === i;
                                             const isUserSeat = parseOccupant(slotAssignments[i] ?? null)?.kind === 'user';
                                             const setField = (key: keyof AgentBehaviorConfig, val: number) =>
-                                                setBehaviorConfigs(prev => ({ ...prev, [i]: { ...(prev[i] ?? {}), [key]: val } }));
+                                                setBehaviorConfigs(prev => ({ ...prev, [i]: { ...prev[i], [key]: val } }));
                                             const randomize = () => {
                                                 const pace = Math.round(Math.random() * 30 + 20) / 100;
                                                 const emote = Math.round(Math.random() * 15 + 5) / 100;
@@ -2099,7 +2101,7 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                                                 setBehaviorConfigs(prev => {
                                                     const cur: AnimationName[] = prev[i]?.emoteAnims ?? [...DEFAULT_BEHAVIOR_CONFIG.emoteAnims];
                                                     const next = cur.includes(anim) ? cur.filter(a => a !== anim) : [...cur, anim];
-                                                    return { ...prev, [i]: { ...(prev[i] ?? {}), emoteAnims: next } };
+                                                    return { ...prev, [i]: { ...prev[i], emoteAnims: next } };
                                                 });
                                             const reset = () => setBehaviorConfigs(prev => { const n = { ...prev }; delete n[i]; return n; });
                                             return (

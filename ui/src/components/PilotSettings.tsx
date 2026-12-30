@@ -61,7 +61,7 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
   const [settings, setSettings] = useState<PilotSettingsDto | null>(null);
   useEffect(() => {
     const channel = new BroadcastChannel('vcore-pilot-access');
-    channel.onmessage = () => void pilotApi.getSettings().then(res => setSettings(res.settings)).catch(() => {});
+    channel.addEventListener('message', () => void pilotApi.getSettings().then(res => setSettings(res.settings)).catch(() => {}));
     return () => channel.close();
   }, []);
   const [whisper, setWhisper] = useState<LocalWhisperStatusDto | null>(null);

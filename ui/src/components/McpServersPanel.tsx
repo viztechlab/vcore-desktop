@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowLeft, Blocks, CheckCircle2, ExternalLink, Key, Pencil,
+  Activity, ArrowLeft, Blocks, ExternalLink, Pencil,
   Plus, RefreshCw, Search, Share2, ShieldCheck, Trash2,
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
@@ -217,7 +217,7 @@ export function McpServersPanel({
         headers = JSON.parse(editing.headersText);
       }
       if (editing.token.trim()) {
-        headers = { ...(headers || {}), Authorization: `Bearer ${editing.token.trim()}` };
+        headers = { ...headers, Authorization: `Bearer ${editing.token.trim()}` };
       }
       const args = editing.argsText.trim() ? editing.argsText.trim().split(/\s+/) : [];
       const isStdio = editing.transport === 'stdio';

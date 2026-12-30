@@ -11,6 +11,22 @@ import {
 
 type ClusterKey = 'up' | 'down' | 'left' | 'right';
 
+const crossAt = (ref: { current: HTMLDivElement | null }, offsetX: number, offsetY: number) => {
+  const box = ref.current;
+  if (!box || !box.offsetWidth || !box.offsetHeight) return null;
+  const dx = (offsetX - box.offsetWidth / 2) / (box.offsetWidth / 2);
+  const dy = (offsetY - box.offsetHeight / 2) / (box.offsetHeight / 2);
+  if (Math.hypot(dx, dy) > 1.6) {
+    return { up: false, down: false, left: false, right: false };
+  }
+  return {
+    up: dy <= -0.34,
+    down: dy >= 0.34,
+    left: dx <= -0.34,
+    right: dx >= 0.34,
+  };
+};
+
 /**
  * Console-accurate on-screen controller (Cowork web `RoomVirtualPad` parity).
  * Supports roll-able D-pad cross, N64 analog stick + C-pad right-stick cluster,
@@ -70,22 +86,6 @@ export function RoomVirtualPad({
   const release = useCallback((id: number) => {
     if (held.current.delete(id)) publish();
   }, [publish]);
-
-  const crossAt = (ref: { current: HTMLDivElement | null }, offsetX: number, offsetY: number) => {
-    const box = ref.current;
-    if (!box || !box.offsetWidth || !box.offsetHeight) return null;
-    const dx = (offsetX - box.offsetWidth / 2) / (box.offsetWidth / 2);
-    const dy = (offsetY - box.offsetHeight / 2) / (box.offsetHeight / 2);
-    if (Math.hypot(dx, dy) > 1.6) {
-      return { up: false, down: false, left: false, right: false };
-    }
-    return {
-      up: dy <= -0.34,
-      down: dy >= 0.34,
-      left: dx <= -0.34,
-      right: dx >= 0.34,
-    };
-  };
 
   const setDpad = useCallback((next: { up: boolean; down: boolean; left: boolean; right: boolean }) => {
     let changed = false;

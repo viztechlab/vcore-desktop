@@ -134,7 +134,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   if (imgCache[finalSrc]) return Promise.resolve(imgCache[finalSrc]);
   return new Promise((res, rej) => {
     const img = new Image();
-    img.onload = () => { if (!finalSrc.startsWith("data:")) imgCache[finalSrc] = img; res(img); };
+    img.addEventListener('load', () => { if (!finalSrc.startsWith("data:")) imgCache[finalSrc] = img; res(img); });
     img.onerror = rej;
     img.src = finalSrc;
   });
@@ -567,27 +567,6 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
   const imgRefs = useRef<Record<string, HTMLImageElement | null>>({});
   const imgSrcRef = useRef<Record<string, string>>({});
 
-  useEffect(() => {
-    const srcs = new Set<string>();
-    layers.forEach(l => { if (l.spriteSrc) srcs.add(l.spriteSrc); });
-    srcs.forEach(src => {
-      const source = sheets.find(s => s.src === src)?.png ?? src;
-      // Reload when a custom sheet is re-uploaded (or restored by Undo) even
-      // though its spriteSrc identity stays the same.
-      if (!imgRefs.current[src] || imgSrcRef.current[src] !== source) {
-        imgSrcRef.current[src] = source;
-        loadImage(source)
-          .then(img => {
-            if (imgSrcRef.current[src] !== source) return;
-            imgRefs.current[src] = img;
-            redraw();
-          })
-          .catch(() => { });
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layers, sheets]);
-
   // Global mouse listener for canvas/panel divider resize
   useEffect(() => {
     function onMove(e: MouseEvent) {
@@ -633,16 +612,16 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
 
   // ── Execute paste at a canvas cell ────────────────────────────────────────
   function doPaste(hover: { r: number; c: number }, copied: { kind: 'sprite'; r1: number; c1: number; r2: number; c2: number; spriteSrc: string } | { kind: 'canvas'; tiles: { dr: number; dc: number; tile: LayoutTile }[] }) {
-    const _rows = rowsRef.current, _cols = colsRef.current;
-    const _activeLayerId = activeLayerIdRef.current;
+    const currentRows = rowsRef.current, currentCols = colsRef.current;
+    const currentLayerId = activeLayerIdRef.current;
     pushHistory();
     if (copied.kind === 'canvas') {
       setLayers(prev => prev.map(l => {
-        if (l.id !== _activeLayerId) return l;
+        if (l.id !== currentLayerId) return l;
         const newTiles = l.tiles.map(row => [...row]);
         for (const { dr, dc, tile } of copied.tiles) {
           const tr = hover.r + dr, tc = hover.c + dc;
-          if (tr >= 0 && tr < _rows && tc >= 0 && tc < _cols) newTiles[tr][tc] = { ...tile };
+          if (tr >= 0 && tr < currentRows && tc >= 0 && tc < currentCols) newTiles[tr][tc] = { ...tile };
         }
         return { ...l, tiles: newTiles };
       }));
@@ -650,12 +629,12 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       const minSr = Math.min(copied.r1, copied.r2), maxSr = Math.max(copied.r1, copied.r2);
       const minSc = Math.min(copied.c1, copied.c2), maxSc = Math.max(copied.c1, copied.c2);
       setLayers(prev => prev.map(l => {
-        if (l.id !== _activeLayerId) return l;
+        if (l.id !== currentLayerId) return l;
         const newTiles = l.tiles.map(row => [...row]);
         for (let dr = 0; dr <= maxSr - minSr; dr++) {
           for (let dc = 0; dc <= maxSc - minSc; dc++) {
             const tr = hover.r + dr, tc = hover.c + dc;
-            if (tr >= 0 && tr < _rows && tc >= 0 && tc < _cols)
+            if (tr >= 0 && tr < currentRows && tc >= 0 && tc < currentCols)
               newTiles[tr][tc] = { spriteSrc: copied.spriteSrc, spriteCol: minSc + dc, spriteRow: minSr + dr, flipH: flipHRef.current, flipV: flipVRef.current };
           }
         }
@@ -678,8 +657,8 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       // Ctrl+C: copy canvas tiles (multi-select) OR sprite picker rect
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "c") {
         if (stepRef.current !== "paint") return;
-        const _activeLayerId = activeLayerIdRef.current;
-        const layer = layersRef.current.find(l => l.id === _activeLayerId);
+        const currentLayerId = activeLayerIdRef.current;
+        const layer = layersRef.current.find(l => l.id === currentLayerId);
         if (!layer) return;
         // Priority 1: canvas multi-select tiles
         const canvasSel = msRef.current.selCells;
@@ -703,7 +682,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
           setHasCopied(true);
           e.preventDefault();
         } else {
-          const sel = selectedTilesRef.current[_activeLayerId];
+          const sel = selectedTilesRef.current[currentLayerId];
           if (sel) {
             copiedSpriteRef.current = { kind: 'sprite', r1: sel.r, c1: sel.c, r2: sel.r, c2: sel.c, spriteSrc: layer.spriteSrc };
             setHasCopied(true);
@@ -718,8 +697,8 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         const canvasSel = msRef.current.selCells;
         if (!multiSelectModeRef.current || canvasSel.length === 0) return;
         e.preventDefault();
-        const _activeLayerId = activeLayerIdRef.current;
-        const layer = layersRef.current.find(l => l.id === _activeLayerId);
+        const currentLayerId = activeLayerIdRef.current;
+        const layer = layersRef.current.find(l => l.id === currentLayerId);
         if (!layer) return;
         const minR = Math.min(...canvasSel.map(s => s.r));
         const minC = Math.min(...canvasSel.map(s => s.c));
@@ -732,7 +711,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         // Delete the source tiles
         pushHistory();
         setLayers(prev => prev.map(l => {
-          if (l.id !== _activeLayerId) return l;
+          if (l.id !== currentLayerId) return l;
           const newTiles = l.tiles.map(row => [...row]);
           for (const cell of canvasSel) {
             if (cell.r >= 0 && cell.r < newTiles.length && cell.c >= 0 && cell.c < newTiles[0].length) {
@@ -1069,6 +1048,26 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     }
   }, [cols, rows, layers, zoneTiles, avatarLayerOrder, step, activeLayerId, msVisual, spriteSelRect, pasteGhost]);
 
+  useEffect(() => {
+    const srcs = new Set<string>();
+    layers.forEach(l => { if (l.spriteSrc) srcs.add(l.spriteSrc); });
+    srcs.forEach(src => {
+      const source = sheets.find(s => s.src === src)?.png ?? src;
+      // Reload when a custom sheet is re-uploaded (or restored by Undo) even
+      // though its spriteSrc identity stays the same.
+      if (!imgRefs.current[src] || imgSrcRef.current[src] !== source) {
+        imgSrcRef.current[src] = source;
+        loadImage(source)
+          .then(img => {
+            if (imgSrcRef.current[src] !== source) return;
+            imgRefs.current[src] = img;
+            redraw();
+          })
+          .catch(() => { });
+      }
+    });
+  }, [layers, sheets, redraw]);
+
   useEffect(() => { redraw(); }, [redraw]);
 
   // ── Apply size ────────────────────────────────────────────────────────────
@@ -1126,14 +1125,14 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
   const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const { c, r } = getTileFromEvent(e);
-    const _rows = rowsRef.current, _cols = colsRef.current;
-    const _activeLayerId = activeLayerIdRef.current;
-    if (c < 0 || c >= _cols || r < 0 || r >= _rows) return;
+    const currentRows = rowsRef.current, currentCols = colsRef.current;
+    const currentLayerId = activeLayerIdRef.current;
+    if (c < 0 || c >= currentCols || r < 0 || r >= currentRows) return;
     const isRight = e.button === 2;
-    const _step = stepRef.current;
+    const gridStepSize = stepRef.current;
 
     // Paste mode: left-click anywhere on canvas pastes at that cell
-    if (!isRight && _step === "paint" && (copiedSpriteRef.current || hasCopied)) {
+    if (!isRight && gridStepSize === "paint" && (copiedSpriteRef.current || hasCopied)) {
       const copied = copiedSpriteRef.current;
       if (copied) {
         doPaste({ r, c }, copied);
@@ -1141,26 +1140,26 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       }
     }
 
-    if (_step === "paint") {
-      const sel = selectedTilesRef.current[_activeLayerId];
+    if (gridStepSize === "paint") {
+      const sel = selectedTilesRef.current[currentLayerId];
       if (isRight) {
         setLayers(prev => prev.map(l => {
-          if (l.id !== _activeLayerId) return l;
+          if (l.id !== currentLayerId) return l;
           const newTiles = l.tiles.map(row => [...row]);
           newTiles[r][c] = null;
           return { ...l, tiles: newTiles };
         }));
       } else if (sel) {
         setLayers(prev => prev.map(l => {
-          if (l.id !== _activeLayerId) return l;
+          if (l.id !== currentLayerId) return l;
           const newTiles = l.tiles.map(row => [...row]);
           newTiles[r][c] = { spriteSrc: l.spriteSrc, spriteCol: sel.c, spriteRow: sel.r, flipH: flipHRef.current, flipV: flipVRef.current };
           return { ...l, tiles: newTiles };
         }));
       }
       // left click + no sprite selected → no-op
-    } else if (_step === "walk" || _step === "rest" || _step === "work" || _step === "team_work") {
-      const zone = _step as "walk" | "rest" | "work" | "team_work";
+    } else if (gridStepSize === "walk" || gridStepSize === "rest" || gridStepSize === "work" || gridStepSize === "team_work") {
+      const zone = gridStepSize as "walk" | "rest" | "work" | "team_work";
       if (isRight) {
         setZoneTiles(prev => prev.filter(z => !(z.x === c && z.y === r)));
       } else {
@@ -1177,8 +1176,8 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     // If a picker-to-canvas stamp drag is in progress, ignore canvas mousedown
     if (pickerDragRectRef.current) return;
     const { c, r } = getTileFromEvent(e);
-    const _rows = rowsRef.current, _cols = colsRef.current;
-    const _activeLayerId = activeLayerIdRef.current;
+    const currentRows = rowsRef.current, currentCols = colsRef.current;
+    const currentLayerId = activeLayerIdRef.current;
 
     // Paste mode priority: if something is copied, click to paste even in multi-select mode
     if (e.button === 0 && stepRef.current === "paint" && (copiedSpriteRef.current || hasCopied)) {
@@ -1187,17 +1186,17 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     }
 
     if (stepRef.current === "paint" && multiSelectModeRef.current) {
-      if (c < 0 || c >= _cols || r < 0 || r >= _rows) return;
+      if (c < 0 || c >= currentCols || r < 0 || r >= currentRows) return;
       // Right-click = multi-delete selected tiles
       if (e.button === 2) {
         e.preventDefault();
         const sel = msRef.current.selCells;
-        if (sel.length > 0 && sel.some(sc => sc.r === r && sc.c === c)) {
+        if (sel.some(sc => sc.r === r && sc.c === c)) {
           pushHistory();
           setLayers(prev => prev.map(l => {
-            if (l.id !== _activeLayerId) return l;
+            if (l.id !== currentLayerId) return l;
             const newTiles = l.tiles.map(row => [...row]);
-            for (const sc of sel) { if (sc.r < _rows && sc.c < _cols) newTiles[sc.r][sc.c] = null; }
+            for (const sc of sel) { if (sc.r < currentRows && sc.c < currentCols) newTiles[sc.r][sc.c] = null; }
             return { ...l, tiles: newTiles };
           }));
           msRef.current.selCells = [];
@@ -1211,7 +1210,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         // Start MOVE drag - snapshot current tiles for this selection using layersRef
         msRef.current.phase = "moving";
         msRef.current.dragStartCell = { r, c };
-        const layer = layersRef.current.find(l => l.id === _activeLayerId);
+        const layer = layersRef.current.find(l => l.id === currentLayerId);
         msRef.current.snapshot = msRef.current.selCells.map(sc => ({
           r: sc.r, c: sc.c, tile: layer?.tiles[sc.r]?.[sc.c] ?? null,
         }));
@@ -1241,17 +1240,17 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
       const hp = getTileFromEvent(e);
       hoverCellRef.current = hp;
       if (copiedSpriteRef.current) {
-        const _rows = rowsRef.current, _cols = colsRef.current;
-        setPasteGhost(hp.r >= 0 && hp.r < _rows && hp.c >= 0 && hp.c < _cols ? { r: hp.r, c: hp.c } : null);
+        const currentRows = rowsRef.current, currentCols = colsRef.current;
+        setPasteGhost(hp.r >= 0 && hp.r < currentRows && hp.c >= 0 && hp.c < currentCols ? { r: hp.r, c: hp.c } : null);
       }
     }
     if (stepRef.current === "paint" && multiSelectModeRef.current) {
       const { c, r } = getTileFromEvent(e);
       const ms = msRef.current;
-      const _rows = rowsRef.current, _cols = colsRef.current;
+      const currentRows = rowsRef.current, currentCols = colsRef.current;
       // Dragging from sprite picker onto canvas (doc-level handlers manage stamp, this just blocks other logic)
       if (pickerDragRectRef.current && e.buttons > 0) {
-        if (r >= 0 && r < _rows && c >= 0 && c < _cols) {
+        if (r >= 0 && r < currentRows && c >= 0 && c < currentCols) {
           setMsVisual(v => ({ ...v, stampGhost: { r, c } }));
         }
         return;
@@ -1282,15 +1281,15 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
     if (pickerDragRectRef.current) return;
     if (stepRef.current === "paint" && multiSelectModeRef.current) {
       const ms = msRef.current;
-      const _rows = rowsRef.current, _cols = colsRef.current;
-      const _activeLayerId = activeLayerIdRef.current;
+      const currentRows = rowsRef.current, currentCols = colsRef.current;
+      const currentLayerId = activeLayerIdRef.current;
       if (ms.phase === "selecting" && ms.rubber) {
         // Finalize rubber-band → select cells using layersRef (always current)
         const { r1, c1, r2, c2 } = ms.rubber;
         const minR = Math.min(r1, r2), maxR = Math.max(r1, r2);
         const minC = Math.min(c1, c2), maxC = Math.max(c1, c2);
         const cells: { r: number; c: number }[] = [];
-        const layer = layersRef.current.find(l => l.id === _activeLayerId);
+        const layer = layersRef.current.find(l => l.id === currentLayerId);
         for (let rr = minR; rr <= maxR; rr++) {
           for (let cc = minC; cc <= maxC; cc++) {
             if (layer?.tiles[rr]?.[cc] != null) cells.push({ r: rr, c: cc });
@@ -1305,19 +1304,19 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
         if (dr !== 0 || dc !== 0) {
           pushHistory();
           setLayers(prev => prev.map(l => {
-            if (l.id !== _activeLayerId) return l;
+            if (l.id !== currentLayerId) return l;
             const newTiles = l.tiles.map(row => [...row]);
             for (const s of ms.snapshot) { newTiles[s.r][s.c] = null; }
             for (const s of ms.snapshot) {
               const nr = s.r + dr; const nc = s.c + dc;
-              if (nr >= 0 && nr < _rows && nc >= 0 && nc < _cols) newTiles[nr][nc] = s.tile;
+              if (nr >= 0 && nr < currentRows && nc >= 0 && nc < currentCols) newTiles[nr][nc] = s.tile;
             }
             return { ...l, tiles: newTiles };
           }));
         }
         const newSel = ms.selCells
           .map(sc => ({ r: sc.r + dr, c: sc.c + dc }))
-          .filter(sc => sc.r >= 0 && sc.r < _rows && sc.c >= 0 && sc.c < _cols);
+          .filter(sc => sc.r >= 0 && sc.r < currentRows && sc.c >= 0 && sc.c < currentCols);
         ms.selCells = newSel;
         ms.moveDelta = null;
         ms.phase = "idle";
@@ -1553,7 +1552,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
               }}>
               {/* Visibility toggle */}
               <button
-                onClick={() => updateLayer(layer.id, { visible: layer.visible === false ? true : false })}
+                onClick={() => updateLayer(layer.id, { visible: layer.visible === false })}
                 title={layer.visible === false ? "Show layer" : "Hide layer"}
                 className="w-8 text-[15px] py-[2px] rounded border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)] cursor-pointer leading-none text-center flex items-center justify-center"
                 style={{ opacity: layer.visible === false ? 0.3 : 1 }}
@@ -1724,7 +1723,7 @@ export default function CustomLayoutEditor({ onSave, onQuickSave, onCancel, init
                     {sortedLayers.map(l => (
                       <div key={l.id} className="flex items-center gap-1">
                         <button
-                          onClick={() => updateLayer(l.id, { visible: l.visible === false ? true : false })}
+                          onClick={() => updateLayer(l.id, { visible: l.visible === false })}
                           title={l.visible === false ? "Show layer" : "Hide layer"}
                           className="w-8 text-[13px] py-[3px] rounded border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)] cursor-pointer shrink-0 leading-none text-center flex items-center justify-center"
                           style={{ opacity: l.visible === false ? 0.3 : 1 }}

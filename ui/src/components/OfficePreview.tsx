@@ -285,7 +285,7 @@ export function OfficePreview({
     channel.current?.close();
     const { port1, port2 } = new MessageChannel();
     channel.current = port1;
-    port1.onmessage = ({ data }) => {
+    port1.addEventListener('message', ({ data }) => {
       switch (data.type) {
         case 'dirty':
           revision.current++;
@@ -305,7 +305,8 @@ export function OfficePreview({
           void persist(data.buffer);
           break;
       }
-    };
+    });
+    port1.start();
     frame.contentWindow?.postMessage(file, origin, [port2]);
   }
   return (

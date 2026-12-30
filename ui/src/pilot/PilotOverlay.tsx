@@ -41,7 +41,7 @@ export function PilotOverlay() {
       }, ttlMs);
     };
 
-    overlays.onmessage = ({ data }: MessageEvent<PilotOverlayCommand | 'ping'>) => {
+    overlays.addEventListener('message', ({ data }: MessageEvent<PilotOverlayCommand | 'ping'>) => {
       if (data === 'ping') { overlays.postMessage('ready'); return; }
       const cmd = data;
       if (!cmd) return;
@@ -90,7 +90,7 @@ export function PilotOverlay() {
         ]);
         scheduleAutoClear(cmd.ttlMs || 7000);
       }
-    };
+    });
     overlays.postMessage('ready');
 
     return () => {

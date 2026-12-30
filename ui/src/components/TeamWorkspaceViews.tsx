@@ -1,3 +1,4 @@
+import { useCommittedRef } from '../lib/use-committed-ref';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -76,8 +77,7 @@ function memberColor(idx: number): string {
 export function useTeamChannelInfo(threadId: string | null, enabled: boolean, refreshSignal?: number) {
   const [snapshot, saveInfo] = useState<{thread:string;data:TeamChannelInfo}|null>(null);
   const info = snapshot?.thread === threadId ? snapshot.data : null;
-  const currentThread = useRef(threadId);
-  currentThread.current = threadId;
+  const currentThread = useCommittedRef(threadId);
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
@@ -90,7 +90,7 @@ export function useTeamChannelInfo(threadId: string | null, enabled: boolean, re
     } catch (e) {
       setError(String(e));
     }
-  }, [threadId, enabled]);
+  }, [currentThread, threadId, enabled]);
 
   useEffect(() => {
     if (!threadId || !enabled) {
@@ -816,6 +816,14 @@ export function TeamParallelView({
   );
 }
 
+const statusBadge = (status: string) => {
+  if (status === 'completed')
+    return { label: 'Completed', bg: 'rgba(16, 185, 129, 0.16)', fg: '#34d399' };
+  if (status === 'in_progress')
+    return { label: 'In progress', bg: 'var(--brand-soft)', fg: 'var(--brand-text)' };
+  return { label: 'Pending', bg: 'var(--bg-hover)', fg: 'var(--text-muted)' };
+};
+
 /** Board / Kanban View: 296px lane per AI member slot + Tasks & Messages. */
 export function TeamActivityBoard({
   threadId,
@@ -903,14 +911,6 @@ export function TeamActivityBoard({
     const owner = t.assigned.replace(/^@/, '').toLowerCase();
     return !owner || !assignedKeys.has(owner);
   });
-
-  const statusBadge = (status: string) => {
-    if (status === 'completed')
-      return { label: 'Completed', bg: 'rgba(16, 185, 129, 0.16)', fg: '#34d399' };
-    if (status === 'in_progress')
-      return { label: 'In progress', bg: 'var(--brand-soft)', fg: 'var(--brand-text)' };
-    return { label: 'Pending', bg: 'var(--bg-hover)', fg: 'var(--text-muted)' };
-  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col" style={{ background: 'var(--bg)' }}>
