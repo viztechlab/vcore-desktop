@@ -5026,6 +5026,7 @@ export function App() {
                       open: id => navigateTo('chat', id),
                       fork: id => void handleForkMessage(id),
                       review: () => setRightTab('git'),
+                      refresh: refreshThreads,
                       worktree: activeThread.settingsJson?.remoteId || activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : async () => {
                         const created = await vcoreApi.scWorktree(activeThread.id);
                         setThreads(prev => [created, ...prev.filter(t => t.id !== created.id)]);

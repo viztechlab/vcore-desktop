@@ -347,6 +347,7 @@ async fn sc_worktree(
     let mut inherited = settings;
     if let Some(obj) = inherited.as_object_mut() {
         obj.remove("permissionMode");
+        obj.remove("verificationAttempts");
     }
     let path = crate::workspace_routes::path_to_display(&target);
     crate::create_thread(State(state), headers, Json(crate::CreateThreadReq {

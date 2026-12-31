@@ -28,11 +28,17 @@ deny run_command git push*
 
 The matcher checks command, path, file_path, from, to, url and cwd fields. It folds case and normalizes slashes. Deny wins. These are extra filters on tool arguments. They cannot sandbox commands, parse patch bodies or cover equivalent actions through other tools. Use read-only mode when writes must be disabled. Subagents return a blocked result for calls that require approval. A parent can perform such a call with the normal permission prompt.
 
+Expand **Saved tool approvals** to refresh the thread grants. Revoke an entry while the run is idle to remove it from subsequent runs. The current permission mode still applies, so an automatic mode may independently allow a tool. Thread settings can revoke a grant but cannot create one. Forking a conversation or changing its workspace key clears saved approvals and automatic verification attempts.
+
 Private local write_file requires a read or successful write of an existing file in the current run. Reads store content hashes separately for each agent. Edit checks a recorded hash when available. Writes use a temporary file in the same directory and share the patch lock. External editors do not share this lock, so an external save at the instant of replacement can still race. Shell, remote and shared workspace writes follow separate paths.
 
 ## Verification
 
-Enter a trusted foreground command such as npm test. The agent receives the command as an instruction under its normal permissions. A successful run_command with the exact command at the workspace root and exit code 0 marks the check as passed. A later successful file tool or delegated task invalidates that result. Unverified work can prompt one extra reminder before the agent finishes. Shell edits and external changes can invalidate a check without being detected. Review the command output before accepting the result.
+Enter a trusted foreground command such as npm test. The agent receives the command as an instruction under its normal permissions. A successful run_command with the exact command at the workspace root and exit code 0 marks the check as passed. A later successful file change by a file tool or subagent invalidates that result. Unverified work can prompt one extra reminder before the agent finishes. Shell edits and external changes can invalidate a check without being detected. Review the command output before accepting the result.
+
+Leave **Automatic verification attempts** blank to keep verification model-directed. For interactive local Agent runs, setting 1-5 enables automatic execution. The first check counts toward the limit. For example, 2 allows the original check and one recheck after a repair. The command is inserted as a foreground tool call when the model finishes editing and returns a normal stop. It goes through the regular permission and budget checks. A final summary step cannot launch a command.
+
+On a failed exit, the agent receives the output and an instruction to fix the problem within the original scope. A new file change is required to try again. A denied, detached or indeterminate check suspends further automatic attempts for the run. The model can still finish with an unresolved result. The limit applies to the exact configured run_command invocation, not every shell command. The Context panel shows attempts and check status. Automatic verification is off in a new worktree.
 
 Optional automatic diagnostics add up to eight JS or TS findings to local write_file and edit results. They consume a tool call. The built-in service uses the ui/agent-language npm workspace. Run npm install in ui to install both compilers.
 

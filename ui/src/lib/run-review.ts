@@ -9,6 +9,8 @@ export interface RunTrace {
   modified?: boolean;
   verified?: boolean;
   verification?: string;
+  automaticCheck?: boolean;
+  check?: { attempts: number; limit: number; blocked: boolean; pending: boolean; failed: boolean };
   stop?: string;
 }
 

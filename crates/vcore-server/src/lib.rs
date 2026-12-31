@@ -243,13 +243,23 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
     let (Some(obj), Some(patch_obj)) = (settings.as_object_mut(), patch.as_object()) else {
         return;
     };
-    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "runEvents", "resumeInference", "autoDiagnostics"] {
+    // A settings patch can revoke prior approvals, but cannot grant new ones.
+    if let Some(revoke) = patch_obj.get("revokeTool").and_then(Value::as_str) {
+        if let Some(allowed) = obj.get_mut("alwaysAllowedTools").and_then(Value::as_array_mut) {
+            allowed.retain(|item| item.as_str() != Some(revoke));
+        }
+    }
+    if patch_obj.contains_key("verification") || patch_obj.contains_key("verificationAttempts") {
+        obj.remove("verificationAttempts");
+    }
+    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
         let Some(value) = patch_obj.get(key) else { continue };
         if value.is_null() {
             obj.remove(key);
             continue;
         }
         let valid = match key {
+            "verificationAttempts" => value.as_u64().is_some_and(|n| (1..=5).contains(&n)),
             "runEvents" | "resumeInference" | "autoDiagnostics" => value.is_boolean(),
             "verification" | "taskBrief" => value.as_str().is_some_and(|s| s.chars().count() <= 4000),
             "toolRules" => value.as_array().is_some_and(|rules| rules.len() <= 64 && rules.iter().all(|r| {
@@ -490,7 +500,7 @@ pub fn build_http_routes(state: AppState) -> Router {
         .route("/api/ai-cowork/threads", get(list_threads).post(create_thread))
         .route(
             "/api/ai-cowork/threads/:id",
-            patch(update_thread).delete(delete_thread),
+            patch(update_thread_request).delete(delete_thread),
         )
         .route("/api/ai-cowork/threads/:id/close", post(close_direct_thread))
         .route("/api/ai-cowork/threads/:id/messages", get(list_messages).post(post_message))
@@ -1429,6 +1439,26 @@ async fn create_thread(
     }))
 }
 
+async fn update_thread_request(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateThreadReq>,
+) -> Result<Json<ThreadDto>, AppError> {
+    if req.settings.as_ref().is_some_and(|patch| {
+        ["verification", "verificationAttempts", "revokeTool", "toolRules", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
+            .iter().any(|key| patch.get(*key).is_some())
+    }) {
+        let caller = resolve_request_user(&state, &headers).await?;
+        let owner: Option<String> = sqlx::query_scalar("SELECT owner_id FROM cowork_threads WHERE id=? AND type='ai'")
+            .bind(&id).fetch_optional(state.db.pool()).await?;
+        if owner.as_deref() != Some(caller.id.as_str()) {
+            return Err(AppError::forbidden("Only the chat owner can change agent run settings."));
+        }
+    }
+    update_thread(State(state), Path(id), Json(req)).await
+}
+
 async fn update_thread(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1559,6 +1589,12 @@ async fn update_thread(
     } else { None };
 
     let mut tx = state.db.pool().begin().await?;
+    if next_ws != cur.4 {
+        if let Some(obj) = settings.as_object_mut() {
+            obj.remove("verificationAttempts");
+            obj.remove("alwaysAllowedTools");
+        }
+    }
     if switching {
         if !next_ws.as_deref().is_some_and(|k| k.starts_with("remote:")) {
             if let Some(obj) = settings.as_object_mut() {
@@ -2961,6 +2997,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 permission: cfg.permission_mode.clone(),
             },
         ), wake_dependencies, state.background_jobs.dependencies(thread_id.clone()))
+        .with_interactive_checks(interactive && local)
         .with_recovery(restart_provider, recovering)
         .with_pilot_verification(verification)
         .with_settings_call(Some(Arc::new(move |args: Value| {
@@ -5504,6 +5541,17 @@ mod tests {
         assert!(!source.join("Cargo.toml").exists());
         assert_eq!(child["settingsJson"]["steps"],5);
         assert!(child["settingsJson"]["permissionMode"].is_null());
+    }
+
+    #[test]
+    fn thread_rules_can_only_revoke_and_new_commands_require_opt_in() {
+        let mut settings = json!({"alwaysAllowedTools":["edit","write_file"]});
+        apply_thread_settings(&mut settings,&json!({"revokeTool":"edit","alwaysAllowedTools":["*"],
+            "verification":"npm test","verificationAttempts":2}));
+        assert_eq!(settings["alwaysAllowedTools"],json!(["write_file"]));
+        assert_eq!(settings["verificationAttempts"],2);
+        apply_thread_settings(&mut settings,&json!({"verification":"npm run build"}));
+        assert!(settings["verificationAttempts"].is_null());
     }
 
     #[tokio::test]

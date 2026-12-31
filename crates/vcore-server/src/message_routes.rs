@@ -420,6 +420,8 @@ async fn fork_thread(
     };
     let mut settings: Value = serde_json::from_str(&settings_raw).unwrap_or_else(|_| json!({}));
     if let Some(obj) = settings.as_object_mut() {
+        obj.remove("verificationAttempts");
+        obj.remove("alwaysAllowedTools");
         obj.insert("forkedFrom".to_string(), json!(thread_id));
     }
 

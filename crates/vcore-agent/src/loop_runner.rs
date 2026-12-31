@@ -453,6 +453,7 @@ pub struct AgentRunner {
     pilot_verify: bool,
     restart_provider: Option<String>,
     recovering: bool,
+    interactive: bool,
 }
 
 impl AgentRunner {
@@ -482,6 +483,7 @@ impl AgentRunner {
             pilot_verify: false,
             restart_provider: None,
             recovering: false,
+            interactive: false,
         }
     }
 
@@ -489,6 +491,11 @@ impl AgentRunner {
     /// Kept as a callback so `vcore-agent` stays decoupled from server state.
     pub fn with_pilot_verification(mut self, enabled: bool) -> Self {
         self.pilot_verify = enabled;
+        self
+    }
+
+    pub fn with_interactive_checks(mut self, enabled: bool) -> Self {
+        self.interactive = enabled;
         self
     }
 
@@ -864,8 +871,10 @@ impl AgentRunner {
         let mut step = 0u64;
         let run_id = new_uuid_v7();
         let verification = thread_settings["verification"].as_str().unwrap_or_default().trim();
-        let mut verified = false;
-        let mut modified = false;
+        use crate::verification::Verification;
+        let mut check = Verification::new(&thread_settings,
+            self.interactive && policy.local && !self.recovering && cfg.mode == "agent"
+                && cfg.permission_mode != "deny-readonly" && !verification.is_empty());
         let mut reminded = false;
         if policy_forbidden.contains("terminal_run")
             || policy_forbidden.contains("run_command")
@@ -925,7 +934,7 @@ impl AgentRunner {
                 system.push_str(&format!("\nUser task notes for this thread (subject to current instructions and permissions): {brief}"));
             }
             if !verification.is_empty() && cfg.mode == "agent" && !self.recovering {
-                system.push_str(&format!("\nAfter file changes, verify with run_command in the workspace root using exactly {verification:?}. Follow normal permissions. Report any blockers."));
+                system.push_str(&check.prompt(verification));
             }
             if let Some(reason) = last {
                 system.push_str(&finish_prompt(reason));
@@ -1357,8 +1366,20 @@ impl AgentRunner {
                 });
             }
 
-            let pending_check = modified && !verified && !verification.is_empty() && cfg.mode == "agent";
+            let pending_check = !check.automatic() && check.modified && !check.verified && !verification.is_empty() && cfg.mode == "agent";
             if let Some(usage) = latest_usage.as_ref() { policy.account(usage); }
+            // Route generated checks through the same permission, persistence,
+            // cancellation and budget paths as provider-requested commands.
+            let automatic_check = check.pending() && executed_calls.is_empty()
+                && stream_finish_reason == "stop" && !cancel.is_cancelled() && last.is_none()
+                && policy.end(step, false).is_none()
+                && tools.iter().any(|t| t.name == "run_command");
+            if automatic_check {
+                executed_calls.push(ToolCallRef {
+                    id: new_uuid_v7(), name: "run_command".into(),
+                    arguments: json!({"command":verification,"background":false,"summary":"Verify workspace changes"}),
+                });
+            }
             let mut stop_reason = last;
             if last.is_none() && !policy.reserve(executed_calls.len()) {
                 stop_reason = Some("Tool batch exceeds remaining budget");
@@ -1388,7 +1409,7 @@ impl AgentRunner {
                     thread_id: cfg.thread_id.clone(), message_id: msg_id.clone(), delta,
                 }).await;
             }
-            let build_meta = |completed_ms: i64, tools_ms: u64, modified: bool, verified: bool| -> String {
+            let build_meta = |completed_ms: i64, tools_ms: u64, check: &Verification| -> String {
                 let mut obj = serde_json::Map::new();
                 if !acc_thinking.is_empty() {
                     obj.insert("thinking".into(), json!(acc_thinking));
@@ -1410,7 +1431,8 @@ impl AgentRunner {
                 }
                 obj.insert("harness".into(), json!({
                     "runId":run_id, "step":step, "steps":policy.steps, "stop":stop_reason,
-                    "instructions":guidance.sources, "modified":modified, "verified":verified,
+                    "instructions":guidance.sources, "modified":check.modified, "verified":check.verified,
+                    "check":check.metadata(), "automaticCheck":automatic_check,
                     "verification":verification, "usage":policy.counters()
                 }));
                 obj.insert("stepStartedAt".into(), json!(step_started_ms));
@@ -1442,7 +1464,7 @@ impl AgentRunner {
                 Some(Value::Array(running_records).to_string())
             };
             let model_completed_ms = Utc::now().timestamp_millis();
-            let meta_json = Some(build_meta(model_completed_ms, 0, modified, verified));
+            let meta_json = Some(build_meta(model_completed_ms, 0, &check));
 
             let initial_status = if executed_calls.is_empty() || cancel.is_cancelled() {
                 "sent"
@@ -1836,6 +1858,8 @@ impl AgentRunner {
                     PermissionDecision::Allow
                 } else { perm };
                 let mut perm = policy.restrict(&tc, perm);
+                let duplicate_check = check.suppress_retry(verification, &tc);
+                if duplicate_check { perm = PermissionDecision::Deny; }
                 if team {
                     let private=registry.find(&tc.name).is_some_and(|m|matches!(m.category.as_str(),"knowledge"|"threads"|"memory"));
                     let outside=tc.arguments.as_object().is_some_and(|a|a.iter().any(|(k,v)|{
@@ -2069,7 +2093,9 @@ impl AgentRunner {
                 }
                 let tool_t0 = Utc::now().timestamp_millis();
                 let mut prefetched_ms: Option<u64> = None;
-                let (mut output, ok) = if let Some(raw_bad) = malformed_calls.get(&tc.id) {
+                let (mut output, ok) = if duplicate_check {
+                    (json!({"error":"Verification is blocked, already attempted for this revision, or out of attempts. Report the last result."}), false)
+                } else if let Some(raw_bad) = malformed_calls.get(&tc.id) {
                     let msg = if stream_finish_reason == "length" {
                         "The tool call was not executed because the output token limit (stop reason: length) was reached before you could complete the arguments. Break large payloads into smaller tool calls and reissue with complete JSON arguments.".to_string()
                     } else if raw_bad.is_empty() {
@@ -2402,14 +2428,8 @@ impl AgentRunner {
                 }};
                 let tool_ms = prefetched_ms.unwrap_or_else(|| (Utc::now().timestamp_millis() - tool_t0).max(0) as u64);
                 tool_duration_ms += tool_ms;
-                if ok && matches!(tc.name.as_str(), "write_file" | "edit" | "apply_patch" | "move_file" | "delete_file" | "task") {
-                    modified = true;
-                    verified = false;
-                }
-                if tc.name == "run_command" && !verification.is_empty()
-                    && tc.arguments["command"].as_str() == Some(verification)
-                    && matches!(tc.arguments["cwd"].as_str(), None | Some("." | "")) {
-                    verified = ok && output["exitCode"].as_i64() == Some(0);
+                if !duplicate_check {
+                    check.observe(verification, &tc, ok, &output);
                 }
                 if ok && policy.local && thread_settings["autoDiagnostics"] == true
                     && matches!(tc.name.as_str(), "write_file" | "edit")
@@ -2534,7 +2554,7 @@ impl AgentRunner {
             // Second pass persists per-call status/duration/output so a reload
             // shows the same Activity rows the live run showed.
             let step_completed_ms = Utc::now().timestamp_millis();
-            let final_meta = build_meta(step_completed_ms, tool_duration_ms, modified, verified);
+            let final_meta = build_meta(step_completed_ms, tool_duration_ms, &check);
             let final_tc_json = if tool_records.is_empty() {
                 None
             } else {
@@ -2861,6 +2881,7 @@ impl AgentRunner {
 
             let final_text: String;
             let mut turns: usize;
+            let mut changes = crate::verification::Verification::default();
             let mut total_tools = 0usize;
             let mut recent_steps: Vec<Value> = Vec::new();
             let sub_started_at = Utc::now().timestamp_millis();
@@ -3130,6 +3151,7 @@ impl AgentRunner {
                             Err(e) => (json!({ "error": e.to_string() }), false),
                         }
                     };
+                    changes.observe("", &tc, step_ok, &out);
                     let step_ms = (Utc::now().timestamp_millis() - step_t0).max(0);
                     let out_str = out.to_string();
                     let step_preview: String = out_str.chars().take(240).collect();
@@ -3187,6 +3209,7 @@ impl AgentRunner {
                 "turns": turns,
                 "maxTurns": policy.child_steps,
                 "totalTools": total_tools,
+                "modified": changes.modified,
                 "durationMs": total_ms,
                 "steps": recent_steps,
                 "output": if final_text.is_empty() { "Subagent completed without a final text summary.".to_string() } else { final_text },

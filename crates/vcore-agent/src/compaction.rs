@@ -699,6 +699,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn automatic_verification_fails_then_passes_after_repair() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let (runner, mut cfg) = fixture().await;
+        let workspace = tempfile::tempdir().unwrap();
+        cfg.workspace_root = workspace.path().to_owned();
+        cfg.is_admin = true;
+        cfg.permission_mode = "allow".into();
+        let command = if cfg!(windows) { "cmd /c type fixed.txt" } else { "cat fixed.txt" };
+        sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = 'compact'")
+            .bind(json!({"steps":6,"verification":command,"verificationAttempts":2}).to_string())
+            .execute(runner.db.pool()).await.unwrap();
+        seed(&runner, "request", "user", "Prepare the fixture and verify it.").await;
+        let counter = Arc::new(AtomicUsize::new(0));
+        let runner = runner.with_interactive_checks(true).with_custom_llm(Arc::new(move |req, tx, _| {
+            let round = counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if round == 0 || round == 2 {
+                    if round == 2 {
+                        assert!(req.system_prompt.contains("verification command failed"));
+                    }
+                    let path = if round == 0 { "initial.txt" } else { "fixed.txt" };
+                    let id = format!("write{round}");
+                    tx.send(LlmEvent::ToolCallStart { id:id.clone(),name:"write_file".into() }).await?;
+                    tx.send(LlmEvent::ToolCallDelta { id,arguments_delta:json!({"path":path,"content":"ok"}).to_string() }).await?;
+                } else {
+                    tx.send(LlmEvent::TextDelta { delta:"Ready for review.".into() }).await?;
+                }
+                tx.send(LlmEvent::Done { finish_reason:"stop".into() }).await?;
+                Ok(())
+            })
+        }));
+        let (tx, _rx) = mpsc::channel(256);
+        tokio::time::timeout(std::time::Duration::from_secs(40),
+            runner.run(cfg,CancellationToken::new(),tx)).await.unwrap().unwrap();
+        let rows:Vec<String> = sqlx::query_scalar("SELECT metadata_json FROM cowork_messages WHERE sender_type='assistant' ORDER BY rowid")
+            .fetch_all(runner.db.pool()).await.unwrap();
+        assert_eq!(rows.len(),5,"{rows:?}");
+        let trace = |i:usize| serde_json::from_str::<Value>(&rows[i]).unwrap()["harness"].clone();
+        assert_eq!(trace(1)["automaticCheck"],true);
+        assert_eq!(trace(1)["check"]["failed"],true);
+        assert_eq!(trace(3)["automaticCheck"],true);
+        assert_eq!(trace(4)["check"]["attempts"],2);
+        assert_eq!(trace(4)["verified"],true);
+    }
+
+    #[tokio::test]
     async fn final_step_ignores_provider_tool_calls() {
         let (runner, cfg) = fixture().await;
         sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = 'compact'")

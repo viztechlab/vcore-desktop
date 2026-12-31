@@ -41,7 +41,8 @@ try {
     window.calls = [];
     createRoot(document.querySelector('#root')).render(
       createElement(RunControls, {
-        settings: {},
+        settings: { alwaysAllowedTools: ['edit'] },
+        refresh: async () => {},
         fork: (id) => window.calls.push('fork ' + id),
         review: () => window.calls.push('review'),
         activity: [{ id: 'other', title: 'Build', waiting: true }],
@@ -69,6 +70,10 @@ try {
   await page.getByText(/Use one rule/).waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   await page.locator('[name="rules"]').fill('deny edit src/*');
+  await page.locator('[name="verificationAttempts"]').fill('2');
+  await click('Save settings');
+  await page.getByText(/Enter a verification command/).waitFor();
+  await page.locator('[name="verification"]').fill('npm test');
   await click('Save settings');
   await page.getByText('Saved for the next run.').waitFor();
   await click('Step replay · 2');
@@ -79,6 +84,8 @@ try {
   const calls = await page.evaluate(() => window.calls);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].steps, 3);
+  assert.equal(calls[0].verificationAttempts, 2);
+  assert.equal(calls[0].verification, 'npm test');
   assert.deepEqual(calls[0].toolRules, [{ action: 'deny', tool: 'edit', resource: 'src/*' }]);
   await click('Previous');
   await click('Review and hand off');
@@ -97,6 +104,10 @@ try {
     'worktree',
     'other',
   ]);
+  await click('Saved tool approvals · 1');
+  await click('Revoke');
+  await page.getByText('Revoked approval for edit.').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { revokeTool: 'edit' });
   assert.deepEqual(errors, []);
   console.log('Run controls passed.');
 } finally {

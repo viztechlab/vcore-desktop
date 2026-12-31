@@ -17,6 +17,7 @@ export interface Controls {
   resume: () => void;
   fork: (messageId: string) => void;
   review: () => void;
+  refresh: () => Promise<void>;
   running: boolean;
   worktree?: () => Promise<void>;
   activity: { id: string; title: string; waiting: boolean }[];
@@ -31,6 +32,7 @@ export function RunControls({
   resume,
   fork,
   review,
+  refresh,
   worktree,
   activity,
   open,
@@ -39,8 +41,21 @@ export function RunControls({
   const [cursor, setCursor] = useState<string>();
   const [checkout, setCheckout] = useState('');
   const [status, setStatus] = useState('');
+  const [approvalState, setApprovalState] = useState('');
+  const approvals = Array.isArray(settings.alwaysAllowedTools)
+    ? settings.alwaysAllowedTools.filter((name): name is string => typeof name === 'string')
+    : [];
   const latest = findLastMatching(messages, (m) => !!m.metadataJson?.harness);
   const trace = latest?.metadataJson?.harness as Trace | undefined;
+  const checkStatus = trace?.verified
+    ? 'Passed'
+    : trace?.check?.blocked
+      ? 'Blocked or unfinished'
+      : trace?.check?.pending
+        ? 'Recheck pending'
+        : trace?.check?.failed
+          ? 'Failed'
+          : 'Unverified';
   const last = findLastMatching(messages, (m) => m.senderType === 'assistant' || m.senderType === 'user');
   const rules = (settings.toolRules ?? []) as { action: string; tool: string; resource: string }[];
   const steps = messages.filter((m) => m.metadataJson?.harness);
@@ -78,7 +93,12 @@ export function RunControls({
       ) : null}
       {trace?.verification && (
         <p className="break-words">
-          {trace.verified ? 'Passed' : 'Unverified'} · {trace.verification}
+          {checkStatus} · {trace.verification}
+          {!!trace.check?.limit && (
+            <span className="block text-[var(--text-muted)]">
+              Verification attempts · {trace.check.attempts} / {trace.check.limit}
+            </span>
+          )}
         </p>
       )}
       {last?.senderType === 'assistant' && last.status === 'failed' && !running && (
@@ -111,6 +131,7 @@ export function RunControls({
             event.preventDefault();
             const data = new FormData(event.currentTarget);
             const patch: Record<string, unknown> = {
+              verificationAttempts: Number(data.get('verificationAttempts')) || null,
               runEvents: data.has('runEvents'),
               resumeInference: data.has('resumeInference'),
               autoDiagnostics: data.has('autoDiagnostics'),
@@ -118,6 +139,8 @@ export function RunControls({
             for (const [key] of limits) patch[key] = Number(data.get(key)) || null;
             for (const key of ['taskBrief', 'verification']) patch[key] = String(data.get(key)).trim() || null;
             try {
+              if (patch.verificationAttempts && !patch.verification)
+                throw new Error('Enter a verification command or clear automatic attempts.');
               const lines = String(data.get('rules'))
                 .split('\n')
                 .map((s) => s.trim())
@@ -177,6 +200,22 @@ export function RunControls({
             />
           </label>
           <label className="block">
+            Automatic verification attempts
+            <input
+              type="number"
+              name="verificationAttempts"
+              min={1}
+              max={5}
+              defaultValue={String(settings.verificationAttempts ?? '')}
+              placeholder="Off"
+              className={field}
+            />
+          </label>
+          <p className="text-[var(--text-muted)]">
+            Set 1-5 to run this command after edits in interactive local Agent chats. Only use trusted commands.
+            Normal permissions apply. A failed check requires another edit before an automatic retry.
+          </p>
+          <label className="block">
             Extra tool restrictions
             <textarea
               className={field + ' font-mono'}
@@ -214,6 +253,40 @@ export function RunControls({
           </button>
           <p role="status">{status}</p>
         </form>
+      </details>
+      <details
+        onToggle={(event) => {
+          if (event.currentTarget.open) void refresh();
+        }}
+      >
+        <summary className="cursor-pointer">Saved tool approvals · {approvals.length}</summary>
+        <p className="my-2 text-[var(--text-muted)]">
+          Revoking an approval restores the current permission mode for future runs. To block a tool, add a deny
+          rule in Run settings.
+        </p>
+        {approvals.map((name) => (
+          <div className="mb-2 flex items-center justify-between gap-2" key={name}>
+            <code className="break-all">{name}</code>
+            <button
+              type="button"
+              className={button}
+              disabled={running || approvalState === 'Revoking...'}
+              onClick={async () => {
+                setApprovalState('Revoking...');
+                try {
+                  await save({ revokeTool: name });
+                  setApprovalState('Revoked approval for ' + name + '.');
+                } catch (error) {
+                  setApprovalState(error instanceof Error ? error.message : 'Could not revoke approval.');
+                }
+              }}
+            >
+              Revoke
+            </button>
+          </div>
+        ))}
+        {running && <p>Wait for this run to finish before revoking approvals.</p>}
+        <p role="status">{approvalState}</p>
       </details>
       {worktree && (
         <details>
