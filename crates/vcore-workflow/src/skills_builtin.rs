@@ -15,6 +15,12 @@ pub struct BuiltinSkillMeta {
 /// its upstream LICENSE so embedding and materializing preserves attribution.
 pub const OFFICIAL_SKILLS: &[BuiltinSkillMeta] = &[
     BuiltinSkillMeta {
+        name: "vcore",
+        description: "Configure and troubleshoot VCORE Cowork Desktop.",
+        skill_md: include_str!("../../../skills/official/vcore/SKILL.md"),
+        files: &[("SKILL.md", include_bytes!("../../../skills/official/vcore/SKILL.md"))],
+    },
+    BuiltinSkillMeta {
         name: "antislop",
         description: "Anti Slop: Rules for AI Coding Agents. Use when a task generates, edits, or reviews UI, web pages, user-facing copy, or code comments. Not for backend, data, infrastructure, or test-only work.",
         skill_md: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/builtin/antislop/SKILL.md")),

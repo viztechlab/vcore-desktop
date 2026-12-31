@@ -193,6 +193,8 @@ import { ToolCallsGroup, type UiToolCall, type OpenChange } from './ToolCallsGro
 import { TurnChangesBar, TurnWorkFold, buildDesktopTurnFeed } from './TurnWorkFold';
 import { BackgroundTasks } from './BackgroundTasks';
 import { ModePermissionPicker } from './ModePermissionPicker';
+import { ChatWallpaper } from './Wallpaper';
+import { CommandIcon } from './CommandIcon';
 import { MentionMenu, SlashCommandMenu, type ComposerMentionItem } from './ComposerMenus';
 import {
   buildFileInsertion,
@@ -1975,6 +1977,22 @@ export function ChatStage(props: Props) {
               ];
             }
             const all: SlashCommandItem[] = [
+      { key: 'pair', label: '/pair', description: 'Open device pairing settings', behavior: 'execute' },
+      { key: 'theme', label: '/theme', description: 'Open Appearance or type /theme followed by a design brief', behavior: 'execute' },
+      { key: 'context', label: '/context', description: 'Inspect conversation context and token usage', behavior: 'execute' },
+      { key: 'diff', label: '/diff', description: 'Review workspace changes in Git', behavior: 'execute' },
+      { key: 'agents', label: '/agents', description: 'Inspect active subagents', behavior: 'execute' },
+      ...[
+        ['automation', 'Manage automations with the agent. Send without arguments to list jobs'],
+        ['schedule', 'Schedule a one-time or recurring prompt in this chat'],
+        ['browser', 'Use the browser agent for a web task'],
+        ['grill-me', 'Interview me one question at a time before planning'],
+        ['learn', 'Extract a reusable skill from this conversation'],
+        ['boost', 'Compare independent investigations and verify the conclusion'],
+        ['run-workflow', 'Coordinate a multi-step task with parallel workers and verification'],
+      ].map(([key, description]) => ({
+        key, description, label: '/' + key, behavior: 'insert' as const, insertText: '/' + key + ' ',
+      })),
       { key: 'new', label: '/new', description: 'Start a new chat', behavior: 'execute' },
       { key: 'stop', label: '/stop', description: 'Stop the reply that is running', behavior: 'execute' },
       {
@@ -2079,12 +2097,16 @@ export function ChatStage(props: Props) {
                 });
               }
             }
-            const merged = [...all, ...skillItems];
+            const priority = ['goal', 'compact', 'schedule', 'browser', 'plan', 'grill-me', 'teamwork', 'learn', 'automation', 'pair', 'theme'];
+            const rank = (key: string) => priority.includes(key) ? priority.indexOf(key) : priority.length;
+            all.sort((a, b) => rank(a.key) - rank(b.key));
+            const merged = [...all, ...skillItems.filter(s => !all.some(c => c.label === s.label))];
             return canClearTeam ? merged : merged.filter((c) => c.key !== 'clear');
           })(),
     [props.plain, props.onSlashCommand, canClearTeam, noAi, props.isSpace, props.skills],
   );
 
+  const leadingCommand = composerOverlay.parts[0]?.kind === 'slash' ? composerOverlay.parts[0].text : '';
   const slashQuery = matchSlashQuery(props.composerText);
   const filteredSlashCommands = useMemo(
     () => (slashQuery === null ? [] : filterSlashCommands(slashCommands, slashQuery)),
@@ -2792,7 +2814,8 @@ export function ChatStage(props: Props) {
       {/* Scrollable Chat Column (DPCORE SlotMessageList parity: auto-follow,
           jump-to-latest, full-width column). The relative wrapper is the host
           for the left anchor rail and the jump-to-latest button. */}
-      <div className="relative flex-1 min-h-0 flex">
+      <div className="relative flex-1 min-h-0 flex isolate">
+        <ChatWallpaper prefs={prefs} />
         <div ref={scrollRef} data-chat-scroll="true" onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto">
           <div ref={feedContentRef} className={`${feedPad} ${props.compact ? 'pt-3 pb-7' : 'vc-chat-column pt-4 pb-9'} space-y-3`}>
           {props.messages.length === 0 ? (
@@ -3807,9 +3830,15 @@ export function ChatStage(props: Props) {
               {composerOverlay.active && (
                 <div
                   ref={composerOverlayRef}
+                  style={{ textIndent: leadingCommand ? 18 : 0 }}
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-[1.5] min-h-12 text-[var(--text)]"
                 >
+                  {leadingCommand && (
+                    <span className="absolute left-0 top-[2px] p-px rounded-[4px] bg-[var(--brand-soft)] text-[var(--brand-text)]">
+                      <CommandIcon name={leadingCommand} />
+                    </span>
+                  )}
                   {(() => {
                     let offset = 0;
                     return composerOverlay.parts.map((part) => {
@@ -3862,7 +3891,7 @@ export function ChatStage(props: Props) {
                 className="relative w-full bg-transparent outline-none resize-none text-[13px] leading-[1.5] min-h-[38px] sm:min-h-12"
                 style={
                   composerOverlay.active
-                    ? { color: 'transparent', caretColor: 'var(--text)' }
+                    ? { color: 'transparent', caretColor: 'var(--text)', textIndent: leadingCommand ? 18 : 0 }
                     : undefined
                 }
                 onScroll={(e) => {
@@ -4457,10 +4486,10 @@ export function ChatStage(props: Props) {
                   className="flex items-start gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
                 >
                   <span
-                    className="font-mono text-[11.5px] font-medium shrink-0"
+                    className="inline-flex items-center gap-1 font-mono text-[11.5px] font-medium shrink-0"
                     style={{ color: 'var(--brand-text)' }}
                   >
-                    {cmd.label}
+                    <CommandIcon name={cmd.key} size={13} />{cmd.label}
                   </span>
                   <span className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
                     {cmd.description}

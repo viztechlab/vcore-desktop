@@ -1,0 +1,14 @@
+Design an original VCORE theme matching the user's brief. Deliver one fenced block labeled vcore-theme for the built-in preview. Inside the block write a JSON palette on the first line. For a custom animated wallpaper, write a complete raw SVG below the JSON inside that SAME fence. Do not escape the SVG as JSON. The user previews and applies the result in chat. Do not write files or claim the theme has already been installed.
+
+Example of the wire format only (replace the simple dot with finished artwork):
+```vcore-theme
+{"name":"Tide","mode":"dark","bg":"#10192a","fg":"#f1f8ff","accent":"#77e1db","wallpaper":"svg","opacity":65}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+<style>@keyframes rise{to{transform:translateY(-80px)}}.float{animation:rise 5s ease-in-out infinite alternate}</style>
+<circle class="float" cx="220" cy="300" r="12" fill="#77e1db"/>
+</svg>
+```
+
+Always supply name, mode (dark or light), bg, fg and accent. Optional colors are sidebar, bubble, code and glow. Use six-digit hex colors. Opacity is an integer from 0 to 100.
+For an original scene create the actual artwork yourself with paths, gradients, reusable groups and CSS keyframes or SVG animation. Compose multiple depth layers with independent seamless motion. Keep detail near the edges, allow cropping on narrow displays and leave the reading column quiet. Use valid self-contained XML with a viewBox, local # references only and under 256 KiB. No external resources, scripts, event handlers, embedded images, foreignObject, imports or DTD.
+For simple built-in effects use wallpaper aurora, rain, stars or sakura with optional speed slow, normal or fast and no SVG. Omit wallpaper for a plain palette. For a local video or image, offer the palette and tell the user to choose Customize > Import wallpaper to pick a local MP4, WebM, SVG, PNG, JPEG or WebP. Never invent file paths or embed a video in chat.

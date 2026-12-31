@@ -915,3 +915,7 @@ html[data-visual-saver] :is(.vc-shimmer-text, .vc-status-word) {
   animation-play-state: paused;
 }
 html[data-visual-saver] .vc-shimmer-text { color: var(--text-muted); background: none; }
+
+[data-chat-scroll="true"] {
+  background-image: var(--chat-wallpaper, none);
+}

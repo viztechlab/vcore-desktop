@@ -100,8 +100,8 @@ function clampPopoverTop(anchorY: number, cardHeight: number): number {
 
 // Popover X: sit just RIGHT of the hovered dot/pill. Never hardcode a viewport
 // `left` (e.g. left-9): the rail is `-translate-y-1/2`-transformed and sits at
-// the chat column's left edge, so a fixed offset relative to the rail — made
-// worse because a transformed ancestor turns `fixed` into rail-relative —
+// the chat column's left edge, so a fixed offset relative to the rail - made
+// worse because a transformed ancestor turns `fixed` into rail-relative -
 // dumps the card far from the hovered dot. anchorX is the dot's right edge
 // (viewport coords from getBoundingClientRect on hover). Clamp so the card
 // never spills past the viewport's right edge.

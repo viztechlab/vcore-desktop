@@ -37,11 +37,16 @@ export function matchSlashQuery(input: string): string | null {
 export function filterSlashCommands(commands: SlashCommandItem[], query: string): SlashCommandItem[] {
   const keyword = query.trim().toLowerCase();
   if (!keyword) return commands;
-  return commands.filter((command) => {
+  // Once arguments start, only skill subcommands can still be completed.
+  if (/\s/.test(query)) return commands.filter(c => c.key.startsWith('skillcmd:') &&
+    [c.label.slice(1), ...(c.aliases ?? [])].some(name => name.toLowerCase().startsWith(query.toLowerCase())));
+  const exact = commands.find(c => c.label.toLowerCase() === '/' + keyword || c.aliases?.includes(keyword));
+  const matches = commands.filter((command) => {
     if (command.label.toLowerCase().includes(keyword)) return true;
     if ((command.description ?? '').toLowerCase().includes(keyword)) return true;
     return (command.aliases ?? []).some((a) => a.toLowerCase().includes(keyword));
   });
+  return exact ? [exact] : matches;
 }
 
 export type MenuKeyAction = 'dismiss' | 'up' | 'down' | 'accept' | null;

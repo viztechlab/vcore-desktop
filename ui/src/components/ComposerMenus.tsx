@@ -1,5 +1,6 @@
 import { useKeyedState } from '../lib/use-keyed-state';
-import { useEffect, useRef } from 'react';
+import { CommandIcon, commandGroup } from './CommandIcon';
+import { Fragment, useEffect, useRef } from 'react';
 import type { CSSProperties, MutableRefObject } from 'react';
 import { FileText, Folder, Hash } from 'lucide-react';
 import type { SlashCommandItem } from '../lib/composer-intents';
@@ -67,54 +68,72 @@ export function SlashCommandMenu({
           ↑↓ navigate · Enter select · Esc close
         </div>
       </div>
-      <div className="overflow-y-auto p-1" style={{ maxHeight: 'min(34vh, 260px)' }}>
+      <div className="overflow-y-auto pb-1" style={{ maxHeight: 'min(34vh, 260px)' }}>
         {items.length === 0 && (
           <div className="px-3 py-3 text-[12px]" style={{ color: 'var(--text-muted)' }}>{emptyText}</div>
         )}
         {items.map((item, index) => {
           const active = index === activeIndex;
+          const group = commandGroup(item.key);
+          const isFirstInGroup = index === 0 || commandGroup(items[index - 1].key) !== group;
           return (
-            <button
-              key={item.key}
-              type="button"
-              role="option"
-              aria-selected={active}
-              data-menu-item={item.label}
-              ref={(node) => { itemRefs.current[index] = node; }}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg border-0 bg-transparent flex items-center justify-between gap-2 transition-colors cursor-pointer"
-              style={{ background: active ? 'var(--brand-soft)' : 'transparent', color: 'var(--text)' }}
-              onMouseEnter={() => onHoverItem(index)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelectItem(item);
-              }}
-            >
-              <div className="min-w-0 flex items-center gap-2">
-                <span
-                  className="font-mono text-[12px] font-medium whitespace-nowrap"
-                  style={{ color: active ? 'var(--brand-text)' : 'var(--text)' }}
+            <Fragment key={item.key}>
+              {isFirstInGroup && (
+                // Group caption scrolls with the list (no sticky belt): a
+                // sticky caption pinned 4px below the scrollport edge exposed
+                // a sliver of the row behind it, which read as a see-through
+                // gap between the header and the caption.
+                <div
+                  role="presentation"
+                  className={`px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] ${
+                    index === 0 ? 'pt-2' : 'pt-3'
+                  }`}
                 >
-                  {item.label}
-                </span>
-                {item.description && (
+                  {group}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                aria-selected={active}
+                data-menu-item={item.label}
+                ref={(node) => { itemRefs.current[index] = node; }}
+                className="w-full scroll-mt-7 text-left px-2.5 py-1.5 rounded-lg border-0 bg-transparent flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                style={{ background: active ? 'var(--brand-soft)' : 'transparent', color: 'var(--text)' }}
+                onMouseEnter={() => onHoverItem(index)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onSelectItem(item);
+                }}
+              >
+                <div className="min-w-0 flex items-center gap-2">
                   <span
-                    className="text-[11px] truncate"
-                    style={{ color: 'var(--text-muted)' }}
-                    title={item.description}
+                    className="inline-flex items-center gap-2 text-[12px] font-semibold whitespace-nowrap"
+                    style={{ color: active ? 'var(--brand-text)' : 'var(--text)' }}
                   >
-                    {item.description}
+                    <CommandIcon name={item.key} />
+                    {item.label}
+                  </span>
+                  {item.description && (
+                    <span
+                      className="text-[11px] truncate"
+                      style={{ color: 'var(--text-muted)' }}
+                      title={item.description}
+                    >
+                      {item.description}
+                    </span>
+                  )}
+                </div>
+                {item.badge && (
+                  <span
+                    className="text-[9px] rounded-full px-1.5 py-0.5 shrink-0 border"
+                    style={{ borderColor: 'var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}
+                  >
+                    {item.badge}
                   </span>
                 )}
-              </div>
-              {item.badge && (
-                <span
-                  className="text-[9px] rounded-full px-1.5 py-0.5 shrink-0 border"
-                  style={{ borderColor: 'var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
+              </button>
+            </Fragment>
           );
         })}
       </div>

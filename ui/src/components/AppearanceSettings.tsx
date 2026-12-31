@@ -1,3 +1,4 @@
+import { ThemeCard } from './ThemeCard';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Monitor, Moon, RotateCcw, Sun, X } from 'lucide-react';
 import { Combobox } from './ui/Combobox';
@@ -270,6 +271,7 @@ function ThemeModeCard({
 
 export function AppearanceSettings() {
   const [prefs, patchPrefs] = usePreferences();
+  const [creatingTheme, setCreatingTheme] = useState(false);
 
   return (
     <div className="space-y-6 text-xs">
@@ -285,6 +287,8 @@ export function AppearanceSettings() {
           onClick={() =>
             patchPrefs({
               themeMode: 'dark',
+              darkCustom: null,
+              lightCustom: null,
               contrast: 'default',
               uiFont: 'inter',
               codeFont: 'jetbrains',
@@ -464,6 +468,20 @@ export function AppearanceSettings() {
         </div>
       </section>
 
+      <section>
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-[13px]">Custom themes</h3>
+          <button type="button" className="px-3 py-1.5 border rounded-lg hover:bg-[var(--bg-hover)]"
+            onClick={() => setCreatingTheme(true)}>New theme</button>
+        </div>
+        <p className="text-[var(--text-muted)] mt-1">Describe a theme in chat with /theme, then save the preview here. For example, try /theme animated SVG of glowing jellyfish over a deep ocean. You can also import a local image or video.</p>
+        <div className="grid gap-x-3 sm:grid-cols-2">
+          {creatingTheme && <ThemeCard theme={{ name: 'My theme', mode: 'dark', bg: '#121522', fg: '#f1f3fc', accent: '#9ab1ff' }}
+            onClose={() => setCreatingTheme(false)} />}
+          {prefs.savedThemes.map(theme => <ThemeCard key={theme.mode + theme.name} theme={theme} saved />)}
+        </div>
+      </section>
+
       {/* Dark Theme Presets & Overrides */}
       <ThemeModeCard
         title="Dark Theme"
@@ -476,6 +494,7 @@ export function AppearanceSettings() {
         onSelectPreset={(darkPreset) =>
           patchPrefs({
             darkPreset,
+            darkCustom: null,
             darkBg: '',
             darkFg: '',
             darkAccent: '',
@@ -486,7 +505,7 @@ export function AppearanceSettings() {
         onChangeFg={(darkFg) => patchPrefs({ darkFg })}
         onChangeAccent={(darkAccent) => patchPrefs({ darkAccent })}
         onReset={() =>
-          patchPrefs({ darkPreset: 'default-dark', darkBg: '', darkFg: '', darkAccent: '' })
+          patchPrefs({ darkCustom: null, darkPreset: 'default-dark', darkBg: '', darkFg: '', darkAccent: '' })
         }
       />
 
@@ -502,6 +521,7 @@ export function AppearanceSettings() {
         onSelectPreset={(lightPreset) =>
           patchPrefs({
             lightPreset,
+            lightCustom: null,
             lightBg: '',
             lightFg: '',
             lightAccent: '',
@@ -512,7 +532,7 @@ export function AppearanceSettings() {
         onChangeFg={(lightFg) => patchPrefs({ lightFg })}
         onChangeAccent={(lightAccent) => patchPrefs({ lightAccent })}
         onReset={() =>
-          patchPrefs({ lightPreset: 'default-light', lightBg: '', lightFg: '', lightAccent: '' })
+          patchPrefs({ lightCustom: null, lightPreset: 'default-light', lightBg: '', lightFg: '', lightAccent: '' })
         }
       />
 

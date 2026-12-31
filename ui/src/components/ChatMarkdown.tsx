@@ -1,10 +1,13 @@
+import { decodeTheme } from '../lib/custom-theme';
+import { ThemeCard } from './ThemeCard';
 import { escapedNames } from '../lib/escaped-names';
 import { lastPathSegment } from '../lib/path-segment';
 import { memo, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
-import { Check, Copy, Download, FileText, Hash, Terminal, WrapText } from 'lucide-react';
+import { CommandIcon } from './CommandIcon';
+import { Check, Copy, Download, FileText, Hash, WrapText } from 'lucide-react';
 import { getApiBase } from '../lib/api';
 import { interceptDownloadClick, saveBlobDownload } from '../lib/downloads';
 import { toggleCodeBlockLineWrap, toggleTableCellWrap, useMarkdownBlockPrefs } from '../lib/markdownBlockPrefs';
@@ -593,7 +596,7 @@ function buildMarkdownComponents({
           const label = raw.slice(1, -1);
           return (
             <span className={MENTION_CHIP_CLASS} style={SLASH_CHIP_STYLE} title={`Command: ${label}`}>
-              <Terminal className="h-3 w-3 shrink-0" />
+              <CommandIcon name={label} size={13} />
               <span>{label}</span>
             </span>
           );
@@ -700,6 +703,10 @@ function buildMarkdownComponents({
         const className = String(childProps.className ?? '');
         const language = (/language-([\w+#.-]+)/.exec(className)?.[1] ?? 'text').toLowerCase();
         const code = String(childProps.children ?? '').replace(/\n$/, '');
+        if (language === 'vcore-theme') {
+          const theme = decodeTheme(code);
+          if (theme) return <ThemeCard theme={theme} />;
+        }
         return (
           <CodeBlock language={language} code={code}>
             {children}

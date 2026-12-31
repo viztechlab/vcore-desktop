@@ -1606,6 +1606,11 @@ export function App() {
       const toolId = p.toolCallId;
       if (status === 'ok' && p.name) {
         const current = () => socketRef.current === sock && sock.connected;
+        if (p.name === 'automation') window.dispatchEvent(new Event('vcore-automations-changed'));
+        if (p.name === 'vcore_settings') {
+          window.dispatchEvent(new Event('vcore-skills-changed'));
+          void vcoreApi.listProviders().then(rows => { if (current()) setProviders(rows); }).catch(() => {});
+        }
         if (/^todo(_(add|update|delete)|write)$/.test(p.name)) {
           // Agent edited the todo list: the signature changes on refetch, so
           // a previously dismissed card reappears on its own (no flag flip needed).
@@ -2334,6 +2339,18 @@ export function App() {
       return;
     }
 
+    const themeMode = /^\/theme\s+(dark|light|system)$/i.exec(text)?.[1]?.toLowerCase();
+    if (themeMode === 'dark' || themeMode === 'light' || themeMode === 'system') {
+      if (!override) setComposerText('');
+      updatePreferences({ themeMode });
+      return;
+    }
+    if (/^\/(pair|theme|context|diff|agents|schedule|browser)$/i.test(text)) {
+      if (!override) setComposerText('');
+      await runSlashCommand(text.slice(1).toLowerCase());
+      return;
+    }
+
     // `@Assistant` mentions address that assistant (DPCORE mention parity):
     // route this run to the named assistant even if another one was selected.
     const mentions = matchAllMentionNames(
@@ -2437,6 +2454,8 @@ export function App() {
     }
     setReplyTarget(null);
 
+    const runMode = /^\/plan\s+/i.test(text) ? 'plan' : execMode;
+    if (runMode !== execMode) setExecMode(runMode);
     let tid = activeThreadId;
     const isNewThread = !tid;
     const activityAt = new Date().toISOString();
@@ -2473,7 +2492,7 @@ export function App() {
           settings: {
             modelId: runModel.providerId ?? null,
             thinking: runModel.thinkingLevel ?? null,
-            mode: execMode,
+            mode: runMode,
             permissionMode: permMode,
             assistantCode: runModel.assistantCode,
           },
@@ -2516,14 +2535,14 @@ export function App() {
       const moved =
         (typeof cur.modelId === 'string' ? cur.modelId : '') !== (runModel.providerId ?? '') ||
         (typeof cur.thinking === 'string' ? cur.thinking : '') !== (runModel.thinkingLevel ?? '') ||
-        (typeof cur.mode === 'string' ? cur.mode : '') !== execMode ||
+        (typeof cur.mode === 'string' ? cur.mode : '') !== runMode ||
         (typeof cur.permissionMode === 'string' ? cur.permissionMode : '') !== permMode ||
         (typeof cur.assistantCode === 'string' ? cur.assistantCode : '') !== runModel.assistantCode;
       if (moved) {
         void saveThreadSettings(tid, {
           modelId: runModel.providerId ?? null,
           thinking: runModel.thinkingLevel ?? null,
-          mode: execMode,
+          mode: runMode,
           permissionMode: permMode,
           assistantCode: runModel.assistantCode,
         });
@@ -2540,7 +2559,7 @@ export function App() {
           prompt: text,
           teamAssistants:activeThread?.threadType==='team'?Array.from(new Set(mentions.map(m=>m.id))).slice(1):undefined,
           ...runModel,
-          mode: execMode,
+          mode: runMode,
           permissionMode: permMode,
           replyToId: pendingReply?.id || undefined,
         });
@@ -2764,6 +2783,24 @@ export function App() {
   async function runSlashCommand(key: string) {
     setStatusError(null);
     switch (key) {
+      case 'theme':
+      case 'pair':
+        launchRoom(undefined);
+        setSettingsSection(key === 'pair' ? 'pairing' : 'appearance');
+        navigateTo('settings', activeThreadId);
+        if (isMobile) setSidebarOpen(false);
+        return;
+      case 'schedule':
+        if (activeThreadId) setScheduleModalThreadId(activeThreadId);
+        else openAutomations();
+        return;
+      case 'context':
+      case 'browser':
+      case 'diff':
+      case 'agents':
+        setRightTab(key === 'diff' ? 'git' : key === 'agents' ? 'subagents' : key);
+        setRightOpen(true);
+        return;
       case 'new': {
         startFreshConversation();
         return;
@@ -3042,7 +3079,7 @@ export function App() {
       if (detail.threadId) {
         const id = detail.threadId;
         // The thread may not be in the list yet (a brand new one), so pull the
-        // fresh list first and only then navigate — same shape as pilot-open.
+        // fresh list first and only then navigate - same shape as pilot-open.
         void vcoreApi.listThreads().then((rows) => {
           if (!rows.some((t) => t.id === id)) return;
           setThreads(rows);

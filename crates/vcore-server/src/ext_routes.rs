@@ -192,7 +192,7 @@ async fn skills_list(
     Ok(Json(rows))
 }
 
-async fn skills_create(
+pub(crate) async fn skills_create(
     State(state): State<AppState>,
     Json(req): Json<CreateSkillReq>,
 ) -> Result<Json<SkillDto>, AppError> {

@@ -1,3 +1,5 @@
+import { deleteWallpaper } from './wallpaper-store';
+import { parseTheme, type CustomTheme } from './custom-theme';
 import { useEffect, useState } from 'react';
 import {
   readExecMode,
@@ -98,6 +100,9 @@ export const CODE_FONT_FAMILIES: Record<CodeFontId, { label: string; stack: stri
 };
 
 export interface AppPreferences {
+  savedThemes: CustomTheme[];
+  darkCustom: CustomTheme | null;
+  lightCustom: CustomTheme | null;
   themeMode: ThemeMode;
   contrast: ContrastMode;
   uiFont: UiFontId;
@@ -133,6 +138,9 @@ const STORAGE_KEY = 'vcore.preferences.v1';
 const EVENT_NAME = 'vcore:app-preferences-changed';
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
+  savedThemes: [],
+  darkCustom: null,
+  lightCustom: null,
   themeMode: 'dark',
   contrast: 'default',
   uiFont: 'inter',
@@ -299,6 +307,10 @@ export function readPreferences(): AppPreferences {
         typeof parsed.darkPreset === 'string' && DARK_THEME_PRESETS.some((p) => p.id === parsed.darkPreset)
           ? parsed.darkPreset
           : base.darkPreset,
+      savedThemes: Array.isArray(parsed.savedThemes)
+        ? parsed.savedThemes.map(parseTheme).filter((t): t is CustomTheme => t !== null) : [],
+      darkCustom: parseTheme(parsed.darkCustom),
+      lightCustom: parseTheme(parsed.lightCustom),
       darkBg: normalizeHex(parsed.darkBg),
       darkFg: normalizeHex(parsed.darkFg),
       darkAccent: normalizeHex(parsed.darkAccent),
@@ -448,6 +460,16 @@ export function applyPreferencesToDocument(prefs: AppPreferences): void {
     root.style.setProperty('--btn-primary-fg', accentFg);
   }
 
+  const custom = isDark ? prefs.darkCustom : prefs.lightCustom;
+  if (custom?.sidebar) root.style.setProperty('--bg-sidebar', custom.sidebar);
+  if (custom?.code) root.style.setProperty('--bg-code', custom.code);
+  if (custom?.bubble) root.style.setProperty('--bg-user-msg', custom.bubble);
+  if (custom?.glow) {
+    root.style.setProperty('--chat-wallpaper', 'radial-gradient(ellipse at top right, ' + custom.glow + '30, transparent 58%), radial-gradient(ellipse at bottom left, ' + custom.glow + '16, transparent 45%)');
+  } else {
+    root.style.removeProperty('--chat-wallpaper');
+  }
+
   const chatMaxWidth =
     prefs.chatWidth === 'full' ? '100%' : prefs.chatWidth === 'wider' ? '1080px' : '820px';
   root.style.setProperty('--vc-chat-max-w', chatMaxWidth);
@@ -469,8 +491,13 @@ export function applyPreferencesToDocument(prefs: AppPreferences): void {
   root.setAttribute('data-code-wrap', prefs.codeBlockWrap ? 'on' : 'off');
 }
 
-export function updatePreferences(patch: Partial<AppPreferences>): AppPreferences {
-  const next: AppPreferences = { ...readPreferences(), ...patch };
+function mediaIds(prefs: AppPreferences) {
+  return new Set([...prefs.savedThemes, prefs.darkCustom, prefs.lightCustom].map(t => t?.assetId).filter(Boolean));
+}
+
+export function updatePreferences(patch: Partial<AppPreferences>, requireSave = false): AppPreferences {
+  const previous = readPreferences();
+  const next: AppPreferences = { ...previous, ...patch };
   if (patch.fontSizePx !== undefined && patch.fontSize === undefined) {
     next.fontSize = patch.fontSizePx <= 13 ? 'compact' : patch.fontSizePx >= 15 ? 'large' : 'default';
   } else if (patch.fontSize !== undefined && patch.fontSizePx === undefined) {
@@ -478,8 +505,14 @@ export function updatePreferences(patch: Partial<AppPreferences>): AppPreference
   }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore storage blocked */
+    if (patch.savedThemes || 'darkCustom' in patch || 'lightCustom' in patch) {
+      const keep = mediaIds(next);
+      for (const id of mediaIds(previous)) {
+        if (id && !keep.has(id)) void deleteWallpaper(id).catch(() => {});
+      }
+    }
+  } catch (err) {
+    if (requireSave) throw err;
   }
   if (patch.themeMode !== undefined) {
     writeTheme(resolveEffectiveTheme(next.themeMode));

@@ -76,6 +76,9 @@ fn data_object(args: &Value) -> Result<serde_json::Map<String, Value>> {
 pub(crate) fn areas_index() -> Value {
     json!({
         "areas": [
+            {"area":"installation", "description":"Active VCORE profile and executable paths", "actions":["get"]},
+            {"area":"database", "description":"SQLite migration status and consistent local snapshot", "actions":["get","run"], "fields":["operation (backup)"]},
+            {"area":"skills", "description":"List skills or create an opt-in custom skill", "actions":["list","create"], "fields":["name","description","content"]},
             {
                 "area": "providers",
                 "description": "AI backends / model providers",
@@ -312,6 +315,25 @@ async fn maintenance_sweep(state: &AppState) -> Result<Value> {
 
 async fn get_area(state: &AppState, area: &str, id: Option<&str>) -> Result<Value> {
     match area {
+        "installation" => {
+            let cfg = state.config.read().await.clone();
+            Ok(json!({
+                "executable": std::env::current_exe()?,
+                "dataDir": cfg.data_dir, "database": cfg.db_path,
+                "skillsDir": crate::ext_routes::skills_base_dir(state).await,
+                "memoryDir": cfg.data_dir.join("memory")
+            }))
+        }
+        "database" => {
+            let (version, failed): (Option<i64>, i64) = sqlx::query_as(
+                "SELECT MAX(CASE WHEN success THEN version END), COUNT(CASE WHEN NOT success THEN 1 END) FROM _sqlx_migrations"
+            ).fetch_one(state.db.pool()).await?;
+            Ok(json!({"version":version, "failedMigrations":failed, "maintenance":maintenance_status(state).await?}))
+        }
+        "skills" => {
+            let rows = vcore_workflow::list_skills(&state.db).await?;
+            Ok(json!({"skills":rows.iter().map(|s| &s.name).collect::<Vec<_>>()}))
+        }
         "providers" => {
             let rows = providers_list(state).await?;
             if let Some(id) = id {
@@ -518,6 +540,14 @@ async fn update_mail(state: &AppState, data: &serde_json::Map<String, Value>) ->
 async fn create_area(state: &AppState, area: &str, data: &serde_json::Map<String, Value>) -> Result<Value> {
     let payload = Value::Object(data.clone());
     match area {
+        "skills" => {
+            let mut req: vcore_workflow::CreateSkillReq = serde_json::from_value(payload)?;
+            req.is_auto_inject = Some(false);
+            req.auto_inject_scope = None;
+            anyhow::ensure!(!req.description.trim().is_empty() && !req.content.trim().is_empty(), "Provide a description and skill instructions.");
+            let skill = crate::ext_routes::skills_create(State(state.clone()), Json(req)).await.map_err(msg)?.0;
+            Ok(json!({"ok":true,"name":skill.name,"id":skill.id}))
+        }
         "providers" => {
             let req: ai_backend::UpsertProviderReq = serde_json::from_value(payload)
                 .context("Invalid provider fields (expected camelCase)")?;
@@ -799,6 +829,15 @@ pub async fn execute(state: &AppState, args: Value) -> Result<Value> {
         }
         "delete" => delete_area(state, &area, id.as_deref()).await,
         "test" => test_area(state, &area, id.as_deref()).await,
+        "run" if area == "database" => {
+            anyhow::ensure!(args["data"]["operation"] == "backup", "Only operation=backup is supported");
+            let dir = state.config.read().await.data_dir.join("backups");
+            tokio::fs::create_dir_all(&dir).await?;
+            let path = dir.join(format!("cowork-{}.db", vcore_core::new_uuid_v7()));
+            // SQLite snapshots the WAL as well. The caller cannot choose an output path.
+            sqlx::query("VACUUM INTO ?").bind(path.to_string_lossy().as_ref()).execute(state.db.pool()).await?;
+            Ok(json!({"ok":true,"backup":path,"bytes":tokio::fs::metadata(&path).await?.len()}))
+        }
         "run" => run_area(state, Some(&area)).await,
         other => bail!("Unknown action '{other}'. Use list, get, set, create, update, delete, test or run."),
     }
@@ -927,6 +966,40 @@ mod tests {
         cfg.data_dir = dir.clone();
         cfg.db_path = dir.join("cowork.db");
         AppState::new(db, cfg)
+    }
+
+    #[tokio::test]
+    async fn official_skill_and_active_profile_snapshot() {
+        // An in-memory SQLite connection also opens VACUUM INTO targets in memory.
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = AppConfig::from_env();
+        cfg.data_dir = dir.path().to_owned();
+        cfg.db_path = cfg.data_dir.join("cowork.db");
+        let state = AppState::new(DbPool::open(&cfg.db_path).await.unwrap(), cfg);
+        let paths = execute(&state, json!({"action":"get","area":"installation"})).await.unwrap();
+        assert_eq!(paths["database"], json!(state.config.read().await.db_path));
+        let skills = execute(&state, json!({"action":"list","area":"skills"})).await.unwrap();
+        assert!(skills["skills"].as_array().unwrap().contains(&json!("vcore")));
+        let status = execute(&state, json!({"action":"get","area":"database"})).await.unwrap();
+        assert_eq!(status["failedMigrations"], 0);
+        assert!(status["version"].is_number());
+        assert!(execute(&state, json!({"action":"run","area":"database","data":{"operation":"drop"}})).await.is_err());
+        let snapshot = execute(&state, json!({"action":"run","area":"database","data":{"operation":"backup"}})).await.unwrap();
+        let path = std::path::Path::new(snapshot["backup"].as_str().unwrap());
+        assert!(path.starts_with(state.config.read().await.data_dir.join("backups")));
+        let pool = sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(path).read_only(true)).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cowork_skills WHERE name='vcore' AND source='BUILTIN'").fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 1);
+        pool.close().await;
+        let learned = execute(&state, json!({"action":"create","area":"skills","data":{
+            "name":"review-results","description":"Review test results","content":"Compare the reports.","isAutoInject":true
+        }})).await.unwrap();
+        assert_eq!(learned["name"], "review-results");
+        let auto: i64 = sqlx::query_scalar("SELECT is_auto_inject FROM cowork_skills WHERE name='review-results'").fetch_one(state.db.pool()).await.unwrap();
+        assert_eq!(auto, 0);
+        state.db.pool().close().await;
+        assert!(crate::command_instruction("automation", true, "thread").unwrap().contains("action=list"));
+        assert!(crate::command_instruction("schedule", false, "demo-id").unwrap().contains("demo-id"));
     }
 
     #[tokio::test]

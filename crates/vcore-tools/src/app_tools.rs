@@ -22,6 +22,12 @@ struct GuideSection {
 
 const SECTIONS: &[GuideSection] = &[
     GuideSection {
+        id: "vcore",
+        title: "Official VCORE skill",
+        summary: "Active profile paths, provider setup, skills, database backup and upgrades.",
+        content: include_str!("../../../skills/official/vcore/SKILL.md"),
+    },
+    GuideSection {
         id: "overview",
         title: "Overview & how to use this guide",
         summary: "Settings map, safe editing workflow, secret handling.",
@@ -111,12 +117,12 @@ pub fn definitions() -> Vec<ToolMetadata> {
             category: "vcore".into(),
             tier: ToolTier::Situated,
             read_only: false,
-            description: "Read and edit VCORE Desktop settings safely. action=list lists editable areas; get/list reads current values (secrets redacted); set/update changes fields; create/delete/test/run act on one area. Areas: providers (AI backends), provider-groups, mail (SMTP), profile, users, remote-workspaces, mode (LOCAL/HOST/JOIN), downloads, notifications (desktop prefs), maintenance (WAL sweep). Use vcore_setup_guide first when unsure which fields or UI path apply. Secrets (apiKey, password, token, sshAuth) are write-only and never returned.".into(),
+            description: "Read and edit VCORE Desktop settings safely. action=list lists editable areas; get/list reads current values (secrets redacted); set/update changes fields; create/delete/test/run act on one area. Areas: installation (active paths), database (migration status or run with data.operation=backup), skills (list/create), providers (AI backends), provider-groups, mail (SMTP), profile, users, remote-workspaces, mode (LOCAL/HOST/JOIN), downloads, notifications (desktop prefs), maintenance (WAL sweep). Use vcore_setup_guide first when unsure which fields or UI path apply. Secrets (apiKey, password, token, sshAuth) are write-only and never returned.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["list", "get", "set", "create", "update", "delete", "test", "run"] },
-                    "area": { "type": "string", "description": "providers | provider-groups | mail | profile | users | remote-workspaces | mode | downloads | notifications | maintenance" },
+                    "area": { "type": "string", "description": "installation | database | skills | providers | provider-groups | mail | profile | users | remote-workspaces | mode | downloads | notifications | maintenance" },
                     "id": { "type": "string", "description": "Target id for provider, provider group, user or remote workspace" },
                     "data": { "type": "object", "description": "Fields to write (camelCase); secrets are write-only" }
                 },
@@ -160,6 +166,7 @@ pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value
         }
         "vcore_setup_guide" => guide(args),
         "vcore_settings" => {
+            anyhow::ensure!(ctx.is_admin, "Desktop settings require a local administrator.");
             let Some(call) = ctx.host_call.as_ref() else {
                 bail!("VCORE settings are only available inside VCORE Desktop in an Agent run.");
             };
@@ -428,6 +435,8 @@ mod tests {
         }));
         let out = execute("vcore_settings", json!({"action":"get","area":"mode"}), &c).await.unwrap();
         assert_eq!(out["echo"]["area"], "mode");
+        c.is_admin = false;
+        assert!(execute("vcore_settings", json!({"action":"get","area":"installation"}), &c).await.is_err());
 
         // Situated: discoverable through tool_search by natural phrase.
         let found = reg.search("vcore desktop settings setup guide");

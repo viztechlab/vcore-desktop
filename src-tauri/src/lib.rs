@@ -110,7 +110,7 @@ fn save_close_to_tray_pref(enabled: bool) -> Result<(), String> {
 /// Focus payload carried by a system toast: what the UI should open when the
 /// user clicks it. Serialized into the toast activation arguments (Windows)
 /// and re-emitted into the webview as `vcore:notification-activate`.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NotificationTarget {
     #[serde(skip_serializing_if = "Option::is_none")]
