@@ -1309,14 +1309,30 @@ fn extract_stream_json_thinking(val: &Value) -> Option<String> {
     None
 }
 
-fn extract_stream_json_delta(val: &Value) -> (Option<String>, Option<String>) {
+fn extract_stream_json_delta(val: &Value, saw_output: bool) -> (Option<String>, Option<String>) {
+    let step = val.get("step_update");
+    let result = val.get("result").filter(|r| r.is_object());
     let conv_id = val
         .get("conversation_id")
         .or_else(|| val.get("conversationId"))
         .or_else(|| val.get("session_id"))
         .or_else(|| val.get("sessionId"))
+        .or_else(|| result?.get("conversation_id"))
+        .or_else(|| step?.get("conversation_id"))
         .and_then(|v| v.as_str())
         .map(str::to_string);
+
+    // AGY 1.6.7 repeats the full response in its final result. Only use it
+    // when the CLI did not stream any answer text.
+    if let Some(result) = result {
+        let response = result.get("response").and_then(Value::as_str);
+        return (conv_id, response.filter(|_| !saw_output).map(str::to_owned));
+    }
+    if let Some(step) = step {
+        let text = step.get("text_delta").and_then(Value::as_str)
+            .filter(|_| step["step_type"] == "agent_response");
+        return (conv_id, text.map(str::to_owned));
+    }
 
     let text = val
         .get("delta")
@@ -1332,9 +1348,29 @@ fn extract_stream_json_delta(val: &Value) -> (Option<String>, Option<String>) {
     (conv_id, text)
 }
 
+fn stream_error(val: &Value) -> Option<String> {
+    let result = val.get("result").filter(|r| r.is_object()).unwrap_or(val);
+    let status = result.get("status").and_then(Value::as_str).unwrap_or("");
+    let error = result.get("error").filter(|v| {
+        v.as_str().is_some_and(|s| !s.trim().is_empty()) || v.is_object() || v.as_bool() == Some(true)
+    });
+    if val["event"] != "error" && val["type"] != "error" && error.is_none()
+        && !matches!(status.to_ascii_uppercase().as_str(), "FAILED" | "FAILURE" | "ERROR" | "CANCELLED" | "CANCELED" | "TIMEOUT")
+    {
+        return None;
+    }
+    let detail = error.and_then(Value::as_str)
+        .or_else(|| error?.get("message")?.as_str())
+        .or_else(|| result.get("message")?.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(if status.is_empty() { "Request failed" } else { status });
+    Some(detail.to_owned())
+}
+
 fn extract_stream_json_usage(val: &Value) -> Option<UsageStats> {
     let u = val
         .get("usage")
+        .or_else(|| val.pointer("/result/usage"))
         .or_else(|| val.get("stats").and_then(|s| s.get("usage")))
         .or_else(|| val.get("metadata").and_then(|m| m.get("usage")))?;
 
@@ -1349,8 +1385,9 @@ fn extract_stream_json_usage(val: &Value) -> Option<UsageStats> {
 
     let input_tokens = pick(&["input_tokens", "inputTokens", "prompt_tokens", "promptTokens"]);
     let output_tokens = pick(&["output_tokens", "outputTokens", "completion_tokens", "completionTokens"]);
-    let reasoning_tokens = pick(&["reasoning_tokens", "reasoningTokens", "thought_tokens", "thoughtTokens"]);
+    let reasoning_tokens = pick(&["reasoning_tokens", "reasoningTokens", "thought_tokens", "thoughtTokens", "thinking_tokens"]);
     let cached_read_tokens = pick(&[
+        "cache_read_tokens",
         "cached_read_tokens",
         "cachedReadTokens",
         "cache_read_input_tokens",
@@ -1421,6 +1458,7 @@ pub async fn stream_antigravity_cli(
     }
     cmd.arg("-p")
         .arg(&prompt)
+        .kill_on_drop(true)
         .arg("--output-format")
         .arg("stream-json")
         .arg("--disable-slash-commands")
@@ -1488,14 +1526,19 @@ pub async fn stream_antigravity_cli(
 
     let mut lines = BufReader::new(stdout).lines();
     let mut saw_output = false;
+    let mut cli_error = None;
 
-    while let Ok(Some(line)) = lines.next_line().await {
+    while let Some(line) = lines.next_line().await? {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-            let (conv_id, text) = extract_stream_json_delta(&val);
+            if let Some(error) = stream_error(&val) {
+                cli_error = Some(error);
+                continue;
+            }
+            let (conv_id, text) = extract_stream_json_delta(&val, saw_output);
             if let (Some(key), Some(cid)) = (thread_key, conv_id.as_deref()) {
                 set_cached_session(key, cid);
             }
@@ -1510,7 +1553,7 @@ pub async fn stream_antigravity_cli(
                 continue;
             }
             if let Some(delta) = text.filter(|s| !s.is_empty()) {
-                saw_output = true;
+                saw_output |= !delta.trim().is_empty();
                 if tx.send(LlmEvent::TextDelta { delta }).await.is_err() {
                     let _ = child.kill().await;
                     return Ok(());
@@ -1538,14 +1581,16 @@ pub async fn stream_antigravity_cli(
         .map_err(|e| anyhow!("Failed waiting for Antigravity CLI: {e}"))?;
     let err_txt = stderr_task.await.unwrap_or_default();
 
-    if !status.success() {
+    if !status.success() || cli_error.is_some() {
         // Clear stale conversation ID if resuming failed so the next turn starts fresh.
         if resuming {
             if let Some(key) = thread_key {
                 clear_cached_session(key);
             }
         }
-        let detail = if !err_txt.is_empty() {
+        let detail = if let Some(error) = cli_error {
+            error
+        } else if !err_txt.is_empty() {
             err_txt
         } else {
             format!("exit code {:?}", status.code())
@@ -1553,8 +1598,11 @@ pub async fn stream_antigravity_cli(
         return Err(anyhow!("Antigravity CLI error: {detail}"));
     }
 
-    if !saw_output && !err_txt.is_empty() {
-        let _ = tx.send(LlmEvent::TextDelta { delta: err_txt }).await;
+    if !saw_output {
+        if !err_txt.is_empty() {
+            return Err(anyhow!("Antigravity CLI error: {err_txt}"));
+        }
+        return Err(anyhow!("Antigravity CLI returned no assistant text. Check the CLI version and sign-in status."));
     }
 
     let _ = tx
@@ -1571,6 +1619,46 @@ mod tests {
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
+
+    #[test]
+    fn agy_stream_emits_only_agent_deltas_and_uses_final_totals() {
+        let step = |kind: &str, text: &str| serde_json::json!({
+            "event": "step_update",
+            "step_update": {"step_type": kind, "text_delta": text, "conversation_id": "c1"}
+        });
+        let result = serde_json::json!({
+            "event": "result",
+            "result": {"status": "SUCCESS", "response": "hello", "conversation_id": "c1",
+                "usage": {"input_tokens": 42, "output_tokens": 8, "thinking_tokens": 5, "cache_read_tokens": 10}}
+        });
+        let mut answer = String::new();
+        for event in [
+            step("user_input", "question"),
+            step("agent_response", "hel"),
+            step("agent_response", "lo"),
+            result.clone(),
+        ] {
+            assert_eq!(stream_error(&event), None);
+            let (id, text) = extract_stream_json_delta(&event, !answer.is_empty());
+            assert_eq!(id.as_deref(), Some("c1"));
+            answer.push_str(text.as_deref().unwrap_or_default());
+        }
+        assert_eq!(answer, "hello");
+        assert_eq!(extract_stream_json_delta(&result, false).1.as_deref(), Some("hello"));
+        let usage = extract_stream_json_usage(&result).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (42, 8));
+        assert_eq!((usage.reasoning_tokens, usage.cached_read_tokens), (5, 10));
+    }
+
+    #[test]
+    fn agy_preserves_flat_deltas_and_reports_structured_errors() {
+        let flat = serde_json::json!({"sessionId": "s", "delta": "ok"});
+        assert_eq!(extract_stream_json_delta(&flat, true), (Some("s".into()), Some("ok".into())));
+        let failed = serde_json::json!({
+            "event": "result", "result": {"status": "FAILED", "error": {"message": "Quota exceeded"}}
+        });
+        assert_eq!(stream_error(&failed).as_deref(), Some("Quota exceeded"));
+    }
 
     fn tar_entry(name: &str, data: &[u8]) -> Vec<u8> {
         let mut header = [0u8; 512];

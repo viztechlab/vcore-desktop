@@ -112,6 +112,11 @@ if (-not $cargoExe) {
 
 Push-Location $repoRoot
 try {
+    if ($args[0] -eq 'quick-dev') {
+        & node (Join-Path $repoRoot 'ui\scripts\quick-dev.mjs') $args[1] $cargoExe
+        exit $LASTEXITCODE
+    }
+
     $isReleaseDesktopBuild = ($args -contains 'build') -and ($args -contains '--release') -and ($args -contains 'vcore-cowork-desktop')
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repoRoot 'target' }
     $mainExe = Join-Path (Join-Path $targetDir 'release') 'vcore-cowork-desktop.exe'

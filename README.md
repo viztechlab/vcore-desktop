@@ -94,6 +94,10 @@ powershell -ExecutionPolicy Bypass -File scripts\dev-quick.ps1 -Target browser
 
 Both modes are also exposed as VS Code / VCORE tasks (`dev: quick desktop`, `dev: quick browser`) in `.vscode/tasks.json`.
 
+Quick tasks start Vite and Cargo in parallel and launch the app once both are ready. Cargo checks for Rust changes on every run. Leave the task running for UI hot reload. Press Ctrl+C to stop both processes before switching modes. The launch time printed in the terminal excludes app initialization.
+
+Quick tasks reuse staged EmulatorJS files while the inputs and outputs are unchanged. Delete `ui/.vite/emulator-files.json` to force a refresh. Production builds always stage the catalogue.
+
 ## Build, test and verify
 
 ```powershell
