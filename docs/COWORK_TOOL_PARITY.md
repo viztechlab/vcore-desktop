@@ -397,3 +397,6 @@ Web uses the Desktop 12-16 px chat scale, automatic code size and System/12h/24h
 Web mirrors the Desktop activity labels, 2.2 s shimmer, status word transition, duration and interruption summary. Web uses the thread tool endpoint for backgrounding a live run_command. Ctrl+B is scoped to a single command target in chat. Web honors server redaction and keeps the inline pending state in each virtualized feed. Desktop and web continue to use their own message and terminal identifiers.
 
 Web renders running image, webfetch/http_request file download, motion_render and structured percentage progress independently of Turn Fold and its inner tool details. Desktop already exposes image placeholders outside the fold. Check download, render and generic progress parity in TurnWorkFold.
+## Native agent run controls
+
+Desktop extends the web session-context-panel.tsx and chat-view.tsx with run settings, active chat links, step replay and run comparison. Metrics use persisted message metadata. An absent step cap has no numeric denominator. The isolated worktree button creates a new private desktop chat from Git HEAD, separate from the web source-control-panel.tsx branch switcher. See [Agent harness](AGENT_HARNESS.md) for limits, verification and recovery behavior.

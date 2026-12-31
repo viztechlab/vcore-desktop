@@ -7,7 +7,12 @@ const check = (ok, msg) => {
   if (!ok) throw Error(msg);
 };
 function language(root, a) {
-  const ts = load('typescript');
+  const tsRoot = ['typescript-worker', 'vcore-language-service/node_modules/typescript', 'typescript']
+    .map(name => path.resolve(process.cwd(), name))
+    .find(p => fs.existsSync(path.join(p, 'lib/typescript.js')) && fs.existsSync(path.join(p, 'package.json'))
+      && Number(require(path.join(p, 'package.json')).version.split('.')[0]) < 7);
+  check(tsRoot, 'Install the UI agent-language workspace for TypeScript language services.');
+  const ts = require(tsRoot);
   const file = path.resolve(root, a.path);
   const relative = (p) => path.relative(root, p).replaceAll('\\', '/');
   const inside = (p) => {
@@ -16,12 +21,12 @@ function language(root, a) {
   };
   const safe = (p) => {
     try {
-      return inside(fs.realpathSync(p));
+      return inside(fs.realpathSync.native(p));
     } catch {
       return false;
     }
   };
-  const libs = path.resolve(process.cwd(), 'typescript/lib') + path.sep;
+  const libs = path.resolve(fs.realpathSync.native(tsRoot), 'lib') + path.sep;
   const allowed = (p) => path.resolve(p).startsWith(libs) || safe(p);
   check(safe(file) && /\.[cm]?[jt]sx?$/i.test(file), 'Expected a JS or TS file in the workspace');
   const read = (p) =>
@@ -122,11 +127,13 @@ function language(root, a) {
         docs: ts.displayPartsToString(h?.documentation).slice(0, 1800),
       };
     }
-    check(['goToDefinition', 'findReferences'].includes(a.operation), 'Unknown LSP operation');
+    check(['goToDefinition', 'findReferences', 'findImplementations'].includes(a.operation), 'Unknown LSP operation');
     const hits =
       a.operation === 'findReferences'
         ? service.getReferencesAtPosition(file, pos)
-        : service.getDefinitionAtPosition(file, pos);
+        : a.operation === 'findImplementations'
+          ? service.getImplementationAtPosition(file, pos)
+          : service.getDefinitionAtPosition(file, pos);
     rows = (hits || []).map((h) => loc(h.fileName, h.textSpan.start));
   }
   return { total: rows.length, items: rows.slice(0, limit(a.limit, 25, 80)) };
@@ -485,7 +492,7 @@ async function browse(root, a) {
     clearTimeout(idle);
     try {
       const { kind, root, args } = JSON.parse(line);
-      const result = kind === 'lsp' ? language(fs.realpathSync(root), args) : await browse(fs.realpathSync(root), args);
+      const result = kind === 'lsp' ? language(fs.realpathSync.native(root), args) : await browse(fs.realpathSync.native(root), args);
       console.log(JSON.stringify({ result }));
     } catch (e) {
       console.log(JSON.stringify({ error: String(e.message).slice(0, 700) }));

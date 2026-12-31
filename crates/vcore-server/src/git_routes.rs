@@ -99,6 +99,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/ai-cowork/threads/:id/sc/lines", get(sc_lines))
         .route("/api/ai-cowork/threads/:id/sc/status", get(sc_status))
+        .route("/api/ai-cowork/threads/:id/sc/worktree", post(sc_worktree))
         .route("/api/ai-cowork/threads/:id/sc/init", post(sc_init))
         .route("/api/ai-cowork/threads/:id/sc/diff", get(sc_diff))
         .route("/api/ai-cowork/threads/:id/sc/stage", post(sc_stage))
@@ -319,6 +320,44 @@ async fn sc_branches(
         .await
         .map_err(|e| AppError::bad_request(e.to_string()))?;
     Ok(Json(items))
+}
+
+async fn sc_worktree(
+    State(state): State<AppState>,
+    Path(thread_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<vcore_core::ThreadDto>, AppError> {
+    let user = crate::resolve_request_user(&state, &headers).await?;
+    let raw: Option<String> = sqlx::query_scalar(
+        "SELECT settings_json FROM cowork_threads WHERE id=? AND owner_id=? AND type='ai'"
+    ).bind(&thread_id).bind(&user.id).fetch_optional(state.db.pool()).await?;
+    let settings: Value = serde_json::from_str(&raw.ok_or_else(|| bad("Choose your own local AI chat."))?).map_err(bad)?;
+    if !settings["desktopAgent"].is_null() || !settings["roomThreadFor"].is_null()
+        || remote_git::remote_target(&state, &thread_id).await?.is_some()
+        || crate::live::linked(&state, &thread_id).await? {
+        return Err(bad("Worktrees require a private local Git workspace."));
+    }
+    let root = resolve_thread_workspace_root(&state, &thread_id).await?;
+    let id = crate::new_uuid_v7();
+    let branch = format!("vcore/{}", &id[id.len()-12..]);
+    let base = state.config.read().await.data_dir.join("worktrees");
+    tokio::fs::create_dir_all(&base).await.map_err(bad)?;
+    let target = std::path::absolute(base.join(id)).map_err(bad)?;
+    vcore_git::add_worktree(&root, &target, &branch).await.map_err(bad)?;
+    let mut inherited = settings;
+    if let Some(obj) = inherited.as_object_mut() {
+        obj.remove("permissionMode");
+    }
+    let path = crate::workspace_routes::path_to_display(&target);
+    crate::create_thread(State(state), headers, Json(crate::CreateThreadReq {
+        title: format!("Worktree {branch}"),
+        thread_type: Some("ai".into()),
+        workspace_key: Some(path.clone()),
+        assistant_code: None,
+        project_id: None,
+        user_ids: None,
+        settings: Some(inherited),
+    })).await.map_err(|_| bad(format!("Worktree created at {path}. Open this folder in a new chat.")))
 }
 
 async fn sc_branch_create(

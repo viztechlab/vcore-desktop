@@ -361,6 +361,7 @@ mod tests {
     async fn ctx() -> ToolContext {
         let db = vcore_db::DbPool::open_in_memory().await.unwrap();
         ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,

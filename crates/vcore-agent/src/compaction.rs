@@ -699,6 +699,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn final_step_ignores_provider_tool_calls() {
+        let (runner, cfg) = fixture().await;
+        sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = 'compact'")
+            .bind(json!({"steps":1}).to_string()).execute(runner.db.pool()).await.unwrap();
+        seed(&runner,"request","user","test final step").await;
+        let runner = runner.with_custom_llm(std::sync::Arc::new(move |req, tx, _| {
+            Box::pin(async move {
+                assert!(req.tools.is_empty());
+                assert!(req.system_prompt.contains("final step"));
+                tx.send(LlmEvent::ToolCallStart { id:"blocked".into(), name:"list_files".into() }).await?;
+                tx.send(LlmEvent::Done { finish_reason: "tool_calls".into() }).await?;
+                Ok(())
+            })
+        }));
+        let (tx, _rx) = mpsc::channel(64);
+        tokio::time::timeout(std::time::Duration::from_secs(6), runner.run(cfg, CancellationToken::new(),tx)).await.unwrap().unwrap();
+        let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM cowork_messages WHERE sender_type='assistant' AND tool_calls_json IS NULL AND content LIKE '%Step limit%'")
+            .fetch_one(runner.db.pool()).await.unwrap();
+        assert_eq!(count,1);
+    }
+
+    #[tokio::test]
     async fn compaction_overflow_retries_then_replays_the_answer_after_reload() {
         let (runner, mut cfg) = fixture().await;
         cfg.media.caps.vision = true;

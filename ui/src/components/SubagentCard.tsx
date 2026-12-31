@@ -71,7 +71,7 @@ export function SubagentCard({ tool }: { tool: UiToolCall }) {
     'general';
   const continued = Boolean(progress.continued ?? args.session_id ?? args.sessionId);
   const turn = typeof progress.turn === 'number' ? progress.turn : 0;
-  const maxTurns = typeof progress.maxTurns === 'number' ? progress.maxTurns : 12;
+  const maxTurns = typeof progress.maxTurns === 'number' ? progress.maxTurns : undefined;
   const totalTools = typeof progress.totalTools === 'number' ? progress.totalTools : 0;
   const stage = typeof progress.stage === 'string' ? progress.stage : 'starting';
   const allSteps = Array.isArray(progress.steps) ? progress.steps : [];
@@ -138,7 +138,7 @@ export function SubagentCard({ tool }: { tool: UiToolCall }) {
           className="shrink-0 font-mono text-[10.5px] tabular-nums"
           style={{ color: 'var(--text-muted)' }}
         >
-          {turn > 0 ? `Turn ${turn}/${maxTurns}` : 'Starting'}
+          {turn > 0 ? `Turn ${turn}${maxTurns ? '/' + maxTurns : ''}` : 'Starting'}
           {totalTools > 0 ? ` · ${totalTools} tool${totalTools === 1 ? '' : 's'}` : ''}
           {` · ${elapsed}`}
         </span>

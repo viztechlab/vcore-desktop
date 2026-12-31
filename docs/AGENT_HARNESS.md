@@ -1,0 +1,61 @@
+# Native agent runs
+
+Open the **Context** panel of an AI chat, expand **Run settings**, then save. Settings apply to the next native run in that chat. A backend with its own agent loop can impose independent limits.
+
+## Steps and budgets
+
+A step is one model response, potentially with multiple tool calls. Blank **Steps** means no fixed step limit. A limit of 1 requests a text answer without tools. A limit of 5 allows four tool-using responses followed by a final answer. A provider cannot force execution by returning a tool call on the final step.
+
+Subagents inherit the step setting unless **Steps per subagent** is set. Nesting remains limited to two levels. Provider retries, compaction, goal rounds and parallel batch sizes retain their separate controls. Four consecutive identical tool batches with identical returned content cause a final summary request.
+
+Tool calls, provider-reported input plus output tokens and elapsed seconds are shared between parent and child agents. Tool batches reserve their entire allowance before dispatch, including denied calls. Time and tokens are checked between steps. In-flight work, concurrent responses and the final summary can exceed a soft limit. Missing usage, compaction, provider-side processing and failed attempts can make token totals incomplete. Each invocation has a fresh budget, including automatic background continuations and subsequent goal rounds. A recorded stop prevents an automatic goal retry.
+
+## Task context and review
+
+Task notes persist in the thread. Include acceptance criteria and decisions that should survive a model change. Clear them when switching tasks. In a private local workspace the runner reads AGENTS.md, falling back to CLAUDE.md in each directory. It checks the root first and adds ancestor directories of path arguments on subsequent steps. It refreshes these files after changes, up to 24 nested directories and approximately 32 KiB. Nested rules can arrive after a first edit. Read files before changing them. Do not store secrets in instruction files.
+
+Step replay reads the loaded messages and never re-executes a tool. Compare runs displays the last recorded totals for each run in the loaded history. A partial history can omit earlier runs. Active chats links to running chats and chats awaiting input. Review and hand off builds a selectable summary through the selected step, links to Git review and offers a fork at a completed message. Compare runs groups by the last recorded model. The verification count covers modified runs with a configured command. Results describe actual conversations, which can vary in difficulty.
+
+## Additional restrictions
+
+Use one rule per line. The first field is ask or deny, the second is an exact tool name or *, and the rest is an exact value or a prefix ending in *.
+
+```text
+ask edit src/*
+deny write_file generated/*
+deny run_command git push*
+```
+
+The matcher checks command, path, file_path, from, to, url and cwd fields. It folds case and normalizes slashes. Deny wins. These are extra filters on tool arguments. They cannot sandbox commands, parse patch bodies or cover equivalent actions through other tools. Use read-only mode when writes must be disabled. Subagents return a blocked result for calls that require approval. A parent can perform such a call with the normal permission prompt.
+
+Private local write_file requires a read or successful write of an existing file in the current run. Reads store content hashes separately for each agent. Edit checks a recorded hash when available. Writes use a temporary file in the same directory and share the patch lock. External editors do not share this lock, so an external save at the instant of replacement can still race. Shell, remote and shared workspace writes follow separate paths.
+
+## Verification
+
+Enter a trusted foreground command such as npm test. The agent receives the command as an instruction under its normal permissions. A successful run_command with the exact command at the workspace root and exit code 0 marks the check as passed. A later successful file tool or delegated task invalidates that result. Unverified work can prompt one extra reminder before the agent finishes. Shell edits and external changes can invalidate a check without being detected. Review the command output before accepting the result.
+
+Optional automatic diagnostics add up to eight JS or TS findings to local write_file and edit results. They consume a tool call. The built-in service uses the ui/agent-language npm workspace. Run npm install in ui to install both compilers.
+
+Other languages use operator-configured stdio servers. Set VCORE_LSP_PYTHON, VCORE_LSP_RUST, VCORE_LSP_GO, VCORE_LSP_C, VCORE_LSP_CPP, VCORE_LSP_CSHARP, VCORE_LSP_JSON, VCORE_LSP_YAML, VCORE_LSP_HTML or VCORE_LSP_CSS before launch. Each value is a JSON array containing an absolute executable and individual arguments, for example `["/opt/bin/pyright-langserver","--stdio"]`. Only configure trusted servers for trusted projects. They run locally and can invoke project tools. Each request starts a fresh process with a 25 second response timeout. Inputs use one-based positions. External responses use native LSP ranges.
+
+## Restart and automation
+
+**Retry interrupted first responses** is optional. A recent interrupted first inference with no dispatched tools can get one tool-free reply after restart. Only direct local prompts using a supported OpenAI, Anthropic, OpenAI-compatible or Ollama provider without fallback qualify. The server checks the selected provider, workspace, latest message, background inbox and active runs. Up to four tickets from the last hour are considered per startup. A retry may incur model charges. For a failed reply, **Review state and resume** sends a new request under the currently selected model and permissions. Inspect unknown command outcomes before approving further actions.
+
+Optional automation events are agent.step.started, agent.tool.finished, agent.run.finished and agent.run.failed. These best-effort notifications apply to interactive local runs. Payloads contain identifiers, tool status and timings where available. They omit arguments and outputs. Matching enabled automations can perform actions. The events cannot veto tool execution.
+
+## Git isolation
+
+**Create worktree and open chat** creates a new branch under vcore/ and a checkout under the application data worktrees directory. It requires a private local repository root with an existing HEAD. Uncommitted changes stay in the original checkout. Review inherited task notes and verification commands in the new chat. The new chat does not inherit permission mode or previous approvals. The branch and checkout remain after deleting the chat. Use Git to review, merge or remove them when appropriate. Subagents share their parent checkout.
+
+## Regression checks
+
+Run from the repository root in PowerShell.
+
+```powershell
+powershell -ExecutionPolicy Bypass -NoProfile -File scripts\cargo-env.ps1 test -p vcore-tools -p vcore-agent -p vcore-server --lib -- --include-ignored --skip browser_session --skip live_search --skip edge_tts::tests::live
+Set-Location ui
+node scripts/run-controls.test.mjs
+```
+
+The worktree test clones the local repository into a temporary folder. The UI test uses headless Chrome with a simulated conversation. Set VCORE_TEST_BROWSER to msedge to run it with Edge.

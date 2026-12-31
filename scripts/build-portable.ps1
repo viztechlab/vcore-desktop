@@ -88,6 +88,7 @@ foreach ($required in @(
     'artifacts\manager.cjs',
     'agent-modules\playwright-core\package.json',
     'agent-modules\typescript\package.json',
+    'agent-modules\typescript-worker\lib\typescript.js',
     'remote-workspace-builder\scripts\build\build-agent.js'
 )) {
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDir $required))) {

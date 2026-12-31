@@ -427,6 +427,7 @@ mod tests {
     #[tokio::test]
     async fn commands_and_incremental_reads_are_thread_local() {
         let mut ctx = ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,
@@ -512,6 +513,7 @@ mod tests {
     async fn takes_over_a_user_terminal_and_releases_a_foreground_wait() {
         let db = vcore_db::DbPool::open_in_memory().await.unwrap();
         let ctx = ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,
@@ -572,6 +574,7 @@ mod tests {
         // without killing the command, which keeps running in its PTY.
         let cmd = if cfg!(windows) { "Start-Sleep 20" } else { "sleep 20" };
         let ctx2 = ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,

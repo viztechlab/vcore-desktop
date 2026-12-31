@@ -71,7 +71,7 @@ pub fn definitions() -> Vec<ToolMetadata> {
             category: "file".into(),
             tier: ToolTier::Core,
             read_only: false,
-            description: "Create or overwrite a file inside the workspace.".into(),
+            description: "Create a file or overwrite a text file. Read existing files with read_file in this run before overwriting.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -137,17 +137,47 @@ pub fn handles(name: &str) -> bool {
     )
 }
 
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex}};
+
+#[derive(Clone, Default, Debug)]
+pub struct Versions(Arc<Mutex<HashMap<PathBuf, [u8; 32]>>>);
+
+impl Versions {
+    fn remember(&self, path: &Path, text: &str) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_owned(), Sha256::digest(text.as_bytes()).into());
+    }
+    fn check(&self, path: &Path, text: &str, require_read: bool) -> Result<()> {
+        let expected = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(path).copied();
+        if expected.is_none() && require_read {
+            return Err(anyhow!("Read this file with read_file before overwriting it."));
+        }
+        if let Some(hash) = expected {
+            let actual: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+            if actual != hash {
+                return Err(anyhow!("File changed since the last read. Read it again and reconcile the changes."));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value> {
     let name_owned = name.to_string();
     let workspace_root = ctx.workspace_root.clone();
-    let res = tokio::task::spawn_blocking(move || execute_sync(&name_owned, args, &workspace_root))
+    let versions = ctx.versions.clone();
+    let res = tokio::task::spawn_blocking(move || execute_sync(&name_owned, args, &workspace_root, versions.as_ref()))
         .await
         .map_err(|e| anyhow!("fs tool task failed: {e}"))?;
 
     res.map_err(|e| anyhow!("{}", scrub_fs_paths(&e.to_string(), &ctx.workspace_root)))
 }
 
-fn execute_sync(name: &str, args: Value, workspace_root: &std::path::Path) -> Result<Value> {
+fn execute_sync(name: &str, args: Value, workspace_root: &std::path::Path, versions: Option<&Versions>) -> Result<Value> {
+    let _guard = if matches!(name, "write_file" | "edit" | "move_file" | "delete_file") {
+        Some(crate::patch::LOCK.lock().map_err(|_| anyhow!("File lock unavailable"))?)
+    } else { None };
     match name {
         "list_files" => {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
@@ -246,7 +276,8 @@ fn execute_sync(name: &str, args: Value, workspace_root: &std::path::Path) -> Re
                 }
                 return Ok(res);
             }
-            let content = std::fs::read_to_string(target)?;
+            let content = std::fs::read_to_string(&target)?;
+            if let Some(v) = versions { v.remember(&target, &content); }
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as usize;
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(400) as usize;
             let lines: Vec<String> = content
@@ -265,8 +296,13 @@ fn execute_sync(name: &str, args: Value, workspace_root: &std::path::Path) -> Re
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let before = snapshot(&target);
-            std::fs::write(&target, content)?;
+            let new = !target.try_exists()?;
+            let before = if new { Some(String::new()) } else { Some(std::fs::read_to_string(&target)?) };
+            if let Some(v) = versions {
+                if !new { v.check(&target, before.as_deref().unwrap_or_default(), true)?; }
+            }
+            crate::patch::put(&target, Some(content), new)?;
+            if let Some(v) = versions { v.remember(&target, content); }
             Ok(json!({ "ok": true, "bytes": content.len(), "diff": patch(rel, before.as_deref(), content) }))
         }
         "edit" => {
@@ -293,7 +329,10 @@ fn execute_sync(name: &str, args: Value, workspace_root: &std::path::Path) -> Re
             let target = resolve_tool_path(workspace_root, rel)?;
             let existing = std::fs::read_to_string(&target)?;
             let (updated, replacements, strategy) = apply_smart_edit(&existing, target_str, replacement, replace_all)?;
-            std::fs::write(&target, &updated)?;
+            if let Some(v) = versions { v.check(&target, &existing, false)?; }
+            if std::fs::read_to_string(&target)? != existing { return Err(anyhow!("File changed during edit")); }
+            crate::patch::put(&target, Some(&updated), false)?;
+            if let Some(v) = versions { v.remember(&target, &updated); }
             Ok(json!({
                 "ok": true,
                 "replacements": replacements,
@@ -592,12 +631,30 @@ mod tests {
     use super::*;
     use vcore_db::DbPool;
 
+    #[test]
+    fn concurrent_overwrite_preserves_external_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path,"original").unwrap();
+        let versions = Versions::default();
+        let write = || execute_sync("write_file",json!({"path":"a.txt","content":"agent"}),dir.path(),Some(&versions));
+        assert!(write().is_err());
+        execute_sync("read_file",json!({"path":"a.txt"}),dir.path(),Some(&versions)).unwrap();
+        std::fs::write(&path,"external").unwrap();
+        assert!(write().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),"external");
+        execute_sync("read_file",json!({"path":"a.txt"}),dir.path(),Some(&versions)).unwrap();
+        write().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),"agent");
+    }
+
     #[tokio::test]
     async fn write_grep_read_edit_and_reject_escape() {
         let dir = std::env::temp_dir().join(format!("vcore-fs-test-{}", vcore_core::new_uuid_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = DbPool::open_in_memory().await.unwrap();
         let ctx = ToolContext {
+            versions: None,
             terminals: Default::default(),
             on_terminal: None,
             on_background: None,

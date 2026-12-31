@@ -5017,6 +5017,27 @@ export function App() {
               ) : rightTab === 'context' ? (
                 <div className="flex-1 min-h-0 flex flex-col">
                   <SessionContextPanel
+                    key={activeThreadId}
+                    controls={activeThread?.threadType === 'ai' ? {
+                      settings: activeThread.settingsJson ?? {},
+                      running: activeStreaming,
+                      activity: threads.filter(t => t.threadType === 'ai' && (streamingThreads[t.id] || waitingThreads[t.id]))
+                        .map(t => ({ id: t.id, title: t.title, waiting: Boolean(waitingThreads[t.id]) })),
+                      open: id => navigateTo('chat', id),
+                      fork: id => void handleForkMessage(id),
+                      review: () => setRightTab('git'),
+                      worktree: activeThread.settingsJson?.remoteId || activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : async () => {
+                        const created = await vcoreApi.scWorktree(activeThread.id);
+                        setThreads(prev => [created, ...prev.filter(t => t.id !== created.id)]);
+                        setMessages([]);
+                        navigateTo('chat', created.id);
+                      },
+                      save: async settings => {
+                        const updated = await vcoreApi.updateThread(activeThread.id, { settings });
+                        setThreads(prev => prev.map(t => t.id === updated.id ? updated : t));
+                      },
+                      resume: () => void handleSend('Resume the interrupted task. Inspect the current workspace, previous tool outcomes and pending steps first. Never repeat an uncertain external action without confirmation. Respect all prior stops and permission decisions.'),
+                    } : undefined}
                     messages={messages}
                     tokenUsage={contextUsage}
                     contextLimit={contextLimit}

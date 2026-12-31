@@ -8,7 +8,7 @@ $archivePath = Join-Path $release ('VCORE-Desktop-Artifacts-' + (Get-Date -Forma
 $entries = [ordered]@{}
 $entries['vcore-cowork-desktop.exe'] = Join-Path $release $Exe
 $entries['WebView2Loader.dll'] = Join-Path $release 'WebView2Loader.dll'
-foreach ($resource in 'artifacts','artifact-node','remote-workspace-builder','agent-modules/playwright-core','agent-modules/typescript','agent-modules/@types/node','agent-modules/undici-types') {
+foreach ($resource in 'artifacts','artifact-node','remote-workspace-builder','agent-modules/playwright-core','agent-modules/typescript','agent-modules/typescript-worker','agent-modules/@types/node','agent-modules/undici-types') {
     $dir = Join-Path $release $resource
     foreach ($item in Get-ChildItem -LiteralPath $dir -File -Recurse -Force) {
         $key = $item.FullName.Substring($release.Length + 1).Replace('\','/')

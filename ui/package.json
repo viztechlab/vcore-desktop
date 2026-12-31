@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.6",
   "type": "module",
+  "workspaces": ["agent-language"],
   "scripts": {
     "predev": "node scripts/emulator.mjs",
     "prebuild": "node scripts/emulator.mjs",

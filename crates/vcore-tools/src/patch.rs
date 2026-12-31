@@ -108,7 +108,7 @@ fn target(root: &Path, label: &str) -> Result<PathBuf> {
     ensure!(root.join(label) == path, "Symlinks are not patch targets");
     Ok(path)
 }
-fn put(path: &Path, value: Option<&str>, new: bool) -> Result<()> {
+pub(crate) fn put(path: &Path, value: Option<&str>, new: bool) -> Result<()> {
     if let Some(content) = value {
         let dir = path.parent().context("Missing parent")?;
         fs::create_dir_all(dir)?;
@@ -127,8 +127,9 @@ fn put(path: &Path, value: Option<&str>, new: bool) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn apply(root: &Path, text: &str, dry: bool) -> Result<Value> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK
         .lock()
         .map_err(|_| anyhow::anyhow!("Patch lock unavailable"))?;

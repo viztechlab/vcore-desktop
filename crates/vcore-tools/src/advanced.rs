@@ -70,8 +70,8 @@ pub fn definitions() -> Vec<ToolMetadata> {
         ),
         tool(
             "lsp", "code", true,
-            "TypeScript/JS language service. Workspace path, 1-based line and character.",
-            json!({"operation":{"type":"string","enum":["goToDefinition","findReferences","hover","documentSymbol","diagnostics"]},"path":s,"line":n,"character":n,"limit":n}),
+            "Built-in JS/TS language service and configured local stdio servers for Rust, Python, Go, C/C++, C#, JSON, YAML, HTML and CSS. Use workspace paths and 1-based positions.",
+            json!({"operation":{"type":"string","enum":["goToDefinition","findReferences","findImplementations","hover","documentSymbol","diagnostics"]},"path":s,"line":n,"character":n,"limit":n}),
             &["operation","path"],
         ),
         tool(
@@ -442,6 +442,7 @@ mod tests {
         let db = vcore_db::DbPool::open_in_memory().await.unwrap();
         sqlx::query("INSERT INTO cowork_threads(id,owner_id,title,created_at,updated_at) SELECT 'test',id,'test','now','now' FROM users LIMIT 1").execute(db.pool()).await.unwrap();
         ToolContext {
+            versions: None,
             workspace_root: root.into(),
             thread_id: "test".into(),
             db,
@@ -611,6 +612,10 @@ mod tests {
             .await
             .unwrap();
         assert!(diag["total"].as_u64().unwrap() > 0);
+        fs::write(t.path().join("valid.ts"), "export const value: Promise<number> = Promise.resolve(42);").unwrap();
+        let valid = execute("lsp", json!({"operation":"diagnostics","path":"valid.ts"}), &c)
+            .await.unwrap();
+        assert_eq!(valid["total"],0,"{valid}");
     }
 
     #[tokio::test]

@@ -41,6 +41,8 @@ pub mod workspace_routes;
 mod background_jobs;
 mod artifacts;
 pub mod automation_engine;
+mod run_recovery;
+use run_recovery::Origin;
 pub mod opencode_runtime;
 
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
@@ -241,6 +243,23 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
     let (Some(obj), Some(patch_obj)) = (settings.as_object_mut(), patch.as_object()) else {
         return;
     };
+    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "runEvents", "resumeInference", "autoDiagnostics"] {
+        let Some(value) = patch_obj.get(key) else { continue };
+        if value.is_null() {
+            obj.remove(key);
+            continue;
+        }
+        let valid = match key {
+            "runEvents" | "resumeInference" | "autoDiagnostics" => value.is_boolean(),
+            "verification" | "taskBrief" => value.as_str().is_some_and(|s| s.chars().count() <= 4000),
+            "toolRules" => value.as_array().is_some_and(|rules| rules.len() <= 64 && rules.iter().all(|r| {
+                matches!(r["action"].as_str(), Some("ask" | "deny"))
+                    && ["tool","resource"].iter().all(|k| r[*k].as_str().is_some_and(|s| !s.is_empty() && s.len() <= 1024))
+            })),
+            _ => value.as_u64().is_some_and(|n| (1..=1_000_000).contains(&n)),
+        };
+        if valid { obj.insert(key.to_owned(), value.clone()); }
+    }
     for key in ["modelId", "thinking", "mode", "permissionMode", "assistantCode"] {
         let Some(value) = patch_obj.get(key) else {
             continue;
@@ -435,6 +454,7 @@ pub fn build_http_routes(state: AppState) -> Router {
         // job to the thread and wakes the agent to read the result.
         let bg_state = state.clone();
         tokio::spawn(background_jobs::run_watcher(bg_state));
+        tokio::spawn(run_recovery::restore(state.clone()));
 
         // Automation scheduler (timer + event triggers) and ACP session eviction.
         automation_engine::spawn(&state);
@@ -1936,7 +1956,7 @@ async fn run_agent(
             .await?;
         }
     }
-    start_agent_run(&state, &thread_id, req, false).await?;
+    start_run_inner(&state, &thread_id, req, false, None, Origin::Interactive).await?;
     Ok(Json(json!({ "started": true, "threadId": thread_id })))
 }
 
@@ -2464,13 +2484,16 @@ async fn start_agent_run(
     req: AgentRunReq,
     is_wake: bool,
 ) -> Result<bool, AppError> {
-    start_run_inner(state_in, thread_id_in, req, is_wake, None).await
+    start_run_inner(state_in, thread_id_in, req, is_wake, None, Origin::Service).await
 }
 
 async fn start_run_inner(
     state_in: &AppState, thread_id_in: &str, mut req: AgentRunReq, is_wake: bool,
     task: Option<pilot_tasks::Submission>,
+    origin: Origin<'_>,
 ) -> Result<bool, AppError> {
+    let interactive = matches!(origin, Origin::Interactive);
+    let recovering = matches!(origin, Origin::Restart(_));
     let state = state_in.clone();
     let thread_id = thread_id_in.to_string();
     let resolved = ai_backend::resolve_run_backends(&state, req.provider_id.as_deref()).await?;
@@ -2479,11 +2502,20 @@ async fn start_run_inner(
     let _ = state.acp_pool.touch_session(&thread_id, &primary.provider_type).await;
 
     let team=channels::is_team(&state,&thread_id).await?;
-    if !is_wake && !team && task.is_none() {
+    if !recovering && !is_wake && !team && task.is_none() {
         maybe_spawn_auto_title(state.clone(), thread_id.clone(), req.prompt.clone(), primary.clone());
     }
     let linked=live::linked(&state,&thread_id).await?;
     let remote=vcore_remote::workspace::binding(&state.db,&thread_id).await.map_err(|e|AppError::internal(e.to_string()))?.is_some();
+    let local = !team && !linked && !remote && !req.from_guest && req.workspace_path.is_none();
+    let eligible = local && resolved.fallbacks.is_empty()
+        && matches!(primary.provider_type.as_str(), "openai" | "anthropic" | "openai_compatible" | "ollama");
+    if recovering && (!eligible || req.provider_id.as_deref() != Some(primary.id.as_str())) {
+        return Ok(false);
+    }
+    let restart_provider = (interactive && eligible && req.prompt.as_deref()
+        .is_some_and(|p| !p.trim().is_empty() && !p.trim_start().starts_with('/')))
+        .then(|| primary.id.clone());
     let workspace_root = if team||remote {resolve_thread_workspace_root(&state,&thread_id).await?} else if let Some(wp) = req.workspace_path {
         PathBuf::from(wp)
     } else {
@@ -2509,7 +2541,12 @@ async fn start_run_inner(
                 req.mode = Some(scope.mode);
             }
         }
-        if !pilot_tasks::claim(&mut runs, &thread_id, &run, is_wake || req.from_guest) {
+        if let Origin::Restart(id) = origin {
+            if runs.contains_key(&thread_id) || !run_recovery::claim(&state.db, &thread_id, id).await? {
+                return Ok(false);
+            }
+        }
+        if !pilot_tasks::claim(&mut runs, &thread_id, &run, is_wake || req.from_guest || recovering) {
             return Ok(false);
         }
         if let Err(err) = background_jobs::inbox::clear(&state, &thread_id).await {
@@ -2532,7 +2569,7 @@ async fn start_run_inner(
     // and clear any pending Redo branch since a new user turn supersedes it.
     // A background wake is a continuation, not a user turn: skip it so Undo
     // keeps pointing at the tree before the user's last request.
-    if !is_wake && !remote && !linked {
+    if !recovering && !is_wake && !remote && !linked {
     if let Ok(Some(pre_oid)) = vcore_git::checkpoint_snapshot(&workspace_root, "pre-run").await {
         let last_user_id: Option<(String,)> = sqlx::query_as(
             "SELECT id FROM cowork_messages WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
@@ -2730,6 +2767,12 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
     };
 
     let (ev_tx, mut ev_rx) = mpsc::channel::<AgentEvent>(256);
+    let hook_state = if interactive && !req.from_guest && !linked && !remote && !team {
+        let enabled = sqlx::query_scalar::<_,bool>(
+            "SELECT COALESCE(json_extract(settings_json,'$.runEvents'),0) FROM cowork_threads WHERE id=? AND type='ai'"
+        ).bind(&thread_id).fetch_optional(state.db.pool()).await.ok().flatten().unwrap_or(false);
+        enabled.then(|| state.clone())
+    } else { None };
     let io_opt = state.io.clone();
     let task_progress = task.as_ref().map(|_| (state.db.clone(), run.id.clone()));
     let tid_room = format!("thread:{thread_id}");
@@ -2737,7 +2780,31 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
     // for high-frequency `Delta` / `Thinking` frames, flushed immediately before
     // any non-delta event so causal order stays exact while cutting socket churn.
     tokio::spawn(async move {
+        let (hook_tx, mut hook_rx) = mpsc::channel::<(&'static str, Value)>(256);
+        if let Some(host) = hook_state {
+            tokio::spawn(async move {
+                while let Some((event, payload)) = hook_rx.recv().await {
+                    if let Err(err) = host.automations.emit_event(host.clone(), event, payload).await {
+                        tracing::warn!("Run event {event} failed: {err}");
+                    }
+                }
+            });
+        }
         let emit_event = |ev: &AgentEvent| {
+            if !hook_tx.is_closed() {
+                let hook = match ev {
+                    AgentEvent::MessageNew { thread_id, message_id, .. } =>
+                        Some(("agent.step.started", json!({"threadId":thread_id,"messageId":message_id}))),
+                    AgentEvent::Tool { thread_id, message_id, tool_call_id, name, status, duration_ms, .. } if status == "ok" || status == "error" =>
+                        Some(("agent.tool.finished", json!({"threadId":thread_id,"messageId":message_id,"toolCallId":tool_call_id,"tool":name,"status":status,"durationMs":duration_ms}))),
+                    AgentEvent::Done { thread_id, message_id } =>
+                        Some(("agent.run.finished", json!({"threadId":thread_id,"messageId":message_id}))),
+                    AgentEvent::Error { thread_id, .. } =>
+                        Some(("agent.run.failed", json!({"threadId":thread_id}))),
+                    _ => None,
+                };
+                if let Some(item) = hook { let _ = hook_tx.try_send(item); }
+            }
             if let Some(io) = &io_opt {
                 if let Some(ns) = io.of("/cowork") {
                     let event_name = match ev {
@@ -2894,6 +2961,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 permission: cfg.permission_mode.clone(),
             },
         ), wake_dependencies, state.background_jobs.dependencies(thread_id.clone()))
+        .with_recovery(restart_provider, recovering)
         .with_pilot_verification(verification)
         .with_settings_call(Some(Arc::new(move |args: Value| {
             let state = settings_state.clone();
@@ -3074,8 +3142,8 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
         // or `[GOAL_BLOCKED]`, automatically continue up to MAX_GOAL_ROUNDS.
         if index + 1 >= speakers.len() && !cancel.is_cancelled() {
             if let Some(ref obj) = goal_objective {
-                let (last_reply, wait): (String, Option<String>) = sqlx::query_as(
-                    "SELECT coalesce(content, ''), json_extract(metadata_json, '$.waitState') FROM cowork_messages \
+                let (last_reply, wait, stop): (String, Option<String>, Option<String>) = sqlx::query_as(
+                    "SELECT coalesce(content, ''), json_extract(metadata_json, '$.waitState'), json_extract(metadata_json, '$.harness.stop') FROM cowork_messages \
                      WHERE thread_id = ? AND sender_type = 'assistant' AND deleted_at IS NULL \
                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 )
@@ -3090,7 +3158,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 if !is_done && !last_reply.contains("[GOAL_BLOCKED]") && state.background_jobs.is_waiting(&tid_clone) {
                     break;
                 }
-                let is_blocked = wait == Some("user") || last_reply.contains("[GOAL_BLOCKED]");
+                let is_blocked = stop.is_some() || wait == Some("user") || last_reply.contains("[GOAL_BLOCKED]");
                 if is_done || is_blocked || goal_round >= MAX_GOAL_ROUNDS {
                     let final_status = if is_done {
                         "completed"
@@ -5412,6 +5480,33 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Git and a source checkout"]
+    async fn isolated_worktree_from_local_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(std::process::Command::new("git")
+            .args(["clone","--shared","--no-checkout"]).arg(checkout).arg(&source)
+            .status().unwrap().success());
+        let db = DbPool::open_in_memory().await.unwrap();
+        let mut cfg = AppConfig::from_env();
+        cfg.data_dir = tmp.path().join("test data");
+        cfg.db_path = cfg.data_dir.join("cowork.db");
+        let app = build_router(AppState::new(db,cfg));
+        let (status, parent) = json_req(&app,"POST","/api/ai-cowork/threads",
+            Some(json!({"title":"source","workspaceKey":source,"settings":{"steps":5,"permissionMode":"allow"}}))).await;
+        assert_eq!(status, StatusCode::OK, "{parent}");
+        let id = parent["id"].as_str().unwrap();
+        let (status, child) = json_req(&app,"POST",&format!("/api/ai-cowork/threads/{id}/sc/worktree"),None).await;
+        assert_eq!(status, StatusCode::OK, "{child}");
+        let root = std::path::Path::new(child["workspaceKey"].as_str().unwrap());
+        assert!(root.join(".git").is_file() && root.join("Cargo.toml").is_file());
+        assert!(!source.join("Cargo.toml").exists());
+        assert_eq!(child["settingsJson"]["steps"],5);
+        assert!(child["settingsJson"]["permissionMode"].is_null());
+    }
+
+    #[tokio::test]
     async fn thread_selection_settings_roundtrip() {
         let app = test_app().await;
         let (st, created) = json_req(
@@ -5427,6 +5522,8 @@ mod tests {
                     "mode": "ask",
                     "permissionMode": "allow",
                     "assistantCode": "researcher",
+                    "steps": 4, "subagentSteps": 2, "runEvents": true, "tokenBudget": 30000,
+                    "toolRules": [{"action":"deny", "tool":"edit", "resource":"tests/*"}],
                     "projectId": "must-not-be-accepted"
                 }
             })),
@@ -5435,6 +5532,11 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         let id = created["id"].as_str().unwrap().to_string();
         assert_eq!(created["settingsJson"]["modelId"], "provider-a");
+        assert_eq!(created["settingsJson"]["steps"], 4);
+        assert_eq!(created["settingsJson"]["subagentSteps"], 2);
+        assert_eq!(created["settingsJson"]["runEvents"], true);
+        assert_eq!(created["settingsJson"]["tokenBudget"], 30000);
+        assert_eq!(created["settingsJson"]["toolRules"][0]["tool"], "edit");
         assert_eq!(created["settingsJson"]["thinking"], "high");
         assert_eq!(created["settingsJson"]["mode"], "ask");
         assert_eq!(created["settingsJson"]["permissionMode"], "allow");

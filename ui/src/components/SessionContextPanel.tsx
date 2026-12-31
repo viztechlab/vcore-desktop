@@ -1,3 +1,4 @@
+import { RunControls, type Controls } from './RunControls';
 import { useClock } from '../lib/use-clock';
 import { findLastMatching, reversedCopy } from '../lib/array-order';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -42,6 +43,7 @@ export type { SessionTokenUsage };
  */
 
 interface Props {
+  controls?: Controls;
   messages: MessageDto[];
   tokenUsage: SessionTokenUsage | null;
   /** Context window in tokens. 0 = unknown, so no percentage is claimed. */
@@ -289,6 +291,7 @@ function codexWindowLabel(minutes: number | null, fallback: string): string {
 }
 
 export function SessionContextPanel({
+  controls,
   messages,
   tokenUsage,
   contextLimit,
@@ -526,6 +529,7 @@ export function SessionContextPanel({
           </div>
         </div>
 
+        {controls && <RunControls {...controls} messages={messages} />}
         {/* Context usage */}
         <div className="mt-3 rounded-lg border border-[var(--border-muted)] bg-[var(--bg)]/40 px-3 py-2.5">
           <div className="flex items-baseline justify-between">

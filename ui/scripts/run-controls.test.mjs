@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false,
+  cacheDir: 'node_modules/.vite-run-controls',
+  plugins: [
+    {
+      name: 'run-controls-test',
+      resolveId(id) {
+        if (id === '/test-entry.js') return id;
+      },
+      load(id) {
+        if (id === '/test-entry.js')
+          return "export { createElement } from 'react'; export { createRoot } from 'react-dom/client'; export { RunControls } from '/src/components/RunControls.tsx';";
+      },
+    },
+  ],
+  appType: 'custom',
+  optimizeDeps: { include: ['react', 'react-dom/client', 'react/jsx-runtime'] },
+  logLevel: 'error',
+  server: { host: '127.0.0.1', port: 0, hmr: false },
+  esbuild: { jsx: 'automatic' },
+});
+server.middlewares.use((req, res, next) => {
+  if (!req.url.startsWith('/run-controls-test')) return next();
+  res.setHeader('Content-Type', 'text/html');
+  res.end('<div id="root"></div>');
+});
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({ channel: process.env.VCORE_TEST_BROWSER || 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/run-controls-test');
+  await page.evaluate(async () => {
+    const { RunControls, createRoot, createElement } = await import('/test-entry.js');
+    window.calls = [];
+    createRoot(document.querySelector('#root')).render(
+      createElement(RunControls, {
+        settings: {},
+        fork: (id) => window.calls.push('fork ' + id),
+        review: () => window.calls.push('review'),
+        activity: [{ id: 'other', title: 'Build', waiting: true }],
+        messages: [1, 2].map((step) => ({
+          id: String(step),
+          createdAt: new Date().toISOString(),
+          senderType: 'assistant',
+          status: step === 2 ? 'failed' : 'sent',
+          content: 'Recorded ' + step,
+          metadataJson: { harness: { runId: 'run', step, instructions: ['AGENTS.md'] } },
+        })),
+        save: async (value) => window.calls.push(value),
+        resume: () => window.calls.push('resume'),
+        worktree: async () => window.calls.push('worktree'),
+        open: (id) => window.calls.push(id),
+      }),
+    );
+  });
+  page.setDefaultTimeout(5000);
+  const click = (text) => page.getByText(text, { exact: true }).click();
+  await click('Run settings');
+  await page.locator('[name="steps"]').fill('3');
+  await page.locator('[name="rules"]').fill('invalid');
+  await click('Save settings');
+  await page.getByText(/Use one rule/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
+  await page.locator('[name="rules"]').fill('deny edit src/*');
+  await click('Save settings');
+  await page.getByText('Saved for the next run.').waitFor();
+  await click('Step replay · 2');
+  await click('Previous');
+  await page.getByText('Recorded 1', { exact: true }).waitFor();
+  await click('Next');
+  await page.getByText('Recorded 2', { exact: true }).waitFor();
+  const calls = await page.evaluate(() => window.calls);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].steps, 3);
+  assert.deepEqual(calls[0].toolRules, [{ action: 'deny', tool: 'edit', resource: 'src/*' }]);
+  await click('Previous');
+  await click('Review and hand off');
+  assert.match(await page.getByLabel('Handoff summary').inputValue(), /Recorded 1/);
+  await click('Fork at this step');
+  await click('Review Git changes');
+  await click('Review state and resume');
+  await click('Isolated Git workspace');
+  await click('Create worktree and open chat');
+  await click('Active chats · 1');
+  await click('Build');
+  assert.deepEqual(await page.evaluate(() => window.calls.slice(1)), [
+    'fork 1',
+    'review',
+    'resume',
+    'worktree',
+    'other',
+  ]);
+  assert.deepEqual(errors, []);
+  console.log('Run controls passed.');
+} finally {
+  await browser?.close();
+  await server.close();
+}

@@ -1512,6 +1512,8 @@ export const vcoreApi = {
 
   // Git Source Control
   scStatus: (threadId: string) => req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/status`),
+  scWorktree: (threadId: string) =>
+    req<ThreadDto>('/api/ai-cowork/threads/' + threadId + '/sc/worktree', { method: 'POST' }),
   scInit: (threadId: string) => req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/init`, { method: 'POST' }),
   scDiff: (threadId: string, path: string, staged = false) =>
     req<GitDiff>(`/api/ai-cowork/threads/${threadId}/sc/diff?path=${encodeURIComponent(path)}&staged=${staged}`),

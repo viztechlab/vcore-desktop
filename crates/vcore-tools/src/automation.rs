@@ -93,10 +93,13 @@ pub async fn call(kind: &str, a: Value, ctx: &ToolContext) -> Result<Value> {
     let root = ctx.workspace_root.canonicalize()?;
     if kind == "lsp" {
         let file = crate::advanced::string(&a, "path")?;
-        ensure!(
-            vcore_core::path_guard::resolve_contained_path(&root, file)?.is_file(),
-            "Invalid source path"
-        );
+        let source = vcore_core::path_guard::resolve_contained_path(&root, file)?;
+        ensure!(source.is_file(), "Invalid source path");
+        let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if !matches!(ext.as_str(),"js"|"jsx"|"ts"|"tsx"|"mjs"|"cjs"|"mts"|"cts") {
+            ensure!(ctx.is_admin && ctx.versions.is_some(), "External language servers require a private local workspace");
+            return crate::language_server::query(&root, &source, &a).await;
+        }
     }
     let slot: Slot = if kind == "browser" {
         let mut sessions = BROWSERS.get_or_init(Default::default).lock().await;

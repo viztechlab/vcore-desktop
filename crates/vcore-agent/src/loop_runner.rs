@@ -451,6 +451,8 @@ pub struct AgentRunner {
     on_background: Option<std::sync::Arc<dyn Fn(String, String) + Send + Sync>>,
     settings_call: Option<HostCall>,
     pilot_verify: bool,
+    restart_provider: Option<String>,
+    recovering: bool,
 }
 
 impl AgentRunner {
@@ -478,6 +480,8 @@ impl AgentRunner {
             on_background: None,
             settings_call: None,
             pilot_verify: false,
+            restart_provider: None,
+            recovering: false,
         }
     }
 
@@ -485,6 +489,12 @@ impl AgentRunner {
     /// Kept as a callback so `vcore-agent` stays decoupled from server state.
     pub fn with_pilot_verification(mut self, enabled: bool) -> Self {
         self.pilot_verify = enabled;
+        self
+    }
+
+    pub fn with_recovery(mut self, provider: Option<String>, recovering: bool) -> Self {
+        self.restart_provider = provider;
+        self.recovering = recovering;
         self
     }
 
@@ -844,7 +854,19 @@ impl AgentRunner {
             }
         }
 
-        let max_iters = if cfg.is_admin { 200 } else { 100 };
+        use crate::harness::{Instructions, Progress, RunPolicy, finish_prompt};
+        let mut policy = RunPolicy::new(&thread_settings, cfg.is_admin && !team && remote.is_none() && self.workspace_call.is_none());
+        let mut guidance = Instructions::default();
+        let mut progress = Progress::default();
+        if self.recovering { progress.stop = Some("Recovered interrupted response in read-only mode"); }
+        let versions = policy.local.then(vcore_tools::fs_tools::Versions::default);
+        let mut run_approvals = HashSet::new();
+        let mut step = 0u64;
+        let run_id = new_uuid_v7();
+        let verification = thread_settings["verification"].as_str().unwrap_or_default().trim();
+        let mut verified = false;
+        let mut modified = false;
+        let mut reminded = false;
         if policy_forbidden.contains("terminal_run")
             || policy_forbidden.contains("run_command")
             || policy_forbidden.contains("terminal")
@@ -860,6 +882,8 @@ impl AgentRunner {
                 .map(str::to_owned),
             );
         }
+        policy.forbidden = policy_forbidden.clone();
+        policy.mode = cfg.permission_mode.clone();
         let mut media_cache = MediaCache::default();
         let mut searched_tools: HashSet<String> = HashSet::new();
         let mut doom = DoomLoopTracker::default();
@@ -890,7 +914,22 @@ impl AgentRunner {
             default_instruction: cfg.default_instruction.clone(),
         };
 
-        for _iter in 0..max_iters {
+        loop {
+            step += 1;
+            let last = progress.stop.or_else(|| policy.end(step, false));
+            let mut system = parts.stable_system.clone();
+            if policy.local {
+                system.push_str(&guidance.render(&cfg.workspace_root));
+            }
+            if let Some(brief) = thread_settings["taskBrief"].as_str() {
+                system.push_str(&format!("\nUser task notes for this thread (subject to current instructions and permissions): {brief}"));
+            }
+            if !verification.is_empty() && cfg.mode == "agent" && !self.recovering {
+                system.push_str(&format!("\nAfter file changes, verify with run_command in the workspace root using exactly {verification:?}. Follow normal permissions. Report any blockers."));
+            }
+            if let Some(reason) = last {
+                system.push_str(&finish_prompt(reason));
+            }
             if cancel.is_cancelled() {
                 break;
             }
@@ -901,7 +940,7 @@ impl AgentRunner {
                 Some((tokens, anchor)) => tokens.saturating_add(
                     history.iter().skip(anchor + 1).map(estimate_message_tokens).sum::<u64>(),
                 ),
-                None => estimate_history_tokens(&parts.stable_system, &history,
+                None => estimate_history_tokens(&system, &history,
                     estimate_tool_schema_tokens(&registry.active_definitions(&cfg.mode, &searched_tools))),
             };
             if estimate >= compaction::ceiling(context_window) && !history.is_empty()
@@ -930,10 +969,17 @@ impl AgentRunner {
             let mut used_model_id = String::new();
             let mut used_provider_type = String::new();
 
+            let mut initial_meta = json!({"harness":{"runId":run_id,"step":step,"steps":policy.steps,
+                "usage":policy.counters(),"instructions":guidance.sources}});
+            if step == 1 && policy.local && thread_settings["resumeInference"] == true {
+                if let Some(provider) = &self.restart_provider {
+                    initial_meta["restart"] = json!({"provider":provider,"root":cfg.workspace_root});
+                }
+            }
             sqlx::query(
                 r#"
-                INSERT INTO cowork_messages (id, thread_id, sender_type, sender_id, sender_name, content, status, created_at)
-                VALUES (?, ?, 'assistant', ?, ?, '', 'streaming', ?)
+                INSERT INTO cowork_messages (id, thread_id, sender_type, sender_id, sender_name, content, status, created_at, metadata_json)
+                VALUES (?, ?, 'assistant', ?, ?, '', 'streaming', ?, ?)
                 "#,
             )
             .bind(&msg_id)
@@ -941,6 +987,7 @@ impl AgentRunner {
             .bind(&cfg.assistant_code)
             .bind(&assistant_name)
             .bind(&now)
+            .bind(initial_meta.to_string())
             .execute(self.db.pool())
             .await?;
 
@@ -1078,9 +1125,9 @@ impl AgentRunner {
                         use_full_url: backend.use_full_url,
                         api_key: backend.api_key.clone(),
                         model_id: backend.model_id.clone(),
-                        system_prompt: parts.stable_system.clone(),
+                        system_prompt: system.clone(),
                         messages: prepared_messages,
-                        tools: tools.clone(),
+                        tools: if last.is_some() { Vec::new() } else { tools.clone() },
                         thinking_level: backend.thinking_level.clone(),
                         thinking_profile: backend.thinking_profile.clone(),
                         max_tokens: backend.max_tokens.or(Some(8192)),
@@ -1310,6 +1357,23 @@ impl AgentRunner {
                 });
             }
 
+            let pending_check = modified && !verified && !verification.is_empty() && cfg.mode == "agent";
+            if let Some(usage) = latest_usage.as_ref() { policy.account(usage); }
+            let mut stop_reason = last;
+            if last.is_none() && !policy.reserve(executed_calls.len()) {
+                stop_reason = Some("Tool batch exceeds remaining budget");
+            }
+            if let Some(reason) = stop_reason {
+                let skipped = !executed_calls.is_empty();
+                executed_calls.clear();
+                if !cancel.is_cancelled() && (skipped || acc_text.trim().is_empty() || last.is_none()) {
+                    let delta = format!("\n\n{reason}. Execution stopped. No additional tools were run.");
+                    acc_text.push_str(&delta);
+                    let _ = tx.send(AgentEvent::Delta {
+                        thread_id: cfg.thread_id.clone(), message_id: msg_id.clone(), delta,
+                    }).await;
+                }
+            }
             let pause = if !cancel.is_cancelled() && stream_finish_reason != "length"
                 && executed_calls.len() == 1 && executed_calls[0].name == "pause_turn"
                 && self.dependencies.is_some() {
@@ -1324,7 +1388,7 @@ impl AgentRunner {
                     thread_id: cfg.thread_id.clone(), message_id: msg_id.clone(), delta,
                 }).await;
             }
-            let build_meta = |completed_ms: i64, tools_ms: u64| -> String {
+            let build_meta = |completed_ms: i64, tools_ms: u64, modified: bool, verified: bool| -> String {
                 let mut obj = serde_json::Map::new();
                 if !acc_thinking.is_empty() {
                     obj.insert("thinking".into(), json!(acc_thinking));
@@ -1341,9 +1405,14 @@ impl AgentRunner {
                         obj.insert("waitSessionId".into(), json!(id));
                     }
                 }
-                if !self.background_wake.is_empty() && _iter == 0 {
+                if !self.background_wake.is_empty() && step == 1 {
                     obj.insert("resumeReason".into(), json!("background_process"));
                 }
+                obj.insert("harness".into(), json!({
+                    "runId":run_id, "step":step, "steps":policy.steps, "stop":stop_reason,
+                    "instructions":guidance.sources, "modified":modified, "verified":verified,
+                    "verification":verification, "usage":policy.counters()
+                }));
                 obj.insert("stepStartedAt".into(), json!(step_started_ms));
                 obj.insert("stepCompletedAt".into(), json!(completed_ms));
                 obj.insert("toolDurationMs".into(), json!(tools_ms));
@@ -1373,7 +1442,7 @@ impl AgentRunner {
                 Some(Value::Array(running_records).to_string())
             };
             let model_completed_ms = Utc::now().timestamp_millis();
-            let meta_json = Some(build_meta(model_completed_ms, 0));
+            let meta_json = Some(build_meta(model_completed_ms, 0, modified, verified));
 
             let initial_status = if executed_calls.is_empty() || cancel.is_cancelled() {
                 "sent"
@@ -1432,7 +1501,13 @@ impl AgentRunner {
                     })
                     .await;
                 // OpenCode OutputLimit & EmptyResponse auto-continue parity (up to 2x each).
-                if !cancel.is_cancelled() {
+                if stop_reason.is_none() && !cancel.is_cancelled() {
+                    if pending_check && !reminded && pause.is_none() && stream_finish_reason == "stop" && !acc_text.is_empty() {
+                        reminded = true;
+                        history.push(ChatMessage::assistant(acc_text, None, None));
+                        history.push(ChatMessage::user("The configured check has no passing result after the latest edit. Verify if authorized, or report why verification remains incomplete. Do not retry denied commands."));
+                        continue;
+                    }
                     if stream_finish_reason == "length" && output_limit_streak < 2 {
                         output_limit_streak += 1;
                         empty_response_streak = 0;
@@ -1475,6 +1550,7 @@ impl AgentRunner {
             ));
 
             let mut tctx = ToolContext {
+                versions: versions.clone(),
                 on_terminal: None,
                 on_background: self.on_background.clone(),
                 on_progress: None,
@@ -1523,6 +1599,7 @@ impl AgentRunner {
             // bounded JoinSet (max 8) and fold their results back in exact call order.
             let mut prefetched: HashMap<String, (Result<Value>, u64)> = HashMap::new();
             if executed_calls.len() > 1
+                && verification.is_empty()
                 && !team
                 && self.workspace_call.is_none()
                 && remote.is_none()
@@ -1553,7 +1630,7 @@ impl AgentRunner {
                         &cfg.permission_mode,
                         &always_allowed_tools,
                     );
-                    if perm != PermissionDecision::Allow {
+                    if policy.restrict(tc, perm) != PermissionDecision::Allow {
                         continue;
                     }
                     // Prevent concurrent conflicting writes to the same file.
@@ -1615,12 +1692,14 @@ impl AgentRunner {
             // OpenCode parity: when a turn delegates 2+ `task` subagents at
             // once, run them concurrently (up to 6 at a time) while streaming
             // per-task live progress frames, then fold results in call order.
-            if executed_calls.len() > 1 {
+            if executed_calls.len() > 1 && verification.is_empty() {
                 if let Some(active_backend) = candidates.first().cloned() {
                     let parallel_tasks: Vec<&ToolCallRef> = executed_calls
                         .iter()
                         .filter(|tc| {
                             tc.name == "task"
+                                && policy.restrict(tc, evaluate_permission_with_args(&tc.name, registry.find(&tc.name).is_some_and(|m| m.read_only), &tc.arguments, &cfg.permission_mode, &always_allowed_tools)) == PermissionDecision::Allow
+                                && !matches!(cfg.mode.as_str(), "ask" | "plan")
                                 && !policy_forbidden.contains(&tc.name)
                                 && !malformed_calls.contains_key(&tc.id)
                                 && tc
@@ -1706,6 +1785,7 @@ impl AgentRunner {
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
                                 .map(str::to_string);
+                            let child_policy = policy.clone();
                             task_set.spawn(async move {
                                 let t0 = Utc::now().timestamp_millis();
                                 let out = runner
@@ -1713,6 +1793,7 @@ impl AgentRunner {
                                         &backend_clone,
                                         &reg_clone,
                                         &task_ctx,
+                                        child_policy,
                                         &tok,
                                         &sub_desc,
                                         &sub_prompt,
@@ -1736,19 +1817,25 @@ impl AgentRunner {
 
             let mut tool_records: Vec<Value> = Vec::new();
             let mut pending_tool_media: Vec<(String, String, Option<String>)> = Vec::new();
+            let mut results = Vec::new();
             for tc in executed_calls {
                 if cancel.is_cancelled() {break;}
                 let read_only = registry.find(&tc.name).map(|m| m.read_only).unwrap_or(false);
                 let mode_blocked = matches!(cfg.mode.as_str(), "plan" | "ask")
                     && !read_only
                     && !matches!(tc.name.as_str(), "question" | "plan_create" | "plan_update");
-                let mut perm = evaluate_permission_with_args(
+                let perm = evaluate_permission_with_args(
                     &tc.name,
                     read_only,
                     &tc.arguments,
                     &cfg.permission_mode,
                     &always_allowed_tools,
                 );
+                let approval = (tc.name.clone(), tc.arguments.to_string());
+                let perm = if perm == PermissionDecision::Ask && run_approvals.contains(&approval) {
+                    PermissionDecision::Allow
+                } else { perm };
+                let mut perm = policy.restrict(&tc, perm);
                 if team {
                     let private=registry.find(&tc.name).is_some_and(|m|matches!(m.category.as_str(),"knowledge"|"threads"|"memory"));
                     let outside=tc.arguments.as_object().is_some_and(|a|a.iter().any(|(k,v)|{
@@ -1778,6 +1865,7 @@ impl AgentRunner {
                         .and_then(|v| v.as_str())
                         .map(|s| s.chars().take(180).collect::<String>())
                         .unwrap_or_else(|| tc.arguments.to_string().chars().take(180).collect::<String>());
+                    let exact_label = "Allow identical calls this run";
                     let always_label = format!("Always allow {}", tc.name);
                     let perm_item = QuestionItem {
                         question: format!("Allow `{}`?\n{}", tc.name, arg_preview),
@@ -1788,6 +1876,15 @@ impl AgentRunner {
                                 description: "Approve this single tool call.".into(),
                                 badge: None,
                                 swatch: Some("#22c55e".into()),
+                                swatches: None,
+                                image_url: None,
+                                disabled: false,
+                            },
+                            QuestionOption {
+                                label: exact_label.into(),
+                                description: "Only this tool with the same arguments until this run ends.".into(),
+                                badge: Some("Run".into()),
+                                swatch: None,
                                 swatches: None,
                                 image_url: None,
                                 disabled: false,
@@ -1873,6 +1970,9 @@ impl AgentRunner {
 
                     if picked == "Allow once" {
                         perm = PermissionDecision::Allow;
+                    } else if picked == exact_label {
+                        perm = PermissionDecision::Allow;
+                        run_approvals.insert(approval);
                     } else if picked == always_label {
                         perm = PermissionDecision::Allow;
                         if !always_allowed_tools.contains(&tc.name) {
@@ -1969,7 +2069,7 @@ impl AgentRunner {
                 }
                 let tool_t0 = Utc::now().timestamp_millis();
                 let mut prefetched_ms: Option<u64> = None;
-                let (output, ok) = if let Some(raw_bad) = malformed_calls.get(&tc.id) {
+                let (mut output, ok) = if let Some(raw_bad) = malformed_calls.get(&tc.id) {
                     let msg = if stream_finish_reason == "length" {
                         "The tool call was not executed because the output token limit (stop reason: length) was reached before you could complete the arguments. Break large payloads into smaller tool calls and reissue with complete JSON arguments.".to_string()
                     } else if raw_bad.is_empty() {
@@ -2114,6 +2214,8 @@ impl AgentRunner {
                             ),
                         }
                     }
+                } else if tc.name == "task" && perm != PermissionDecision::Allow {
+                    (json!({"error":"Delegation was not authorized. Do not retry the same request."}), false)
                 } else if tc.name == "task" {
                     if let Some((res, dur)) = prefetched_entry {
                         prefetched_ms = Some(dur);
@@ -2154,6 +2256,7 @@ impl AgentRunner {
                                     active_backend,
                                     &registry,
                                     &tctx,
+                                    policy.clone(),
                                     &cancel,
                                     sub_desc,
                                     sub_prompt,
@@ -2299,6 +2402,38 @@ impl AgentRunner {
                 }};
                 let tool_ms = prefetched_ms.unwrap_or_else(|| (Utc::now().timestamp_millis() - tool_t0).max(0) as u64);
                 tool_duration_ms += tool_ms;
+                if ok && matches!(tc.name.as_str(), "write_file" | "edit" | "apply_patch" | "move_file" | "delete_file" | "task") {
+                    modified = true;
+                    verified = false;
+                }
+                if tc.name == "run_command" && !verification.is_empty()
+                    && tc.arguments["command"].as_str() == Some(verification)
+                    && matches!(tc.arguments["cwd"].as_str(), None | Some("." | "")) {
+                    verified = ok && output["exitCode"].as_i64() == Some(0);
+                }
+                if ok && policy.local && thread_settings["autoDiagnostics"] == true
+                    && matches!(tc.name.as_str(), "write_file" | "edit")
+                    && !policy.forbidden.contains("lsp")
+                    && registry.available_in_mode("lsp", &cfg.mode)
+                    && tc.arguments["path"].as_str().is_some_and(|p| matches!(
+                        p.rsplit('.').next(), Some("js"|"jsx"|"ts"|"tsx"|"mjs"|"cjs"|"mts"|"cts")))
+                {
+                    let check = ToolCallRef {
+                        id: format!("{}-diagnostics", tc.id), name: "lsp".into(),
+                        arguments: json!({"path":tc.arguments["path"],"operation":"diagnostics","limit":8}),
+                    };
+                    if policy.restrict(&check, PermissionDecision::Allow) == PermissionDecision::Allow
+                        && policy.end(step,false).is_none() && policy.reserve(1) {
+                        let diagnostics = tokio::select! {
+                            _ = cancel.cancelled() => json!({"status":"cancelled"}),
+                            result = registry.execute(&check.name, check.arguments, &tctx) =>
+                                result.unwrap_or_else(|e| json!({"error":e.to_string()}))
+                        };
+                        if let Some(obj) = output.as_object_mut() {
+                            obj.insert("diagnostics".into(),diagnostics);
+                        }
+                    }
+                }
                 let out_str = output.to_string();
                 let out_chars = out_str.chars().count();
                 let file_change = matches!(tc.name.as_str(), "apply_patch" | "edit" | "write_file" | "delete_file");
@@ -2376,6 +2511,7 @@ impl AgentRunner {
                     }
                 }
 
+                results.push(model_str.clone());
                 history.push(ChatMessage::tool(tc.id, model_str));
             }
 
@@ -2398,7 +2534,7 @@ impl AgentRunner {
             // Second pass persists per-call status/duration/output so a reload
             // shows the same Activity rows the live run showed.
             let step_completed_ms = Utc::now().timestamp_millis();
-            let final_meta = build_meta(step_completed_ms, tool_duration_ms);
+            let final_meta = build_meta(step_completed_ms, tool_duration_ms, modified, verified);
             let final_tc_json = if tool_records.is_empty() {
                 None
             } else {
@@ -2410,6 +2546,8 @@ impl AgentRunner {
                 .bind(&msg_id)
                 .execute(self.db.pool())
                 .await?;
+            guidance.track(&all_calls);
+            progress.observe(&all_calls, &results);
             // Keep last_message_at at the true end of the turn (tool-using
             // turns finish later than their last model chunk).
             let reply_at = Utc::now().to_rfc3339();
@@ -2627,6 +2765,7 @@ impl AgentRunner {
         backend: &'a ResolvedBackend,
         registry: &'a BuiltinRegistry,
         parent_ctx: &'a ToolContext,
+        policy: crate::harness::RunPolicy,
         cancel: &'a CancellationToken,
         description: &'a str,
         prompt: &'a str,
@@ -2636,7 +2775,7 @@ impl AgentRunner {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + 'a>> {
         Box::pin(async move {
             const MAX_SUBAGENT_DEPTH: u8 = 2;
-            const MAX_SUBAGENT_TURNS: usize = 30;
+            use crate::harness::{Instructions, Progress, finish_prompt};
             if depth > MAX_SUBAGENT_DEPTH {
                 return Err(anyhow!(
                     "Maximum subagent nesting depth ({MAX_SUBAGENT_DEPTH}) reached. Complete the work directly."
@@ -2645,13 +2784,13 @@ impl AgentRunner {
             let (task_id, mut sub_messages, continued) = if let Some(rid) = resume_session_id {
                 let existing = {
                     let store = subagent_session_store().lock().await;
-                    store.iter().find(|e| e.id == rid).map(|e| e.messages.clone())
+                    store.iter().find(|e| e.id == rid && e.thread_id == parent_ctx.thread_id && !e.running).map(|e| e.messages.clone())
                 };
                 if let Some(mut msgs) = existing {
                     msgs.push(ChatMessage::user(prompt));
                     (rid.to_string(), msgs, true)
                 } else {
-                    (rid.to_string(), vec![ChatMessage::user(prompt)], false)
+                    return Err(anyhow!("Subagent session is unavailable or already running."));
                 }
             } else {
                 (new_uuid_v7(), vec![ChatMessage::user(prompt)], false)
@@ -2659,6 +2798,9 @@ impl AgentRunner {
             {
                 let mut store = subagent_session_store().lock().await;
                 if let Some(pos) = store.iter().position(|e| e.id == task_id) {
+                    if store[pos].running || store[pos].thread_id != parent_ctx.thread_id {
+                        return Err(anyhow!("Subagent session is unavailable or already running."));
+                    }
                     store[pos].running = true;
                 } else {
                     store.push(SubagentSessionEntry {
@@ -2687,7 +2829,7 @@ impl AgentRunner {
                 .active_definitions(sub_mode, &empty_searched)
                 .into_iter()
                 .filter(|t| {
-                    if t.name == "question" || t.name == "swarm" {
+                    if policy.forbidden.contains(&t.name) || t.name == "question" || t.name == "swarm" {
                         return false;
                     }
                     if t.name == "task" && !can_spawn_child {
@@ -2699,6 +2841,7 @@ impl AgentRunner {
 
             let mut sub_ctx = parent_ctx.clone();
             sub_ctx.mode = sub_mode.to_string();
+            sub_ctx.versions = policy.local.then(vcore_tools::fs_tools::Versions::default);
             sub_ctx.on_progress = None;
             sub_ctx.on_terminal = None;
 
@@ -2716,8 +2859,8 @@ impl AgentRunner {
                 }
             );
 
-            let mut final_text = String::new();
-            let mut turns = 0usize;
+            let final_text: String;
+            let mut turns: usize;
             let mut total_tools = 0usize;
             let mut recent_steps: Vec<Value> = Vec::new();
             let sub_started_at = Utc::now().timestamp_millis();
@@ -2736,7 +2879,7 @@ impl AgentRunner {
                             "model": backend.model_id,
                             "stage": stage,
                             "turn": turn_num,
-                            "maxTurns": MAX_SUBAGENT_TURNS,
+                            "maxTurns": policy.child_steps,
                             "totalTools": total,
                             "currentTool": current_tool,
                             "startedAt": sub_started_at,
@@ -2767,7 +2910,13 @@ impl AgentRunner {
             let mut sub_overflow_recovered = false;
 
             let mut turn = 0usize;
-            while turn < MAX_SUBAGENT_TURNS {
+            let mut guidance = Instructions::default();
+            let mut progress = Progress::default();
+            loop {
+                let last = progress.stop.or_else(|| policy.end(turn as u64 + 1, true));
+                let mut system = system_prompt.clone();
+                if policy.local { system.push_str(&guidance.render(&parent_ctx.workspace_root)); }
+                if let Some(reason) = last { system.push_str(&finish_prompt(reason)); }
                 if cancel.is_cancelled() {
                     let mut store = subagent_session_store().lock().await;
                     if let Some(e) = store.iter_mut().find(|e| e.id == task_id) {
@@ -2776,7 +2925,7 @@ impl AgentRunner {
                     return Err(anyhow!("Subagent cancelled"));
                 }
                 normalize_tool_call_ids(&mut sub_messages);
-                let sub_est = estimate_history_tokens(&system_prompt, &sub_messages, sub_tool_schema_tokens);
+                let sub_est = estimate_history_tokens(&system, &sub_messages, sub_tool_schema_tokens);
                 if sub_est >= sub_working_budget && !sub_messages.last().is_some_and(compaction::is_checkpoint) {
                     let summary = self.summarize(backend, &sub_messages, sub_context_window, false, false).await?;
                     sub_messages = vec![summary.message()];
@@ -2790,9 +2939,9 @@ impl AgentRunner {
                     use_full_url: backend.use_full_url,
                     api_key: backend.api_key.clone(),
                     model_id: backend.model_id.clone(),
-                    system_prompt: system_prompt.clone(),
+                    system_prompt: system,
                     messages: sub_messages.clone(),
-                    tools: sub_tools.clone(),
+                    tools: if last.is_some() { Vec::new() } else { sub_tools.clone() },
                     thinking_level: backend.thinking_level.clone(),
                     thinking_profile: backend.thinking_profile.clone(),
                     max_tokens: backend.max_tokens.or(Some(16_384)),
@@ -2818,6 +2967,7 @@ impl AgentRunner {
                 });
 
                 let mut turn_text = String::new();
+                let mut sub_usage = None;
                 let mut turn_calls: Vec<ToolCallRef> = Vec::new();
                 let mut tool_bufs: HashMap<String, (String, String)> = HashMap::new();
                 let mut tool_order: Vec<String> = Vec::new();
@@ -2834,6 +2984,7 @@ impl AgentRunner {
                     }
                     match ev {
                         LlmEvent::TextDelta { delta } => turn_text.push_str(&delta),
+                        LlmEvent::Usage { usage } => sub_usage = Some(usage),
                         LlmEvent::ToolCallStart { id, name } => {
                             if !tool_bufs.contains_key(&id) {
                                 tool_order.push(id.clone());
@@ -2854,6 +3005,7 @@ impl AgentRunner {
                     }
                 }
                 let _ = handle.await;
+                if let Some(usage) = sub_usage.as_ref() { policy.account(usage); }
 
                 if let Some(err_msg) = stream_err {
                     if matches!(classify_llm_error(&err_msg), LlmErrorKind::ContextOverflow | LlmErrorKind::PayloadTooLarge)
@@ -2875,7 +3027,8 @@ impl AgentRunner {
 
                 for id in tool_order {
                     if let Some((name, raw)) = tool_bufs.remove(&id) {
-                        let parsed: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+                        let parsed: Value = serde_json::from_str(if raw.trim().is_empty() {"{}"} else {&raw})
+                            .ok().filter(Value::is_object).unwrap_or(Value::Null);
                         turn_calls.push(ToolCallRef {
                             id,
                             name,
@@ -2884,6 +3037,14 @@ impl AgentRunner {
                     }
                 }
 
+                if last.is_some() && (!turn_calls.is_empty() || turn_text.trim().is_empty()) {
+                    final_text = format!("{} reached. No additional tools were run.", last.unwrap_or_default());
+                    break;
+                }
+                if !policy.reserve(turn_calls.len()) {
+                    final_text = "Tool batch exceeds remaining budget. Execution stopped.".into();
+                    break;
+                }
                 if turn_calls.is_empty() {
                     final_text = turn_text.trim().to_string();
                     break;
@@ -2895,6 +3056,9 @@ impl AgentRunner {
                     None,
                 ));
 
+                guidance.track(&turn_calls);
+                let batch = turn_calls.clone();
+                let mut results = Vec::new();
                 for tc in turn_calls {
                     total_tools += 1;
                     let detail = tc
@@ -2921,7 +3085,12 @@ impl AgentRunner {
                     emit_sub_progress("tool", turns, Some(&tc.name), &recent_steps, total_tools);
                     let step_t0 = Utc::now().timestamp_millis();
 
-                    let (out, step_ok) = if tc.name == "task" && can_spawn_child {
+                    let (out, step_ok) = if tc.arguments.is_null() || !sub_tools.iter().any(|t| t.name == tc.name)
+                        || policy.restrict(&tc, evaluate_permission_with_args(&tc.name,
+                            registry.find(&tc.name).is_some_and(|m| m.read_only),
+                            &tc.arguments, &policy.mode, &[])) != PermissionDecision::Allow {
+                        (json!({"error":"Unavailable or restricted tool. Return to the parent for permission."}), false)
+                    } else if tc.name == "task" && can_spawn_child {
                         let child_prompt = tc.arguments.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
                         let child_desc = tc.arguments.get("description").and_then(|v| v.as_str()).unwrap_or("Nested subagent");
                         let child_type = tc
@@ -2942,6 +3111,7 @@ impl AgentRunner {
                                 backend,
                                 registry,
                                 &sub_ctx,
+                                policy.clone(),
                                 cancel,
                                 child_desc,
                                 child_prompt,
@@ -2978,8 +3148,10 @@ impl AgentRunner {
                         50 * 1024,
                         2_000,
                     );
+                    results.push(clipped.clone());
                     sub_messages.push(ChatMessage::tool(tc.id, clipped));
                 }
+                progress.observe(&batch, &results);
             }
 
             if !final_text.is_empty() {
@@ -3013,7 +3185,7 @@ impl AgentRunner {
                 "subagentType": subagent_type,
                 "description": description,
                 "turns": turns,
-                "maxTurns": MAX_SUBAGENT_TURNS,
+                "maxTurns": policy.child_steps,
                 "totalTools": total_tools,
                 "durationMs": total_ms,
                 "steps": recent_steps,

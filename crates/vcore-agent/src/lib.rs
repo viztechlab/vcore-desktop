@@ -1,5 +1,6 @@
 pub mod loop_runner;
 mod router;
+mod harness;
 pub mod media_proxy;
 pub mod prompt;
 pub mod question_registry;

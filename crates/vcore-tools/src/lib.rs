@@ -3,6 +3,7 @@ mod advanced;
 mod patch;
 mod artifact_tools;
 mod automation;
+mod language_server;
 pub mod search;
 pub mod catalog;
 pub mod dev_tools;

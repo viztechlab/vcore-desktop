@@ -1171,6 +1171,7 @@ mod tests {
         let call_state = state.clone();
         let db = state.db.clone();
         let ctx = vcore_tools::ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,

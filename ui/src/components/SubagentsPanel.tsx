@@ -39,7 +39,7 @@ export interface SubagentEntry {
   status: 'running' | 'ok' | 'error' | 'interrupted';
   stage: string;
   turn: number;
-  maxTurns: number;
+  maxTurns?: number;
   totalTools: number;
   startedAt?: number;
   durationMs?: number;
@@ -176,7 +176,7 @@ export function extractSubagents(
       (typeof progress.turn === 'number' ? progress.turn : 0);
     const maxTurns =
       (typeof result.maxTurns === 'number' ? result.maxTurns : undefined) ??
-      (typeof progress.maxTurns === 'number' ? progress.maxTurns : 12);
+      (typeof progress.maxTurns === 'number' ? progress.maxTurns : undefined);
     const totalTools =
       (typeof result.totalTools === 'number' ? result.totalTools : undefined) ??
       (typeof progress.totalTools === 'number' ? progress.totalTools : steps.length);
@@ -518,7 +518,7 @@ export function SubagentsPanel({
               style={{ color: 'var(--text-muted)' }}
             >
               <span>
-                Turn {selected.turn}/{selected.maxTurns} · {selected.totalTools} tool
+                Turn {selected.turn}{selected.maxTurns ? '/' + selected.maxTurns : ''} · {selected.totalTools} tool
                 {selected.totalTools === 1 ? '' : 's'}
                 {selected.status === 'running' && selected.startedAt
                   ? ` · ${formatElapsed(now - selected.startedAt)}`
@@ -741,7 +741,7 @@ export function SubagentsPanel({
                     <span>
                       {entry.status === 'interrupted'
                         ? 'Interrupted'
-                        : `Turn ${entry.turn}/${entry.maxTurns} · ${entry.totalTools} tool${entry.totalTools === 1 ? '' : 's'}`}
+                        : `Turn ${entry.turn}${entry.maxTurns ? '/' + entry.maxTurns : ''} · ${entry.totalTools} tool${entry.totalTools === 1 ? '' : 's'}`}
                     </span>
                     <span className="tabular-nums">
                       {entry.status === 'running' && entry.startedAt

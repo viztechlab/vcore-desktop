@@ -208,6 +208,7 @@ pub async fn serve(
             );
         }
         let ctx = ToolContext {
+            versions: None,
             on_terminal: None,
             on_progress: None,
             on_background: None,

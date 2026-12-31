@@ -87,6 +87,16 @@ async fn run_git_env(root: &Path, args: &[&str], envs: &[(String, String)]) -> R
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// Create a linked checkout from committed HEAD without changing the source index.
+pub async fn add_worktree(root: &Path, destination: &Path, branch: &str) -> Result<()> {
+    if !root.join(".git").exists() || destination.try_exists()? || !destination.is_absolute() {
+        return Err(anyhow!("Choose the root of a Git repository and a new checkout directory."));
+    }
+    let path = destination.to_str().ok_or_else(|| anyhow!("Invalid worktree path"))?;
+    run_git(root, &["worktree", "add", "-b", branch, "--", path, "HEAD"]).await?;
+    Ok(())
+}
+
 async fn run_git(root: &Path, args: &[&str]) -> Result<String> {
     run_git_env(root, args, &[]).await
 }

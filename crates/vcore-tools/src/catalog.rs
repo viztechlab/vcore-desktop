@@ -47,6 +47,7 @@ impl ToolMetadata {
 
 #[derive(Clone)]
 pub struct ToolContext {
+    pub versions: Option<crate::fs_tools::Versions>,
     pub on_terminal: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
     /// Background lifecycle callback: `(session_id, event)` where event is
     /// `"started"` (agent command session), `"track"` (detached background job)
@@ -905,6 +906,7 @@ mod tests {
         let reg = BuiltinRegistry::new();
         let db = DbPool::open_in_memory().await.unwrap();
         let ask = ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,

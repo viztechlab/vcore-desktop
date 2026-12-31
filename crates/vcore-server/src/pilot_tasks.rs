@@ -585,7 +585,7 @@ async fn dispatch(state: &AppState, token: Option<String>, args: Value) -> Resul
         revision,
         fingerprint,
     };
-    if !start_run_inner(state, &tid, req, false, Some(task)).await? {
+    if !start_run_inner(state, &tid, req, false, Some(task), crate::Origin::Service).await? {
         return Err(AppError::bad_request(
             "This thread or workspace is already working. Try again when it finishes.",
         ));

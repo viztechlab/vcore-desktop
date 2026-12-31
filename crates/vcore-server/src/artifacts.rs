@@ -630,6 +630,7 @@ mod tests {
         let state = AppState::new(db.clone(), cfg);
         let workspace = crate::resolve_thread_workspace_root(&state, "test").await?;
         let ctx = ToolContext {
+            versions: None,
             on_terminal: None,
             on_background: None,
             on_progress: None,
