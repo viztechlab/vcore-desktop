@@ -699,6 +699,59 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Git and a source checkout"]
+    async fn isolated_task_writes_only_in_its_checkout() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (runner, mut cfg) = fixture().await;
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let trees = temp.path().join("jobs");
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(std::process::Command::new("git")
+            .args(["clone","--quiet","--shared","--no-checkout"]).arg(checkout).arg(&source)
+            .status().unwrap().success());
+        cfg.workspace_root = source.clone();
+        cfg.is_admin = true;
+        cfg.permission_mode = "allow".into();
+        sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = 'compact'")
+            .bind(json!({"steps":5,"isolateSubagents":true,"modelRates":{"mock":{"model":"test","input":1,"output":2}}}).to_string())
+            .execute(runner.db.pool()).await.unwrap();
+        seed(&runner, "request", "user", "Delegate a write.").await;
+        let counter = AtomicUsize::new(0);
+        let runner = runner.with_run_context("mock".into(),Some(trees.clone()))
+            .with_custom_llm(std::sync::Arc::new(move |_, tx, _| {
+                let round = counter.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    let tool = match round {
+                        0 => Some(("task",json!({"description":"fixture","subagent_type":"general","prompt":"Write a file."}))),
+                        1 => Some(("write_file",json!({"path":"isolated.txt","content":"ok"}))),
+                        _ => None,
+                    };
+                    if let Some((name,args)) = tool {
+                        let id = format!("tool{round}");
+                        tx.send(LlmEvent::ToolCallStart { id:id.clone(),name:name.into() }).await?;
+                        tx.send(LlmEvent::ToolCallDelta { id,arguments_delta:args.to_string() }).await?;
+                    } else {
+                        tx.send(LlmEvent::TextDelta { delta:"Ready.".into() }).await?;
+                    }
+                    tx.send(LlmEvent::Usage { usage:vcore_llm::UsageStats {input_tokens:10,..Default::default()} }).await?;
+                    tx.send(LlmEvent::Done { finish_reason:"stop".into() }).await?;
+                    Ok(())
+                })
+            }));
+        let (tx, _rx) = mpsc::channel(256);
+        tokio::time::timeout(std::time::Duration::from_secs(60),
+            runner.run(cfg,CancellationToken::new(),tx)).await.unwrap().unwrap();
+        assert!(!source.join("isolated.txt").exists());
+        let key:String = sqlx::query_scalar("SELECT id FROM cowork_agent_worktrees WHERE thread_id='compact'")
+            .fetch_one(runner.db.pool()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(trees.join(key).join("isolated.txt")).unwrap(),"ok");
+        let raw:String = sqlx::query_scalar("SELECT metadata_json FROM cowork_messages WHERE sender_type='assistant' ORDER BY rowid DESC LIMIT 1")
+            .fetch_one(runner.db.pool()).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&raw).unwrap()["harness"]["usage"]["cost"]["usd"],0.00004);
+    }
+
+    #[tokio::test]
     async fn automatic_verification_fails_then_passes_after_repair() {
         use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
         let (runner, mut cfg) = fixture().await;

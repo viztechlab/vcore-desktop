@@ -454,6 +454,8 @@ pub struct AgentRunner {
     restart_provider: Option<String>,
     recovering: bool,
     interactive: bool,
+    backend_id: String,
+    checkout_dir: Option<PathBuf>,
 }
 
 impl AgentRunner {
@@ -484,6 +486,8 @@ impl AgentRunner {
             restart_provider: None,
             recovering: false,
             interactive: false,
+            backend_id: "primary".into(),
+            checkout_dir: None,
         }
     }
 
@@ -491,6 +495,12 @@ impl AgentRunner {
     /// Kept as a callback so `vcore-agent` stays decoupled from server state.
     pub fn with_pilot_verification(mut self, enabled: bool) -> Self {
         self.pilot_verify = enabled;
+        self
+    }
+
+    pub fn with_run_context(mut self, backend_id:String, checkout_dir:Option<PathBuf>) -> Self {
+        self.backend_id = backend_id;
+        self.checkout_dir = checkout_dir;
         self
     }
 
@@ -893,6 +903,7 @@ impl AgentRunner {
         }
         policy.forbidden = policy_forbidden.clone();
         policy.mode = cfg.permission_mode.clone();
+        policy.original_root = cfg.workspace_root.clone();
         let mut media_cache = MediaCache::default();
         let mut searched_tools: HashSet<String> = HashSet::new();
         let mut doom = DoomLoopTracker::default();
@@ -927,6 +938,9 @@ impl AgentRunner {
             step += 1;
             let last = progress.stop.or_else(|| policy.end(step, false));
             let mut system = parts.stable_system.clone();
+            if policy.isolate {
+                system.push_str("\nWritable subagents use separate Git checkouts from committed HEAD. Their edits await user review in Context. Do not repeat, merge or claim those changes in this workspace.");
+            }
             if policy.local {
                 system.push_str(&guidance.render(&cfg.workspace_root));
             }
@@ -976,6 +990,7 @@ impl AgentRunner {
             let mut first_token_ms: Option<i64> = None;
             let mut tool_duration_ms: u64 = 0;
             let mut used_model_id = String::new();
+            let mut used_backend_id = self.backend_id.clone();
             let mut used_provider_type = String::new();
 
             let mut initial_meta = json!({"harness":{"runId":run_id,"step":step,"steps":policy.steps,
@@ -1148,6 +1163,7 @@ impl AgentRunner {
                         prompt_cache_key: Some(cfg.thread_id.clone()),
                     };
                     used_model_id = backend.model_id.clone();
+                    used_backend_id = if idx == 0 {self.backend_id.clone()} else {backend.id.clone()};
                     used_provider_type = backend.provider_type.clone();
 
                     let (llm_tx, mut llm_rx) = mpsc::channel::<LlmEvent>(128);
@@ -1367,7 +1383,7 @@ impl AgentRunner {
             }
 
             let pending_check = !check.automatic() && check.modified && !check.verified && !verification.is_empty() && cfg.mode == "agent";
-            if let Some(usage) = latest_usage.as_ref() { policy.account(usage); }
+            policy.account(&used_backend_id, &used_model_id, latest_usage.as_ref());
             // Route generated checks through the same permission, persistence,
             // cancellation and budget paths as provider-requested commands.
             let automatic_check = check.pending() && executed_calls.is_empty()
@@ -2801,10 +2817,13 @@ impl AgentRunner {
                     "Maximum subagent nesting depth ({MAX_SUBAGENT_DEPTH}) reached. Complete the work directly."
                 ));
             }
+            let read_only = matches!(subagent_type.to_ascii_lowercase().as_str(),
+                "explore" | "plan" | "research" | "readonly");
+            let isolated = policy.isolate && !read_only;
             let (task_id, mut sub_messages, continued) = if let Some(rid) = resume_session_id {
                 let existing = {
                     let store = subagent_session_store().lock().await;
-                    store.iter().find(|e| e.id == rid && e.thread_id == parent_ctx.thread_id && !e.running).map(|e| e.messages.clone())
+                    store.iter().find(|e| e.id == rid && e.thread_id == parent_ctx.thread_id && e.agent == subagent_type && !e.running).map(|e| e.messages.clone())
                 };
                 if let Some(mut msgs) = existing {
                     msgs.push(ChatMessage::user(prompt));
@@ -2815,6 +2834,33 @@ impl AgentRunner {
             } else {
                 (new_uuid_v7(), vec![ChatMessage::user(prompt)], false)
             };
+            let mut checkout = None;
+            if continued || isolated {
+                let existing:Option<(String,Option<String>)>=sqlx::query_as(
+                    "SELECT source,merged_at FROM cowork_agent_worktrees WHERE id=? AND thread_id=?"
+                ).bind(&task_id).bind(&parent_ctx.thread_id).fetch_optional(self.db.pool()).await?;
+                if continued && existing.is_some()!=isolated {
+                    return Err(anyhow!("Isolation settings changed. Start a new subagent."));
+                }
+                if isolated {
+                    let dir=self.checkout_dir.as_ref().filter(|_|policy.local)
+                        .ok_or_else(||anyhow!("Isolated tasks require a private local Git workspace."))?;
+                    tokio::fs::create_dir_all(dir).await?;
+                    let dest=std::path::absolute(dir.join(&task_id))?;
+                    let source=policy.original_root.canonicalize()?.to_string_lossy().into_owned();
+                    if let Some((previous,merged))=existing {
+                        if previous!=source || merged.is_some() || !dest.join(".git").is_file(){
+                            return Err(anyhow!("Checkout unavailable or already merged. Start a new task."));
+                        }
+                    } else {
+                        let base=vcore_git::isolation::create(&policy.original_root,&dest).await?;
+                        sqlx::query("INSERT INTO cowork_agent_worktrees (id,thread_id,source,base,description) VALUES(?,?,?,?,?)")
+                            .bind(&task_id).bind(&parent_ctx.thread_id).bind(source).bind(base)
+                            .bind(description.chars().take(160).collect::<String>()).execute(self.db.pool()).await?;
+                    }
+                    checkout=Some(dest);
+                }
+            }
             {
                 let mut store = subagent_session_store().lock().await;
                 if let Some(pos) = store.iter().position(|e| e.id == task_id) {
@@ -2836,10 +2882,7 @@ impl AgentRunner {
                     }
                 }
             }
-            let read_only_profile = matches!(
-                subagent_type.to_ascii_lowercase().as_str(),
-                "explore" | "plan" | "research" | "readonly"
-            );
+            let read_only_profile = read_only;
             let sub_mode = if read_only_profile { "ask" } else { "agent" };
             let can_spawn_child = depth < MAX_SUBAGENT_DEPTH && !read_only_profile;
 
@@ -2849,6 +2892,7 @@ impl AgentRunner {
                 .active_definitions(sub_mode, &empty_searched)
                 .into_iter()
                 .filter(|t| {
+                    if isolated && !matches!(t.name.as_str(),"task"|"read_file"|"write_file"|"edit"|"list_files"|"glob"|"grep"|"run_command"|"git_status"|"git_diff"|"git_log") {return false;}
                     if policy.forbidden.contains(&t.name) || t.name == "question" || t.name == "swarm" {
                         return false;
                     }
@@ -2860,6 +2904,11 @@ impl AgentRunner {
                 .collect();
 
             let mut sub_ctx = parent_ctx.clone();
+            if let Some(path)=&checkout {
+                sub_ctx.workspace_root=path.clone();
+                sub_ctx.host_call=None;
+                sub_ctx.on_background=None;
+            }
             sub_ctx.mode = sub_mode.to_string();
             sub_ctx.versions = policy.local.then(vcore_tools::fs_tools::Versions::default);
             sub_ctx.on_progress = None;
@@ -2936,7 +2985,8 @@ impl AgentRunner {
             loop {
                 let last = progress.stop.or_else(|| policy.end(turn as u64 + 1, true));
                 let mut system = system_prompt.clone();
-                if policy.local { system.push_str(&guidance.render(&parent_ctx.workspace_root)); }
+                if policy.local { system.push_str(&guidance.render(&sub_ctx.workspace_root)); }
+                if isolated {system.push_str("\nUse relative paths in this separate checkout. Leave changes uncommitted for review. Do not change branches, push, or edit other checkouts.");}
                 if let Some(reason) = last { system.push_str(&finish_prompt(reason)); }
                 if cancel.is_cancelled() {
                     let mut store = subagent_session_store().lock().await;
@@ -3026,7 +3076,7 @@ impl AgentRunner {
                     }
                 }
                 let _ = handle.await;
-                if let Some(usage) = sub_usage.as_ref() { policy.account(usage); }
+                policy.account(&self.backend_id, &backend.model_id, sub_usage.as_ref());
 
                 if let Some(err_msg) = stream_err {
                     if matches!(classify_llm_error(&err_msg), LlmErrorKind::ContextOverflow | LlmErrorKind::PayloadTooLarge)
@@ -3106,7 +3156,11 @@ impl AgentRunner {
                     emit_sub_progress("tool", turns, Some(&tc.name), &recent_steps, total_tools);
                     let step_t0 = Utc::now().timestamp_millis();
 
-                    let (out, step_ok) = if tc.arguments.is_null() || !sub_tools.iter().any(|t| t.name == tc.name)
+                    let outside = isolated && (["path","cwd","file_path","from","to"].iter()
+                        .filter_map(|k|tc.arguments[*k].as_str())
+                        .any(|p|vcore_core::path_guard::resolve_contained_path(&sub_ctx.workspace_root,p.trim()).is_err())
+                        || tc.arguments["sessionId"].is_string() || tc.arguments["background"]==true);
+                    let (out, step_ok) = if outside || tc.arguments.is_null() || !sub_tools.iter().any(|t| t.name == tc.name)
                         || policy.restrict(&tc, evaluate_permission_with_args(&tc.name,
                             registry.find(&tc.name).is_some_and(|m| m.read_only),
                             &tc.arguments, &policy.mode, &[])) != PermissionDecision::Allow {
@@ -3209,7 +3263,9 @@ impl AgentRunner {
                 "turns": turns,
                 "maxTurns": policy.child_steps,
                 "totalTools": total_tools,
-                "modified": changes.modified,
+                "modified": !isolated && changes.modified,
+                "isolatedCheckout": checkout,
+                "reviewRequired": isolated,
                 "durationMs": total_ms,
                 "steps": recent_steps,
                 "output": if final_text.is_empty() { "Subagent completed without a final text summary.".to_string() } else { final_text },

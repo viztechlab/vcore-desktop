@@ -52,7 +52,21 @@ Optional automation events are agent.step.started, agent.tool.finished, agent.ru
 
 ## Git isolation
 
-**Create worktree and open chat** creates a new branch under vcore/ and a checkout under the application data worktrees directory. It requires a private local repository root with an existing HEAD. Uncommitted changes stay in the original checkout. Review inherited task notes and verification commands in the new chat. The new chat does not inherit permission mode or previous approvals. The branch and checkout remain after deleting the chat. Use Git to review, merge or remove them when appropriate. Subagents share their parent checkout.
+**Create worktree and open chat** creates a new branch under vcore/ and a checkout under the application data worktrees directory. It requires a private local repository root with an existing HEAD. Uncommitted changes stay in the original checkout. Review inherited task notes and verification commands in the new chat. The new chat does not inherit permission mode or previous approvals. The branch and checkout remain after deleting the chat. Use Git to review, merge or remove them when appropriate. Subagents share their parent checkout by default.
+
+### Writable subagents
+
+In Context, open Agent run > Run settings, enable **Isolate writable subagents** and save before starting a run. Each new writable task, including a nested one, gets a detached checkout of the original repository's committed HEAD under the application data directory in agent-worktrees. Read-only tasks use their parent's working directory. A resumed task reuses its pending checkout. A missing or merged checkout requires a new task. A private local Git root is required. Isolation separates working files only. Git refs and objects are shared, and shell commands can still access files outside the checkout.
+
+Open **Review subagents** after the run finishes. Refresh the list, select up to 12 pending checkouts and choose **Preview merge**. Review the combined patch before choosing **Apply reviewed changes**. The server rebuilds the patch from disk, checks the preview digest against the selected checkouts and current parent HEAD, and uses Git to apply the changes without staging or committing. Run verification again after applying. Existing checks predate the merge.
+
+The preview compares the current files with each checkout's starting commit using a temporary Git index. It includes new non-ignored files and excludes .vcore and .skills. Empty checkouts must be deselected. Overlapping paths, local changes to affected files or a stale preview require another review. Review binary changes, links, submodules, non-UTF-8 patches and changes over 200 files or 1 MB manually. Worktrees remain on disk after application or chat deletion. Use git worktree list and inspect the checkout before removing it with git worktree remove. Deleting a chat also removes its review queue.
+
+### Benchmark and cost
+
+**Model benchmark** sends one identical prompt concurrently to 2-4 active direct API backends. Each call has a 90 second deadline and requests at most 1024 output tokens. The request contains no conversation history, tools or expected answer. An optional trimmed expected string is checked locally as a case-sensitive substring. A match alone does not measure correctness. Results are temporary. Calls may be billed even when a provider times out.
+
+**Model rates** saves USD prices per million tokens for this chat, keyed by backend and model. Enter both input and output rates. Zero is a valid price. Missing cache prices use the input rate. A changed model needs new rates. The recorded estimate covers reported native response rounds including subagents. It excludes ancillary services, compaction, failed retries and provider-specific fees. Missing usage or pricing makes the total unavailable. Each recorded step contains cumulative usage for its run. Use the last snapshot per run to avoid counting earlier steps twice. A run interrupted during a task may omit usage since the last snapshot. Compare runs shows the subtotal for priced snapshots and the number of runs covered. Benchmark costs appear separately in the results.
 
 ## Regression checks
 
@@ -64,4 +78,4 @@ Set-Location ui
 node scripts/run-controls.test.mjs
 ```
 
-The worktree test clones the local repository into a temporary folder. The UI test uses headless Chrome with a simulated conversation. Set VCORE_TEST_BROWSER to msedge to run it with Edge.
+Worktree tests clone the local repository into a temporary folder. Keep a complete parent checkout for the merge test. Restoring only Cargo.toml into a no-checkout clone omits .gitattributes, so Git on Windows can apply the patch with different line endings from the child checkout. The UI test uses headless Chrome with a simulated conversation. Set VCORE_TEST_BROWSER to msedge to run it with Edge.

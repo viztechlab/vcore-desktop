@@ -5053,6 +5053,12 @@ export function App() {
                       fork: id => void handleForkMessage(id),
                       review: () => setRightTab('git'),
                       refresh: refreshThreads,
+                      lab: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : {
+                        models: providers.filter(p => p.isActive && p.providerType !== 'orchestrator'),
+                        list: () => vcoreApi.agentCheckouts(activeThread.id),
+                        merge: (ids, digest) => vcoreApi.mergeCheckouts(activeThread.id, ids, digest),
+                        benchmark: (ids, prompt, expected) => vcoreApi.benchmark(activeThread.id, ids, prompt, expected),
+                      },
                       worktree: activeThread.settingsJson?.remoteId || activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : async () => {
                         const created = await vcoreApi.scWorktree(activeThread.id);
                         setThreads(prev => [created, ...prev.filter(t => t.id !== created.id)]);

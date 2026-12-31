@@ -9,19 +9,23 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  ClipboardPaste,
   Copy,
   Eraser,
   Loader2,
   MessageSquarePlus,
   Play,
   Plus,
+  Scissors,
   Search,
   Square,
+  TextSelect,
   X,
   RefreshCcw,
   Layers,
 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   getWsBase,req,
   RemoteWorkspaceDto,
@@ -207,6 +211,8 @@ export function TerminalPanel({
   const [status, setStatus] = useState('');
   const [command, setCommand] = useState('');
   const [selection, setSelection] = useState('');
+  const [termMenu, setTermMenu] = useState<{ x: number; y: number } | null>(null);
+  const termMenuRef = useRef<HTMLDivElement | null>(null);
   const [jobs, setJobs] = useState(false);
   const searchRef = useRef<SearchAddon | null>(null);
   const selectedKey = 'vcore.activePty.' + threadId;
@@ -387,6 +393,33 @@ export function TerminalPanel({
       document.removeEventListener('keydown', onKey);
     };
   }, [taskMenuOpen, sessionsOpen]);
+
+  // Right-click menu for the xterm canvas (copy / paste / cut / select all /
+  // deselect). GlobalContextMenu only knows inputs and contenteditable nodes,
+  // so the terminal owns its menu and keeps the event from reaching it.
+  useEffect(() => {
+    if (!termMenu) return;
+    const close = () => setTermMenu(null);
+    const onDown = (e: MouseEvent) => {
+      if (termMenuRef.current && e.target instanceof Node && termMenuRef.current.contains(e.target)) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('blur', close);
+    };
+  }, [termMenu]);
 
   // Mount xterm.js & attach raw WebSocket to active tab
   useEffect(() => {
@@ -719,6 +752,57 @@ export function TerminalPanel({
   };
   const button =
     'h-6 px-1.5 rounded flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-40';
+
+  const terminalClipboard = {
+    copy: async () => {
+      const text = termRef.current?.getSelection() || selection;
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        fail(e);
+      }
+    },
+    paste: async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        const term = termRef.current;
+        if (text && term) term.paste(text);
+        term?.focus();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    cut: async () => {
+      const term = termRef.current;
+      const text = term?.getSelection() || selection;
+      if (!term || !text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        fail(e);
+        return;
+      }
+      term.clearSelection();
+      // Terminal output is read-only, so "Cut" removes the selection rather
+      // than erasing shell output.
+    },
+    selectAll: () => termRef.current?.selectAll(),
+    deselect: () => termRef.current?.clearSelection(),
+  };
+  const termHasSelection = Boolean(selection);
+  const termMenuItems: Array<{
+    key: keyof typeof terminalClipboard;
+    label: string;
+    icon: ReactNode;
+    disabled?: boolean;
+  }> = [
+    { key: 'cut', label: 'Cut', icon: <Scissors size={12} />, disabled: !termHasSelection },
+    { key: 'copy', label: 'Copy', icon: <Copy size={12} />, disabled: !termHasSelection },
+    { key: 'paste', label: 'Paste', icon: <ClipboardPaste size={12} /> },
+    { key: 'selectAll', label: 'Select all', icon: <TextSelect size={12} /> },
+    { key: 'deselect', label: 'Deselect', icon: <X size={12} />, disabled: !termHasSelection },
+  ];
   return (
     <div
       className="relative flex-1 flex flex-col min-h-0 min-w-0 text-[11px]"
@@ -1276,7 +1360,16 @@ export function TerminalPanel({
           a stale/hidden session id can never leave an orphaned terminal
           with an empty tab strip. */}
       {activeTab ? (
-        <div ref={mountRef} className="flex-1 min-h-0 p-1.5 overflow-hidden" />
+        <div
+          ref={mountRef}
+          data-vcore-context-menu="1"
+          className="flex-1 min-h-0 p-1.5 overflow-hidden"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setTermMenu({ x: e.clientX, y: e.clientY });
+          }}
+        />
       ) : activeTabId ? (
         <div
           className="flex-1 flex flex-col items-center justify-center gap-2 text-xs"
@@ -1299,6 +1392,47 @@ export function TerminalPanel({
           </button>
         </div>
       )}
+      {termMenu &&
+        createPortal(
+          <div
+            ref={termMenuRef}
+            data-vcore-context-menu="1"
+            role="menu"
+            className="fixed z-[10001] rounded-lg border p-1 text-xs shadow-xl"
+            style={{
+              left: Math.max(6, Math.min(termMenu.x, window.innerWidth - 168)),
+              top: Math.max(6, Math.min(termMenu.y, window.innerHeight - 170)),
+              minWidth: 132,
+              background: 'var(--bg-popover)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--oc-elevation-floating)',
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {termMenuItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                onClick={() => {
+                  void terminalClipboard[item.key]();
+                  setTermMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left text-[12px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                style={{ color: 'var(--text)' }}
+              >
+                <span className="shrink-0 opacity-75">{item.icon}</span>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

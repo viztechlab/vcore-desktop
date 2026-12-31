@@ -144,6 +144,13 @@ export interface OrchestratorConfig {
   orchestratorPrompt?: string | null;
 }
 
+export interface AgentCheckout { id: string; description: string; base: string; path: string }
+export interface MergeResult { applied: boolean; files: string[]; digest?: string; patch?: string }
+export interface BenchmarkResult {
+  id: string; name: string; model: string; durationMs: number; answer?: string; error?: string;
+  matched?: boolean | null; usd?: number | null; usage?: { inputTokens: number; outputTokens: number } | null;
+}
+
 export interface ProviderDto {
   id: string;
   code?: string | null;
@@ -1512,6 +1519,16 @@ export const vcoreApi = {
 
   // Git Source Control
   scStatus: (threadId: string) => req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/status`),
+  agentCheckouts: (threadId: string) =>
+    req<AgentCheckout[]>('/api/ai-cowork/threads/' + threadId + '/subagent-checkouts'),
+  mergeCheckouts: (threadId: string, ids: string[], digest?: string) =>
+    req<MergeResult>('/api/ai-cowork/threads/' + threadId + '/subagent-checkouts', {
+      method: 'POST', body: JSON.stringify({ ids, digest }),
+    }),
+  benchmark: (threadId: string, ids: string[], prompt: string, expected: string) =>
+    req<BenchmarkResult[]>('/api/ai-cowork/threads/' + threadId + '/benchmark', {
+      method: 'POST', body: JSON.stringify({ ids, prompt, expected }),
+    }),
   scWorktree: (threadId: string) =>
     req<ThreadDto>('/api/ai-cowork/threads/' + threadId + '/sc/worktree', { method: 'POST' }),
   scInit: (threadId: string) => req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/init`, { method: 'POST' }),

@@ -1,3 +1,4 @@
+mod agent_lab;
 mod channels;
 mod studio;
 mod arcade;
@@ -252,7 +253,7 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
     if patch_obj.contains_key("verification") || patch_obj.contains_key("verificationAttempts") {
         obj.remove("verificationAttempts");
     }
-    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
+    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "modelRates", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
         let Some(value) = patch_obj.get(key) else { continue };
         if value.is_null() {
             obj.remove(key);
@@ -260,7 +261,8 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
         }
         let valid = match key {
             "verificationAttempts" => value.as_u64().is_some_and(|n| (1..=5).contains(&n)),
-            "runEvents" | "resumeInference" | "autoDiagnostics" => value.is_boolean(),
+            "modelRates" => vcore_agent::meter::valid_rates(value),
+            "isolateSubagents" | "runEvents" | "resumeInference" | "autoDiagnostics" => value.is_boolean(),
             "verification" | "taskBrief" => value.as_str().is_some_and(|s| s.chars().count() <= 4000),
             "toolRules" => value.as_array().is_some_and(|rules| rules.len() <= 64 && rules.iter().all(|r| {
                 matches!(r["action"].as_str(), Some("ask" | "deny"))
@@ -526,6 +528,7 @@ pub fn build_http_routes(state: AppState) -> Router {
         .merge(oauth_routes::routes())
         .merge(fs_routes::routes())
         .merge(explorer::routes())
+        .merge(agent_lab::routes())
         .merge(git_routes::routes().route_layer(axum::middleware::from_fn_with_state(state.clone(),live::git_proxy)))
         .merge(git_credentials::routes())
         .merge(terminal_routes::routes())
@@ -1446,7 +1449,7 @@ async fn update_thread_request(
     Json(req): Json<UpdateThreadReq>,
 ) -> Result<Json<ThreadDto>, AppError> {
     if req.settings.as_ref().is_some_and(|patch| {
-        ["verification", "verificationAttempts", "revokeTool", "toolRules", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
+        ["verification", "verificationAttempts", "revokeTool", "toolRules", "modelRates", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
             .iter().any(|key| patch.get(*key).is_some())
     }) {
         let caller = resolve_request_user(&state, &headers).await?;
@@ -2772,6 +2775,8 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
         }
     }
 
+    let billing_backend = primary.id.clone();
+    let checkout_dir = if local { Some(state.config.read().await.data_dir.join("agent-worktrees")) } else { None };
     let cfg = AgentRunConfig {
         thread_id: thread_id.clone(),
         mode: req.mode.unwrap_or_else(|| "agent".into()),
@@ -2997,6 +3002,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 permission: cfg.permission_mode.clone(),
             },
         ), wake_dependencies, state.background_jobs.dependencies(thread_id.clone()))
+        .with_run_context(billing_backend, checkout_dir)
         .with_interactive_checks(interactive && local)
         .with_recovery(restart_provider, recovering)
         .with_pilot_verification(verification)
@@ -4248,6 +4254,101 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn lab_benchmark_uses_only_selected_models_and_reports_usage() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1",listener.local_addr().unwrap());
+        let mock = Router::new().fallback(|Json(body):Json<Value>| async move {
+            assert!(body["tools"].is_null() || body["tools"] == json!([]));
+            assert_eq!(body["messages"].as_array().unwrap().len(),2);
+            assert_eq!(body["messages"][1]["content"],"Say yes");
+            let chunk = json!({"choices":[{"index":0,"delta":{"content":"yes"},"finish_reason":null}]});
+            let end = json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}});
+            ([("content-type","text/event-stream")],format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"))
+        });
+        let handle = tokio::spawn(async move { axum::serve(listener,mock).await.unwrap() });
+        let app = test_app().await;
+        let mut ids = vec![];
+        for model in ["mock-one","mock-two"] {
+            let (status,p) = json_req(&app,"POST","/api/ai-cowork/providers",Some(json!({
+                "name":model,"providerType":"openai","apiType":"chat-completions","modelId":model,
+                "apiKey":"test-only","baseUrl":url,"isActive":true
+            }))).await;
+            assert_eq!(status,StatusCode::OK,"{p}");
+            assert_eq!(p["baseUrl"],url);
+            ids.push(p["id"].as_str().unwrap().to_string());
+        }
+        let (_,parent) = json_req(&app,"POST","/api/ai-cowork/threads",Some(json!({"title":"test",
+            "settings":{"modelRates":{(ids[0].clone()):{"model":"mock-one","input":1,"output":2}}}}))).await;
+        let endpoint = format!("/api/ai-cowork/threads/{}/benchmark",parent["id"].as_str().unwrap());
+        let (status,rows) = json_req(&app,"POST",&endpoint,Some(json!({"ids":ids,"prompt":"Say yes","expected":"yes"}))).await;
+        handle.abort();
+        assert_eq!(status,StatusCode::OK,"{rows}");
+        assert_eq!(rows.as_array().unwrap().len(),2);
+        for row in rows.as_array().unwrap() {
+            assert_eq!(row["matched"],true,"{row}");
+            assert_eq!(row["usage"]["inputTokens"],10);
+            if row["id"] == ids[0] { assert_eq!(row["usd"],0.00002); } else { assert!(row["usd"].is_null()); }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Git and a source checkout"]
+    async fn lab_merge_requires_fresh_nonoverlapping_review() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(std::process::Command::new("git")
+            .args(["clone","--quiet","--shared"]).arg(checkout).arg(&source)
+            .status().unwrap().success());
+        let db = DbPool::open_in_memory().await.unwrap();
+        let mut cfg = AppConfig::from_env();
+        cfg.data_dir = tmp.path().join("data");
+        let dir = cfg.data_dir.join("agent-worktrees");
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::new(db,cfg);
+        let app = build_router(state.clone());
+        let (_,parent) = json_req(&app,"POST","/api/ai-cowork/threads",Some(json!({"title":"source","workspaceKey":source}))).await;
+        let id = parent["id"].as_str().unwrap();
+        let endpoint = format!("/api/ai-cowork/threads/{id}/subagent-checkouts");
+        let ids = [new_uuid_v7(),new_uuid_v7()];
+        for key in &ids {
+            let tree = dir.join(key);
+            let base = vcore_git::isolation::create(&source,&tree).await.unwrap();
+            sqlx::query("INSERT INTO cowork_agent_worktrees(id,thread_id,source,base,description) VALUES(?,?,?,?,?)")
+                .bind(key).bind(id).bind(source.canonicalize().unwrap().to_string_lossy().as_ref()).bind(base).bind("job")
+                .execute(state.db.pool()).await.unwrap();
+            std::fs::write(tree.join("one.txt"),"test").unwrap();
+        }
+        let manifest = dir.join(&ids[0]).join("Cargo.toml");
+        let changed = std::fs::read_to_string(&manifest).unwrap() + "\n# reviewed\n";
+        std::fs::write(&manifest,&changed).unwrap();
+        let preview = json!({"ids":ids});
+        let (status,err) = json_req(&app,"POST",&endpoint,Some(preview.clone())).await;
+        assert_eq!(status,StatusCode::BAD_REQUEST,"{err}");
+        assert!(err.to_string().contains("Overlapping"),"{err}");
+        let tree = dir.join(&ids[1]);
+        std::fs::rename(tree.join("one.txt"),tree.join("two.txt")).unwrap();
+        let (status,review) = json_req(&app,"POST",&endpoint,Some(preview.clone())).await;
+        assert_eq!(status,StatusCode::OK,"{review}");
+        assert!(!source.join("one.txt").exists());
+        std::fs::write(tree.join("two.txt"),"changed").unwrap();
+        let apply = |r:&Value| Some(json!({"ids":ids,"digest":r["digest"]}));
+        assert_eq!(json_req(&app,"POST",&endpoint,apply(&review)).await.0,StatusCode::BAD_REQUEST);
+        std::fs::write(source.join("one.txt"),"local").unwrap();
+        assert_eq!(json_req(&app,"POST",&endpoint,Some(preview.clone())).await.0,StatusCode::BAD_REQUEST);
+        std::fs::remove_file(source.join("one.txt")).unwrap();
+        let (_,fresh) = json_req(&app,"POST",&endpoint,Some(preview)).await;
+        let (status,result) = json_req(&app,"POST",&endpoint,apply(&fresh)).await;
+        assert_eq!(status,StatusCode::OK,"{result}");
+        assert_eq!(std::fs::read_to_string(source.join("Cargo.toml")).unwrap(),changed);
+        assert!(std::process::Command::new("git").arg("-C").arg(&source)
+            .args(["diff","--cached","--quiet","HEAD","--","Cargo.toml","one.txt","two.txt"])
+            .status().unwrap().success());
+        assert_eq!(std::fs::read_to_string(source.join("two.txt")).unwrap(),"changed");
+        assert_eq!(json_req(&app,"GET",&endpoint,None).await.1,json!([]));
+    }
 
     async fn test_app() -> Router {
         let db = DbPool::open_in_memory().await.expect("db init");

@@ -3,7 +3,15 @@ import type { MessageDto } from './api';
 export interface RunTrace {
   step: number;
   runId?: string;
-  usage?: { calls: number; tokens: number; seconds: number };
+  usage?: {
+    calls: number;
+    tokens: number;
+    seconds: number;
+    cost?: {
+      usd: number | null;
+      lines: { id: string; model: string; input: number; output: number; missing: number; usd: number | null }[];
+    };
+  };
   steps?: number;
   instructions?: string[];
   modified?: boolean;
@@ -77,7 +85,7 @@ export function compareModels(runs: MessageDto[]) {
   >();
   for (const run of runs) {
     const trace = traceOf(run);
-    const model = run.metadataJson?.model;
+    const model = (trace?.usage?.cost?.lines.length ?? 0) > 1 ? 'Mixed models' : run.metadataJson?.model;
     if (!trace || !model || run.status === 'streaming') continue;
     const score = scores.get(model) ?? { runs: 0, checked: 0, passed: 0, tokens: 0, seconds: 0 };
     score.runs++;

@@ -17,6 +17,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 vcore-core = { path = "../vcore-core" }
+vcore-git = { path = "../vcore-git" }
 vcore-db = { path = "../vcore-db" }
 vcore-llm = { path = "../vcore-llm" }
 vcore-tools = { path = "../vcore-tools" }

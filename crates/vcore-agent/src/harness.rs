@@ -20,6 +20,10 @@ pub(crate) struct RunPolicy {
     pub local: bool,
     pub forbidden: std::collections::HashSet<String>,
     pub mode: String,
+    pub isolate: bool,
+    pub original_root: PathBuf,
+    pub rates: Value,
+    pub meter: Arc<std::sync::Mutex<crate::meter::Meter>>,
     started: Instant,
     seconds: Option<u64>,
     calls: Arc<AtomicU64>,
@@ -36,6 +40,10 @@ impl RunPolicy {
         Self {
             forbidden: Default::default(),
             mode: "ask".into(),
+            isolate: settings["isolateSubagents"] == true,
+            original_root: PathBuf::new(),
+            rates: settings["modelRates"].clone(),
+            meter: Arc::default(),
             steps,
             child_steps: limit("subagentSteps").or(steps),
             local,
@@ -78,7 +86,9 @@ impl RunPolicy {
         None
     }
 
-    pub fn account(&self, usage: &vcore_llm::UsageStats) {
+    pub fn account(&self, id: &str, model: &str, usage: Option<&vcore_llm::UsageStats>) {
+        self.meter.lock().unwrap().record(&self.rates,id,model,usage);
+        let Some(usage)=usage else {return};
         self.tokens.fetch_add(
             usage.input_tokens.saturating_add(usage.output_tokens),
             Ordering::Relaxed,
@@ -86,7 +96,7 @@ impl RunPolicy {
     }
 
     pub fn counters(&self) -> Value {
-        serde_json::json!({"calls": self.calls.load(Ordering::Relaxed),
+        serde_json::json!({"cost":self.meter.lock().unwrap().snapshot(),"calls": self.calls.load(Ordering::Relaxed),
             "tokens": self.tokens.load(Ordering::Relaxed),
             "seconds": self.started.elapsed().as_secs()})
     }

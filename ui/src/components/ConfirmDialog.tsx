@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
+import { useDialogKeyboardNav } from './use-dialog-keyboard-nav';
 import { Loader2 } from 'lucide-react';
 
 interface Props {
@@ -30,10 +31,19 @@ export function ConfirmDialog({
 }: Props) {
   const [busy, setBusy] = useState(false);
   const backdrop = useBackdropDismiss(() => { if (!busy) onNo(); });
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // Windows-style dialog keys: arrow keys cycle Cancel/Confirm, Enter/Space
+  // activates the focused button, and the primary action starts focused.
+  useDialogKeyboardNav([cancelRef, confirmRef], { active: true, initialFocusDelay: 120 });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onNo();
+      if (e.key === 'Escape' && !busy) {
+        e.preventDefault();
+        onNo();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -71,6 +81,7 @@ export function ConfirmDialog({
         </div>
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
+            ref={cancelRef}
             type="button"
             disabled={busy}
             onClick={onNo}
@@ -80,6 +91,7 @@ export function ConfirmDialog({
             {cancelText}
           </button>
           <button
+            ref={confirmRef}
             type="button"
             disabled={busy}
             onClick={() => void run()}

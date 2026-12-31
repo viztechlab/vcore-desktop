@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, CornerDownLeft, FileCode2, Loader2, X } from 'lucide-react';
 import { vcoreApi } from '../lib/api';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
 import { useCommittedRef } from '../lib/use-committed-ref';
+import { useDialogKeyboardNav } from './use-dialog-keyboard-nav';
 
 interface ConfirmUndoDialogProps {
   threadId?: string | null;
@@ -27,6 +28,12 @@ export function ConfirmUndoDialog({
   const [loading, setLoading] = useState(Boolean(threadId));
   const [changedFiles, setChangedFiles] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // Arrow keys move between Cancel/Confirm; Enter/Space activates the focused
+  // button. Enter still confirms when nothing has focus yet.
+  useDialogKeyboardNav([cancelRef, confirmRef], { active: true, initialFocusDelay: 120 });
 
   const backdrop = useBackdropDismiss(() => {
     if (!busy) onClose();
@@ -70,21 +77,17 @@ export function ConfirmUndoDialog({
     }
   };
 
-  const handleConfirmRef = useCommittedRef(handleConfirm);
   const onCloseRef = useCommittedRef(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
         e.preventDefault();
         onCloseRef.current();
-      } else if (e.key === 'Enter' && !busy) {
-        e.preventDefault();
-        void handleConfirmRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [busy, handleConfirmRef, onCloseRef]);
+  }, [busy, onCloseRef]);
 
   const willRevertFiles = revertFiles && changedFiles.length > 0;
 
@@ -195,6 +198,7 @@ export function ConfirmUndoDialog({
         {/* Actions */}
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
+            ref={cancelRef}
             type="button"
             disabled={busy}
             onClick={onClose}
@@ -204,6 +208,7 @@ export function ConfirmUndoDialog({
             Cancel
           </button>
           <button
+            ref={confirmRef}
             type="button"
             disabled={busy}
             onClick={() => void handleConfirm()}

@@ -1,3 +1,4 @@
+import { AgentLab, money, type Lab } from './AgentLab';
 import { compareModels, reviewRun, type RunTrace as Trace } from '../lib/run-review';
 import { useRef, useState } from 'react';
 import type { MessageDto } from '../lib/api';
@@ -19,6 +20,7 @@ export interface Controls {
   review: () => void;
   refresh: () => Promise<void>;
   running: boolean;
+  lab?: Lab;
   worktree?: () => Promise<void>;
   activity: { id: string; title: string; waiting: boolean }[];
   open: (id: string) => void;
@@ -34,6 +36,7 @@ export function RunControls({
   review,
   refresh,
   worktree,
+  lab,
   activity,
   open,
 }: Controls & { messages: MessageDto[] }) {
@@ -64,6 +67,10 @@ export function RunControls({
     const id = (message.metadataJson?.harness as Trace | undefined)?.runId;
     if (id) runs.set(id, message);
   }
+  const priced = Array.from(runs.values()).flatMap((m) => {
+    const usd = (m.metadataJson?.harness as Trace)?.usage?.cost?.usd;
+    return usd == null ? [] : [usd];
+  });
   const selected = steps.find((m) => m.id === cursor) ?? latest;
   const index = selected ? steps.indexOf(selected) : -1;
   const field =
@@ -81,6 +88,18 @@ export function RunControls({
           </span>
         )}
       </div>
+      {trace?.usage?.cost && (
+        <details>
+          <summary className="cursor-pointer">Estimated run cost · {money(trace.usage.cost.usd)}</summary>
+          {trace.usage.cost.lines.map((line) => (
+            <div className="my-1 break-all" key={line.id + line.model}>
+              {lab?.models.find((m) => m.id === line.id)?.name ?? line.id} · {line.model} · {line.input} in /{' '}
+              {line.output} out · {money(line.usd)}
+              {!!line.missing && ' · Incomplete usage'}
+            </div>
+          ))}
+        </details>
+      )}
       {trace?.usage && (
         <p className="text-[var(--text-muted)]">
           {trace.usage.calls} calls · {trace.usage.tokens.toLocaleString()} reported tokens · {trace.usage.seconds}
@@ -136,6 +155,7 @@ export function RunControls({
               resumeInference: data.has('resumeInference'),
               autoDiagnostics: data.has('autoDiagnostics'),
             };
+            if (worktree) patch.isolateSubagents = data.has('isolateSubagents');
             for (const [key] of limits) patch[key] = Number(data.get(key)) || null;
             for (const key of ['taskBrief', 'verification']) patch[key] = String(data.get(key)).trim() || null;
             try {
@@ -236,6 +256,15 @@ export function RunControls({
             Eligible local chats only. One read-only response without tools within an hour. May use additional
             tokens.
           </p>
+          {worktree && (
+            <label className="block">
+              <input type="checkbox" name="isolateSubagents" defaultChecked={settings.isolateSubagents === true} />{' '}
+              Isolate writable subagents
+              <span className="block text-[var(--text-muted)]">
+                Each starts at committed HEAD. Shell commands are not sandboxed.
+              </span>
+            </label>
+          )}
           <label className="block">
             <input type="checkbox" name="autoDiagnostics" defaultChecked={settings.autoDiagnostics === true} />{' '}
             Check local JS and TS after edits
@@ -254,6 +283,9 @@ export function RunControls({
           <p role="status">{status}</p>
         </form>
       </details>
+      {lab && (
+        <AgentLab lab={lab} settings={settings} save={save} local={!!worktree} running={running} review={review} />
+      )}
       <details
         onToggle={(event) => {
           if (event.currentTarget.open) void refresh();
@@ -398,6 +430,12 @@ export function RunControls({
           <p className="mt-2 text-[var(--text-muted)]">
             Last recorded totals in the loaded conversation. Select a run to inspect its final recorded step.
           </p>
+          {priced.length > 0 && (
+            <p className="my-2 font-medium">
+              Estimated cost · {money(priced.reduce((a, b) => a + b, 0))} across {priced.length} of {runs.size}{' '}
+              runs
+            </p>
+          )}
           {compareModels(Array.from(runs.values())).map(([model, score]) => (
             <div key={model} className="my-2 rounded-md bg-[var(--bg)] p-2">
               <div className="break-all font-medium">
@@ -435,7 +473,7 @@ export function RunControls({
                 </span>
                 <span className="text-[var(--text-muted)]">
                   {info.step} steps · {info.usage?.calls} calls · {info.usage?.tokens} tokens ·{' '}
-                  {info.usage?.seconds}s
+                  {info.usage?.seconds}s · {money(info.usage?.cost?.usd)}
                 </span>
                 <span className="block">
                   {info.stop ?? (info.verified ? 'Check passed' : info.verification ? 'Unverified' : m.status)}

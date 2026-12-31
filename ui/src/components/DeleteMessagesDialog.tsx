@@ -1,8 +1,9 @@
 import { useClock } from '../lib/use-clock';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Trash2, Users, X } from 'lucide-react';
 import type { MessageDto } from '../lib/api';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
+import { useDialogKeyboardNav } from './use-dialog-keyboard-nav';
 
 const DELETE_EVERYONE_WINDOW_MS = 60 * 60 * 60 * 1000;
 
@@ -29,6 +30,17 @@ export function DeleteMessagesDialog({
 }: DeleteMessagesDialogProps) {
   const [busyScope, setBusyScope] = useState<'me' | 'everyone' | null>(null);
   const busy = busyScope !== null;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const deleteMeRef = useRef<HTMLButtonElement>(null);
+  const deleteEveryoneRef = useRef<HTMLButtonElement>(null);
+
+  // Arrow keys move between the dialog actions, Enter/Space activate the
+  // focused one. The last button (Cancel in shared chats, Delete in private
+  // chats) is focused first, matching the shared hook default.
+  useDialogKeyboardNav(
+    isShared ? [deleteEveryoneRef, deleteMeRef, cancelRef] : [cancelRef, deleteMeRef],
+    { active: true, initialFocusDelay: 120 },
+  );
 
   const backdrop = useBackdropDismiss(() => {
     if (!busy) onClose();
@@ -123,6 +135,7 @@ export function DeleteMessagesDialog({
           <div className="flex flex-col gap-2 pt-1">
             {canDeleteForEveryone && (
               <button
+                ref={deleteEveryoneRef}
                 type="button"
                 disabled={busy}
                 onClick={() => void run('everyone')}
@@ -138,6 +151,7 @@ export function DeleteMessagesDialog({
               </button>
             )}
             <button
+              ref={deleteMeRef}
               type="button"
               disabled={busy}
               onClick={() => void run('me')}
@@ -156,6 +170,7 @@ export function DeleteMessagesDialog({
               <span>Delete for me</span>
             </button>
             <button
+              ref={cancelRef}
               type="button"
               disabled={busy}
               onClick={onClose}
@@ -168,6 +183,7 @@ export function DeleteMessagesDialog({
         ) : (
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
+              ref={cancelRef}
               type="button"
               disabled={busy}
               onClick={onClose}
@@ -177,6 +193,7 @@ export function DeleteMessagesDialog({
               Cancel
             </button>
             <button
+              ref={deleteMeRef}
               type="button"
               disabled={busy}
               onClick={() => void run('me')}

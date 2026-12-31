@@ -5,6 +5,7 @@ use tokio::process::Command;
 use vcore_core::path_guard::resolve_contained_path;
 
 pub mod binding;
+pub mod isolation;
 pub use binding::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

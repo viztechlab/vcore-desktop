@@ -42,6 +42,33 @@ try {
     createRoot(document.querySelector('#root')).render(
       createElement(RunControls, {
         settings: { alwaysAllowedTools: ['edit'] },
+        lab: {
+          models: ['alpha', 'beta'].map((id) => ({
+            id,
+            name: id,
+            modelId: id + '-model',
+            providerType: 'openai',
+          })),
+          list: async () => [{ id: 'a', description: 'First change', base: 'abcdef12', path: 'tmp/a' }],
+          merge: async (ids, digest) => {
+            window.calls.push([ids, digest || 'preview']);
+            return { applied: !!digest, digest: 'hash', patch: '+added', files: ['test.txt'] };
+          },
+          benchmark: async (ids, prompt, expected) => {
+            window.calls.push([ids, prompt, expected]);
+            return [
+              {
+                id: 'alpha',
+                name: 'alpha',
+                model: 'alpha-model',
+                durationMs: 10,
+                usd: 0.0001,
+                matched: true,
+                answer: 'yes',
+              },
+            ];
+          },
+        },
         refresh: async () => {},
         fork: (id) => window.calls.push('fork ' + id),
         review: () => window.calls.push('review'),
@@ -52,7 +79,14 @@ try {
           senderType: 'assistant',
           status: step === 2 ? 'failed' : 'sent',
           content: 'Recorded ' + step,
-          metadataJson: { harness: { runId: 'run', step, instructions: ['AGENTS.md'] } },
+          metadataJson: {
+            harness: {
+              runId: 'run',
+              step,
+              instructions: ['AGENTS.md'],
+              usage: { calls: step, tokens: 20, seconds: 1, cost: { usd: step * 0.01, lines: [] } },
+            },
+          },
         })),
         save: async (value) => window.calls.push(value),
         resume: () => window.calls.push('resume'),
@@ -64,6 +98,7 @@ try {
   page.setDefaultTimeout(5000);
   const click = (text) => page.getByText(text, { exact: true }).click();
   await click('Run settings');
+  await page.locator('[name="isolateSubagents"]').check();
   await page.locator('[name="steps"]').fill('3');
   await page.locator('[name="rules"]').fill('invalid');
   await click('Save settings');
@@ -108,6 +143,37 @@ try {
   await click('Revoke');
   await page.getByText('Revoked approval for edit.').waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { revokeTool: 'edit' });
+  assert.equal(calls[0].isolateSubagents, true);
+  await click('Compare runs · 1');
+  await page.getByText('Estimated cost · $0.020000 across 1 of 1 runs').waitFor();
+  await click('Review subagents');
+  await page.getByText('First change').click();
+  await click('Preview merge');
+  await page.getByText('+added', { exact: true }).waitFor();
+  await click('Apply reviewed changes');
+  await page.getByText(/Applied .*test.txt/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.slice(-2)), [
+    [['a'], 'preview'],
+    [['a'], 'hash'],
+  ]);
+  await click('Model rates');
+  await page.locator('[name="alpha-input"]').fill('0');
+  await page.locator('[name="alpha-output"]').fill('2');
+  await click('Save rates');
+  await page.getByText('Model rates saved.').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    modelRates: { alpha: { model: 'alpha-model', input: 0, output: 2 } },
+  });
+  await click('Model benchmark');
+  await page.getByRole('checkbox', { name: 'alpha · alpha-model' }).check();
+  await page.getByRole('checkbox', { name: 'beta · beta-model' }).check();
+  await page.getByLabel('Benchmark prompt').fill('Say yes');
+  await page.getByLabel('Expected text').fill('yes');
+  await click('Run benchmark');
+  await page.getByText('Match', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), [['alpha', 'beta'], 'Say yes', 'yes']);
+  await page.getByLabel('Benchmark prompt').fill('Changed');
+  await page.getByText('Match', { exact: true }).waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   console.log('Run controls passed.');
 } finally {
