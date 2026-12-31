@@ -2,6 +2,15 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "setup: all dev dependencies",
+      "detail": "One-shot setup: checks Node 24.10+, ensures Rust + MinGW, runs npm ci in ui, stages the bundled OpenCode CLI, and checks optional NSIS (scripts/setup-dev.ps1)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -NoProfile -File scripts/setup-dev.ps1",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "panel": "shared", "reveal": "always" }
+    },
+    {
       "label": "setup: rust toolchain",
       "detail": "Verify/install Rust + MinGW-w64 (scripts/setup-rust.ps1)",
       "type": "shell",

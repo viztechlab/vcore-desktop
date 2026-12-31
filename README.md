@@ -80,16 +80,15 @@ VCORE DESKTOP/
 ## Quick start
 
 ```powershell
-# 1. One-time: Rust + MinGW toolchain
-powershell -ExecutionPolicy Bypass -File scripts\setup-rust.ps1
+# 1. One-time: all development dependencies
+#    Checks Node.js 24.10+ (installs LTS via winget when missing), ensures Rust + MinGW,
+#    runs `npm ci` in ui/, stages the bundled OpenCode CLI, and reports optional NSIS.
+powershell -ExecutionPolicy Bypass -File scripts\setup-dev.ps1
 
-# 2. UI dependencies
-cd ui && npm install && cd ..
-
-# 3a. Desktop dev (Vite on :5173 + Tauri window with HMR)
+# 2a. Desktop dev (Vite on :5173 + Tauri window with HMR)
 powershell -ExecutionPolicy Bypass -File scripts\dev-quick.ps1 -Target desktop
 
-# 3b. Browser dev (Vite on :5173 + vcore-server on :8788, open http://localhost:5173)
+# 2b. Browser dev (Vite on :5173 + vcore-server on :8788, open http://localhost:5173)
 powershell -ExecutionPolicy Bypass -File scripts\dev-quick.ps1 -Target browser
 ```
 

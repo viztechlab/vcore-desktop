@@ -43,7 +43,7 @@ impl DbPool {
             .connect_with(opts)
             .await?;
 
-        let migrator = sqlx::migrate!("./migrations");
+        let migrator = desktop_migrator();
         repair_legacy_migration_checksums(&pool, &migrator).await?;
         migrator.run(&pool).await?;
         seed::ensure_defaults(&pool).await?;
@@ -55,6 +55,24 @@ impl DbPool {
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
+}
+
+// Some Windows worktrees retained CRLF (mixed endings in 27) despite eol=lf.
+// Keep local builds compatible with release builds without touching applied files.
+fn desktop_migrator() -> sqlx::migrate::Migrator {
+    let mut migrator = sqlx::migrate!("./migrations");
+    for m in migrator.migrations.to_mut() {
+        if matches!(m.version, 25 | 26 | 27 | 29 | 39 | 40) && m.sql.contains("\r\n") {
+            *m = sqlx::migrate::Migration::new(
+                m.version,
+                m.description.clone(),
+                m.migration_type,
+                m.sql.replace("\r\n", "\n").into(),
+                m.no_tx,
+            );
+        }
+    }
+    migrator
 }
 
 /// Known legacy SHA-384 checksums for applied migrations whose comments/line
@@ -72,6 +90,30 @@ const LEGACY_MIGRATION_CHECKSUMS: &[(i64, &str)] = &[
     (
         7,
         "28508d999c431587728389d841802958c8d4d30875d47b5711c46f21b56f803ae777b9f99de98e0f76813017c4a4597e",
+    ),
+    (
+        25,
+        "a8fc43d6a453fef9722d6101cf9f374067049ad5106d107a973768f6cab7bdcaa931ce5acffb533a7b8139c9b6cc5287",
+    ),
+    (
+        26,
+        "eb00430fde97be8e6524c4a473ccd2a032e68bf6c5833fa7f7e726745b54cfd83cce4086edab1b1d829064b90498dd98",
+    ),
+    (
+        27,
+        "c138686af11345e56def7c21abf180beddc633d4f91b30a551679119edbd72c2c1ea6bcb20579bd8418f9376bfcfeef6",
+    ),
+    (
+        29,
+        "8919354457d7efedf0aa4944a123968fb99a929db0a791b5a1fd650cbbf74691fe77dc917acdc1ec7dd8ae98505813f4",
+    ),
+    (
+        39,
+        "3561c048958fcc921620c1b7d077690dbdcd0829111f4e0b7c665cc4e07b53b361563c27280b310cf00b13ea9cf43441",
+    ),
+    (
+        40,
+        "7e695b0f0c6d3e578acb76097404c1e03a2935358cadafec1ecf0c83fd3d69bc26c4d438a700343088924051b36b4c37",
     ),
     (
         41,
@@ -101,7 +143,7 @@ async fn repair_legacy_migration_checksums(
         };
         sqlx::query(
             "UPDATE _sqlx_migrations SET checksum = ? \
-             WHERE version = ? AND lower(hex(checksum)) = ?",
+             WHERE version = ? AND success = 1 AND lower(hex(checksum)) = ?",
         )
         .bind(migration.checksum.to_vec())
         .bind(version)
@@ -242,34 +284,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repairs_legacy_init_migration_checksum() {
-        let path = std::env::temp_dir().join(format!(
-            "vcore-db-migration-repair-{}.db",
-            vcore_core::new_uuid_v7()
-        ));
-        let db = DbPool::open(&path).await.expect("open db");
-        sqlx::query(&format!(
-            "UPDATE _sqlx_migrations SET checksum = X'{}' WHERE version = 1",
-            LEGACY_MIGRATION_1_CHECKSUM
-        ))
-        .execute(db.pool())
-        .await
-        .expect("restore legacy checksum");
-        drop(db);
-
-        let reopened = DbPool::open(&path)
+    async fn repairs_known_legacy_checksums_only() {
+        let db = DbPool::open_in_memory().await.unwrap();
+        let migrator = desktop_migrator();
+        for &(version, legacy) in LEGACY_MIGRATION_CHECKSUMS {
+            let current = migrator.iter().find(|m| m.version == version).unwrap();
+            assert!(!current.sql.contains("\r\n"));
+            sqlx::query(&format!(
+                "UPDATE _sqlx_migrations SET checksum = X'{legacy}' WHERE version = ?"
+            ))
+            .bind(version)
+            .execute(db.pool())
             .await
-            .expect("reopen database with legacy migration checksum");
-        let checksum_hex: String = sqlx::query_scalar(
-            "SELECT lower(hex(checksum)) FROM _sqlx_migrations WHERE version = 1",
-        )
-        .fetch_one(reopened.pool())
-        .await
-        .expect("read repaired checksum");
-        assert_ne!(checksum_hex, LEGACY_MIGRATION_1_CHECKSUM);
-        drop(reopened);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(path.with_extension("db-wal"));
-        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+            .unwrap();
+        }
+        repair_legacy_migration_checksums(db.pool(), &migrator).await.unwrap();
+        migrator.run(db.pool()).await.unwrap();
+
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = 25")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        repair_legacy_migration_checksums(db.pool(), &migrator).await.unwrap();
+        assert!(matches!(
+            migrator.run(db.pool()).await,
+            Err(sqlx::migrate::MigrateError::VersionMismatch(25))
+        ));
     }
 }

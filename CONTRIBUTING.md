@@ -10,11 +10,8 @@ Thanks for helping improve the desktop app. This repository is a single Rust wor
 ## Development workflow
 
 ```powershell
-# Toolchain once
-powershell -ExecutionPolicy Bypass -File scripts\setup-rust.ps1
-
-# UI dependencies (Node 24.10+ - the Tauri build bundles node.exe for the artifact runtime)
-cd ui && npm ci && cd ..
+# One-time: Node 24.10+ check/install, Rust + MinGW, UI npm ci, bundled OpenCode CLI
+powershell -ExecutionPolicy Bypass -File scripts\setup-dev.ps1
 
 # Dev (desktop Tauri window with HMR, or browser + standalone server)
 powershell -ExecutionPolicy Bypass -File scripts\dev-quick.ps1 -Target desktop
