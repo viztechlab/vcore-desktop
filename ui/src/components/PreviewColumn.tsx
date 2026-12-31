@@ -1,6 +1,7 @@
 import { useKeyedState } from '../lib/use-keyed-state';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { usePerformance } from '../lib/performance-mode';
+import { useIsMobile } from '../lib/use-viewport';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -90,6 +91,7 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
   const [large, setLarge] = useState(false);
+  const mobile = useIsMobile();
   const [discard, setDiscard] = useState<{ tab: Tab; reload: boolean }>();
   const bar = useRef<HTMLDivElement>(null);
   function open(t: Target) {
@@ -169,7 +171,7 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
   const current = tabs[index]?.target;
   const pane = (
     <aside
-      className={'preview-pane ' + (large ? 'preview-max' : 'border-l')}
+      className={'preview-pane ' + (large ? 'preview-max' : 'border-l') + (mobile ? ' preview-mobile' : '')}
       style={{
         width: '100%',
         display: 'flex',
@@ -317,10 +319,10 @@ export function PreviewColumn({ teamLive, threadId, target, width, onClose, visi
     <CollapsibleWidth
       open={visible}
       width={width}
-      className="flex min-h-0 shrink-0"
+      className={mobile ? 'flex min-h-0 min-w-0 flex-1' : 'flex min-h-0 shrink-0'}
       style={{ background: 'var(--bg)' }}
-      innerClassName="flex h-full shrink-0"
-      fade
+      innerClassName={mobile ? 'flex h-full w-full min-w-0' : 'flex h-full shrink-0'}
+      fade={!mobile}
       retain
     >
       {pane}

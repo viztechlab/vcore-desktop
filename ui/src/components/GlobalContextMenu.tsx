@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ClipboardPaste, Copy, Scissors } from 'lucide-react';
+import { ClipboardPaste, Copy, Scissors, TextSelect } from 'lucide-react';
 
 type Control = HTMLInputElement | HTMLTextAreaElement;
 
@@ -132,6 +132,35 @@ async function pasteInto(m: MenuState) {
   }
 }
 
+function selectAll(m: MenuState) {
+  if (m.control) {
+    const el = m.control;
+    el.focus();
+    try {
+      el.setSelectionRange(0, el.value.length);
+    } catch {
+      el.select();
+    }
+    el.dispatchEvent(new Event('select', { bubbles: true }));
+  } else if (m.contentEditable) {
+    const el = m.contentEditable;
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  } else {
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      const range = document.createRange();
+      range.selectNodeContents(document.body);
+      sel.addRange(range);
+    }
+  }
+}
+
 function MenuButton({
   icon,
   label,
@@ -257,7 +286,8 @@ export function GlobalContextMenu() {
   const showCut = menu.editable && Boolean(menu.selectedText);
   const showCopy = Boolean(menu.selectedText);
   const showPaste = menu.editable;
-  const itemCount = Number(showCut) + Number(showCopy) + Number(showPaste);
+  const showSelectAll = Boolean(menu.control) || Boolean(menu.contentEditable);
+  const itemCount = Number(showCut) + Number(showCopy) + Number(showPaste) + Number(showSelectAll);
   if (!itemCount) return null;
 
   const width = 148;
@@ -311,6 +341,16 @@ export function GlobalContextMenu() {
           label="Paste"
           onClick={() => {
             void pasteInto(menu);
+            setMenu(null);
+          }}
+        />
+      )}
+      {showSelectAll && (
+        <MenuButton
+          icon={<TextSelect size={12} />}
+          label="Select all"
+          onClick={() => {
+            selectAll(menu);
             setMenu(null);
           }}
         />

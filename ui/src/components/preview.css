@@ -8,6 +8,14 @@
   border-left: 1px solid var(--border-muted);
   font-size: 12px;
 }
+.preview-pane.preview-mobile {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+.preview-pane.preview-mobile.preview-max {
+  inset: 0;
+}
 .preview-pane.preview-max {
   position: fixed;
   inset: 42px 0 0;

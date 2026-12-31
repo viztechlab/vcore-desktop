@@ -919,3 +919,10 @@ html[data-visual-saver] .vc-shimmer-text { color: var(--text-muted); background:
 [data-chat-scroll="true"] {
   background-image: var(--chat-wallpaper, none);
 }
+
+@media (max-width: 767px) {
+  html,
+  body {
+    overscroll-behavior-x: none;
+  }
+}

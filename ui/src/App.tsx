@@ -85,6 +85,7 @@ import type {PreviewTarget} from './components/PreviewColumn';
 import { SessionSidebar, type SidebarRoom } from './components/SessionSidebar';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { CollapsibleWidth } from './components/ui/CollapsibleWidth';
+import { MobileSlideDrawer, ResponsiveRightPanel } from './components/ui/MobileSlideDrawer';
 import { PANEL_SPRING_DURATION, Spring, prefersReducedMotion } from './lib/motion';
 import { SessionContextPanel } from './components/SessionContextPanel';
 import type { SettingsSection } from './components/SettingsView';
@@ -111,6 +112,7 @@ import { toast } from './lib/toast';
 import { PilotBar } from './pilot/PilotBar';
 import { pilotWindows } from './lib/pilot-api';
 import { useIsMobile, useMediaQuery } from './lib/use-viewport';
+import { useMobileSwipe } from './lib/use-mobile-swipe';
 import { useBackdropDismiss } from './lib/use-backdrop-dismiss';
 import {
   applyPreferencesToDocument,
@@ -3284,6 +3286,21 @@ export function App() {
   const rightPanelAllowed = viewMode !== 'studio' && viewMode !== 'settings';
   const rightMaximized = rightPanelAllowed && rightOpen && rightExpanded;
 
+  useMobileSwipe({
+    enabled: isMobile,
+    sidebarOpen,
+    rightOpen,
+    rightAllowed: rightPanelAllowed,
+    previewOpen,
+    onOpenSidebar: () => setSidebarOpen(true),
+    onCloseSidebar: () => setSidebarOpen(false),
+    onOpenRight: () => setRightOpen(true),
+    onCloseRight: () => {
+      setRightExpanded(false);
+      setRightOpen(false);
+    },
+  });
+
   // Maximize / restore right panel with one spring driving the layout:
   // main flex-grow 1-m, docked right panel grows from rightWidth to full width,
   // its inner box switches to 100% so content expands with it, sidebar &
@@ -4238,17 +4255,16 @@ export function App() {
         onSave={payload=>onUpdateProject(headerProject.id,payload)}/>}
       {/* Desktop Inline Sidebar vs Mobile Slide-Over Drawer */}
       {isMobile ? (
-        sidebarOpen && (
-          <div
-            className="fixed inset-0 z-[920] flex"
-            style={{ background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(2px)' }}
-            {...mobileSidebarBackdrop}
-          >
-            <div className="h-full max-w-[86vw] shadow-2xl flex" style={{ background: 'var(--bg-sidebar)' }}>
-              {sidebarEl}
-            </div>
-          </div>
-        )
+        <MobileSlideDrawer
+          open={sidebarOpen}
+          side="left"
+          zIndex={920}
+          withBackdrop
+          dataAttr="data-mobile-sidebar"
+          backdropProps={mobileSidebarBackdrop}
+        >
+          {sidebarEl}
+        </MobileSlideDrawer>
       ) : (
         <CollapsibleWidth
           open={sidebarOpen && !rightMaximized}
@@ -4700,7 +4716,16 @@ export function App() {
               onPointerDown={(e) => { draggingRef.current = { target: 'preview', startX: e.clientX, startW: previewWidth }; }}
             />
         )}
-        <div className={isMobile && previewOpen && viewMode !== 'settings' ? 'fixed inset-0 z-[890] flex flex-col' : 'contents'} style={isMobile && previewOpen ? { background: 'var(--bg)' } : undefined}>
+        <div
+          className={
+            isMobile
+              ? previewOpen && viewMode !== 'settings'
+                ? 'fixed inset-0 z-[890] flex flex-col'
+                : 'hidden'
+              : 'contents'
+          }
+          style={isMobile && previewOpen && viewMode !== 'settings' ? { background: 'var(--bg)' } : undefined}
+        >
         {Array.from(
           new Set(
             [...Object.keys(previews), activeThreadId, previewThreadId].filter(
@@ -4741,17 +4766,18 @@ export function App() {
           />
         )}
         {rightPanelAllowed && (
-          <CollapsibleWidth
+          <ResponsiveRightPanel
+            isMobile={isMobile}
             open={rightOpen}
-            width={isMobile ? (typeof window !== 'undefined' ? window.innerWidth : 390) : rightWidth}
-            className={isMobile ? (rightOpen ? 'fixed inset-0 z-[880] flex flex-col' : 'hidden') : 'flex min-h-0 shrink-0'}
+            width={rightWidth}
+            className="flex min-h-0 shrink-0"
             style={{ background: 'var(--bg)' }}
-            innerClassName={isMobile ? 'flex flex-col h-full w-full' : 'flex h-full shrink-0'}
+            innerClassName="flex h-full shrink-0"
             fade={!isMobile}
             wrapRef={rightPanelWrapRef}
             innerRef={rightPanelInnerRef}
           >
-            {isMobile && rightOpen && (
+            {isMobile && (
               <div
                 className="flex items-center gap-1 px-2 py-1.5 border-b shrink-0"
                 style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border)' }}
@@ -5075,7 +5101,7 @@ export function App() {
                 /></Suspense>
               )}
             </aside>
-          </CollapsibleWidth>
+          </ResponsiveRightPanel>
         )}
         </div>
 
