@@ -1,20 +1,61 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
-import { Check, Copy, Download, Globe, Laptop, Loader2, Lock, RefreshCw, Shield, Smartphone, Trash2, Wifi, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Globe,
+  Laptop,
+  Loader2,
+  Lock,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Shield,
+  Smartphone,
+  Trash2,
+  Wifi,
+  X,
+} from 'lucide-react';
 import { getApiBase, req } from '../lib/api';
-import { isTauriDesktop, tauriBridge } from '../lib/tauri';
+import { isTauriDesktop, nativeBrowser, tauriBridge } from '../lib/tauri';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
 import { Combobox } from './ui/Combobox';
 import { Switch } from './ui/Switch';
 
-type TunnelMode = 'lan' | 'cloudflare-quick' | 'cloudflare-token' | 'custom';
+type TunnelMode =
+  | 'lan'
+  | 'cloudflare-quick'
+  | 'cloudflare-login'
+  | 'cloudflare-token'
+  | 'devtunnel'
+  | 'tailscale'
+  | 'ngrok'
+  | 'custom';
 
 interface PairedDeviceDto {
   id: string;
   label: string;
   pairedAt: string;
   lastSeen: string;
+}
+
+interface TunnelLoginSessionDto {
+  provider: string;
+  status: string;
+  authUrl: string | null;
+  deviceCode: string | null;
+  message: string | null;
+  error: string | null;
+}
+
+interface TunnelProvidersDto {
+  cloudflared: { installed: boolean; loggedIn: boolean };
+  devtunnel: { installed: boolean; loggedIn: boolean; account: string | null };
+  tailscale: { installed: boolean; loggedIn: boolean; account: string | null; dnsName: string | null };
+  ngrok: { installed: boolean; hasToken: boolean };
 }
 
 interface PairingStatusDto {
@@ -28,7 +69,17 @@ interface PairingStatusDto {
   customUrl: string;
   cloudflareDomain: string;
   hasCloudflareToken: boolean;
+  cloudflareTunnelName?: string;
+  cloudflareLoginHostname?: string;
+  devtunnelId?: string;
+  devtunnelProvider?: string;
+  hasNgrokToken?: boolean;
+  ngrokDomain?: string;
+  tailscaleMode?: string;
   cloudflaredInstalled: boolean;
+  providers?: TunnelProvidersDto;
+  loginSession?: TunnelLoginSessionDto | null;
+  tunnelActionUrl?: string | null;
   lanIp: string | null;
   lanUrl: string | null;
   tunnelUrl: string | null;
@@ -44,14 +95,23 @@ interface PairingStatusDto {
 const TUNNEL_OPTIONS: Array<{ value: TunnelMode; label: string; sublabel: string }> = [
   { value: 'lan', label: 'Local Wi-Fi / LAN only', sublabel: 'Connect via local IP address (no internet needed)' },
   { value: 'cloudflare-quick', label: 'Cloudflare Quick Tunnel (Free)', sublabel: 'Instant random *.trycloudflare.com HTTPS URL' },
-  { value: 'cloudflare-token', label: 'Cloudflare Named Tunnel (Fixed domain)', sublabel: 'Use your own Zero Trust tunnel token & domain' },
-  { value: 'custom', label: 'Custom / External Tunnel URL', sublabel: 'Tailscale Funnel, ngrok, frp, or reverse proxy' },
+  { value: 'cloudflare-login', label: 'Cloudflare Named Tunnel (Browser Login)', sublabel: 'Sign in with Cloudflare to auto-bind a static custom domain' },
+  { value: 'cloudflare-token', label: 'Cloudflare Named Tunnel (Zero Trust Token)', sublabel: 'Use an existing Zero Trust tunnel token & domain' },
+  { value: 'devtunnel', label: 'Microsoft Dev Tunnels (GitHub / Microsoft)', sublabel: 'Interactive login for a free static *.devtunnels.ms URL' },
+  { value: 'tailscale', label: 'Tailscale Funnel / Serve', sublabel: 'Interactive login for a free static *.ts.net URL' },
+  { value: 'ngrok', label: 'ngrok Tunnel', sublabel: 'Supports free static *.ngrok-free.app domain via authtoken' },
+  { value: 'custom', label: 'Custom / External Tunnel URL', sublabel: 'frp, Bore, Caddy, Nginx, or other reverse proxy' },
+];
+
+const TAILSCALE_MODE_OPTIONS: Array<{ value: string; label: string; sublabel: string }> = [
+  { value: 'funnel', label: 'Tailscale Funnel (Public internet)', sublabel: 'Reachable from any browser with a static *.ts.net HTTPS URL' },
+  { value: 'serve', label: 'Tailscale Serve (Private tailnet)', sublabel: 'Reachable only from devices signed in to your Tailscale network' },
 ];
 
 export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
   const [status, setStatus] = useState<PairingStatusDto | null>(null);
   const [busy, setBusy] = useState(false);
-  const [installingCf, setInstallingCf] = useState(false);
+  const [installingTool, setInstallingTool] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pairModalOpen, setPairModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -63,19 +123,44 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
   const [customUrlDraft, setCustomUrlDraft] = useState('');
   const [cfDomainDraft, setCfDomainDraft] = useState('');
   const [cfTokenDraft, setCfTokenDraft] = useState('');
+  const [cfLoginHostnameDraft, setCfLoginHostnameDraft] = useState('');
+  const [cfTunnelNameDraft, setCfTunnelNameDraft] = useState('vcore-cowork');
+  const [ngrokTokenDraft, setNgrokTokenDraft] = useState('');
+  const [ngrokDomainDraft, setNgrokDomainDraft] = useState('');
+  const openedAuthUrlRef = useRef<string | null>(null);
+  const draftsHydratedRef = useRef(false);
 
   const inTauri = isTauriDesktop();
   const closeModal = useCallback(() => setPairModalOpen(false), []);
   const modalBackdrop = useBackdropDismiss(closeModal);
+
+  const openExternalUrl = useCallback(
+    (url: string) => {
+      if (inTauri) {
+        void nativeBrowser.openExternal(url).catch(() => {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        });
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [inTauri],
+  );
 
   const load = useCallback(async () => {
     if (!serverOnline) return;
     try {
       const data = await req<PairingStatusDto>('/api/pairing/status');
       setStatus(data);
-      setPortDraft(String(data.port || 8792));
-      setCustomUrlDraft(data.customUrl || '');
-      setCfDomainDraft(data.cloudflareDomain || '');
+      if (!draftsHydratedRef.current) {
+        draftsHydratedRef.current = true;
+        setPortDraft(String(data.port || 8792));
+        setCustomUrlDraft(data.customUrl || '');
+        setCfDomainDraft(data.cloudflareDomain || '');
+        setCfLoginHostnameDraft(data.cloudflareLoginHostname || '');
+        setCfTunnelNameDraft(data.cloudflareTunnelName || 'vcore-cowork');
+        setNgrokDomainDraft(data.ngrokDomain || '');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -96,13 +181,29 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
       .catch(() => {});
   }, [inTauri]);
 
-  // Poll while Cloudflare Quick Tunnel is booting so the random URL appears live.
+  const loginActive =
+    status?.loginSession?.status === 'starting' || status?.loginSession?.status === 'waiting';
+
+  // Auto-open the browser once when an interactive login URL arrives.
+  useEffect(() => {
+    const url = status?.loginSession?.authUrl;
+    if (!loginActive || !url) {
+      if (!loginActive) openedAuthUrlRef.current = null;
+      return;
+    }
+    if (openedAuthUrlRef.current !== url) {
+      openedAuthUrlRef.current = url;
+      openExternalUrl(url);
+    }
+  }, [loginActive, status?.loginSession?.authUrl, openExternalUrl]);
+
+  // Poll while a tunnel is booting or an interactive login flow is waiting for browser approval.
   useEffect(() => {
     if (!serverOnline) return;
-    if (!pairModalOpen && status?.tunnelStatus !== 'starting') return;
-    const t = window.setInterval(() => void load(), 2000);
+    if (!pairModalOpen && status?.tunnelStatus !== 'starting' && !loginActive) return;
+    const t = window.setInterval(() => void load(), loginActive ? 1500 : 2000);
     return () => window.clearInterval(t);
-  }, [serverOnline, pairModalOpen, status?.tunnelStatus, load]);
+  }, [serverOnline, pairModalOpen, status?.tunnelStatus, loginActive, load]);
 
   useEffect(() => {
     if (!pairModalOpen) return;
@@ -146,18 +247,78 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
     };
   }, [pairModalOpen, activeQrUrl]);
 
-  async function installCloudflared() {
-    setInstallingCf(true);
+  async function installTool(tool: 'cloudflared' | 'devtunnel' | 'ngrok') {
+    setInstallingTool(tool);
     setError(null);
     try {
-      const next = await req<PairingStatusDto>('/api/pairing/install-cloudflared', {
+      const next = await req<PairingStatusDto>('/api/pairing/install-tool', {
         method: 'POST',
+        body: JSON.stringify({ tool }),
       });
       setStatus(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setInstallingCf(false);
+      setInstallingTool(null);
+    }
+  }
+
+  async function startLogin(provider: 'cloudflare' | 'devtunnel-github' | 'devtunnel-microsoft' | 'tailscale') {
+    setBusy(true);
+    setError(null);
+    openedAuthUrlRef.current = null;
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/login/start', {
+        method: 'POST',
+        body: JSON.stringify({ provider }),
+      });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelLogin() {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/login/cancel', { method: 'POST' });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logoutProvider(provider: 'cloudflare' | 'devtunnel' | 'ngrok') {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/logout', {
+        method: 'POST',
+        body: JSON.stringify({ provider }),
+      });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshProviders() {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await req<PairingStatusDto>('/api/pairing/refresh-providers', { method: 'POST' });
+      setStatus(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -345,7 +506,7 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
           <div>
             <div className="font-semibold text-[13px]">Connection &amp; Tunnel</div>
             <div style={{ color: 'var(--text-muted)' }}>
-              Choose Local LAN only, free Cloudflare Quick Tunnel, or a fixed domain tunnel.
+              Choose Local LAN, Cloudflare, Microsoft Dev Tunnels, Tailscale, ngrok, or a custom URL.
             </div>
           </div>
           {enabled && (
@@ -360,7 +521,7 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
               {status?.tunnelError
                 ? 'Tunnel error'
                 : status?.tunnelStatus === 'starting'
-                  ? 'Starting tunnel…'
+                  ? 'Starting tunnel...'
                   : status?.tunnelUrl
                     ? 'Tunnel online'
                     : 'LAN active'}
@@ -403,24 +564,501 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
           </div>
         </div>
 
-        {(mode === 'cloudflare-quick' || mode === 'cloudflare-token') && !status?.cloudflaredInstalled && (
-          <div
-            className="p-3 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-            style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
-          >
-            <div style={{ color: 'var(--text-muted)' }}>
-              <strong style={{ color: 'var(--text)' }}>cloudflared</strong> is required for Cloudflare Tunnels. Download and install it directly inside VCORE Cowork (no restart needed).
-            </div>
-            <button
-              type="button"
-              disabled={installingCf || busy}
-              onClick={() => void installCloudflared()}
-              className="h-7 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-              style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+        {(mode === 'cloudflare-quick' || mode === 'cloudflare-login' || mode === 'cloudflare-token') &&
+          !status?.cloudflaredInstalled && (
+            <div
+              className="p-3 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
             >
-              {installingCf ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-              {installingCf ? 'Installing…' : 'Install cloudflared'}
-            </button>
+              <div style={{ color: 'var(--text-muted)' }}>
+                <strong style={{ color: 'var(--text)' }}>cloudflared</strong> is required for Cloudflare Tunnels. Download and install it directly inside VCORE Cowork (no restart needed).
+              </div>
+              <button
+                type="button"
+                disabled={installingTool !== null || busy}
+                onClick={() => void installTool('cloudflared')}
+                className="h-7 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+              >
+                {installingTool === 'cloudflared' ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Download size={12} />
+                )}
+                {installingTool === 'cloudflared' ? 'Installing...' : 'Install cloudflared'}
+              </button>
+            </div>
+          )}
+
+        {/* Interactive browser sign-in banner */}
+        {status?.loginSession &&
+          (status.loginSession.status === 'starting' ||
+            status.loginSession.status === 'waiting' ||
+            status.loginSession.status === 'error') && (
+            <div
+              className="p-3 rounded-lg border space-y-2.5 text-[11px]"
+              style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-medium" style={{ color: 'var(--text)' }}>
+                  {loginActive ? (
+                    <Loader2 size={13} className="animate-spin shrink-0" />
+                  ) : (
+                    <Shield size={13} style={{ color: 'var(--error)' }} />
+                  )}
+                  <span>
+                    {status.loginSession.error
+                      ? status.loginSession.error
+                      : status.loginSession.message || 'Waiting for browser authorization...'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void cancelLogin()}
+                  className="h-6 px-2 rounded border text-[10.5px] hover:bg-[var(--bg-hover)] shrink-0"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                >
+                  {loginActive ? 'Cancel' : 'Dismiss'}
+                </button>
+              </div>
+              {status.loginSession.deviceCode && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span style={{ color: 'var(--text-muted)' }}>Device code:</span>
+                  <code
+                    className="px-2.5 py-1 rounded border font-mono text-[13px] font-semibold tracking-wider select-all"
+                    style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-subtle)' }}
+                  >
+                    {status.loginSession.deviceCode}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => copy('device-code', status.loginSession!.deviceCode!)}
+                    className="h-7 px-2 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    {copiedKey === 'device-code' ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedKey === 'device-code' ? 'Copied' : 'Copy code'}
+                  </button>
+                </div>
+              )}
+              {status.loginSession.authUrl && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openExternalUrl(status.loginSession!.authUrl!)}
+                    className="h-7 px-3 rounded-lg font-medium inline-flex items-center gap-1.5"
+                    style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                  >
+                    <ExternalLink size={12} /> Open Login Page
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copy('auth-url', status.loginSession!.authUrl!)}
+                    className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    {copiedKey === 'auth-url' ? <Check size={11} /> : <Copy size={11} />}
+                    Copy URL
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+        {mode === 'cloudflare-login' && status?.cloudflaredInstalled && (
+          <div className="space-y-3">
+            <div
+              className="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+              style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+            >
+              <div style={{ color: 'var(--text-muted)' }}>
+                {status.providers?.cloudflared.loggedIn ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--success)' }}>
+                    <Check size={13} /> Signed in to Cloudflare (origin certificate saved)
+                  </span>
+                ) : (
+                  <span>Sign in with your Cloudflare account in the browser to create and route a static domain automatically.</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {status.providers?.cloudflared.loggedIn ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy || loginActive}
+                      onClick={() => void startLogin('cloudflare')}
+                      className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <LogIn size={11} /> Switch account
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void logoutProvider('cloudflare')}
+                      className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                      style={{ borderColor: 'var(--border)', color: 'var(--error)' }}
+                    >
+                      <LogOut size={11} /> Sign out
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || loginActive}
+                    onClick={() => void startLogin('cloudflare')}
+                    className="h-7 px-3 rounded-lg font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                    style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                  >
+                    <LogIn size={12} /> Sign in with Cloudflare
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Static hostname (in your Cloudflare zone)
+                </label>
+                <input
+                  value={cfLoginHostnameDraft}
+                  onChange={(e) => setCfLoginHostnameDraft(e.target.value)}
+                  placeholder="cowork.yourdomain.com"
+                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
+                  style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Tunnel name
+                </label>
+                <input
+                  value={cfTunnelNameDraft}
+                  onChange={(e) => setCfTunnelNameDraft(e.target.value)}
+                  placeholder="vcore-cowork"
+                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none font-mono"
+                  style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+                />
+              </div>
+              <div className="sm:col-span-2 flex justify-end">
+                <button
+                  type="button"
+                  disabled={busy || !status.providers?.cloudflared.loggedIn}
+                  onClick={() =>
+                    void saveConfig({
+                      enabled: true,
+                      cloudflareLoginHostname: cfLoginHostnameDraft,
+                      cloudflareTunnelName: cfTunnelNameDraft,
+                    })
+                  }
+                  className="h-7 px-3 rounded-lg text-[11px] font-medium disabled:opacity-40"
+                  style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                >
+                  Save &amp; Connect Static Tunnel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mode === 'devtunnel' && (
+          <div className="space-y-2.5">
+            {!status?.providers?.devtunnel.installed ? (
+              <div
+                className="p-3 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+              >
+                <div style={{ color: 'var(--text-muted)' }}>
+                  <strong style={{ color: 'var(--text)' }}>devtunnel</strong> (Microsoft Dev Tunnels) gives you a free persistent static HTTPS URL using a GitHub or Microsoft login - no custom domain needed.
+                </div>
+                <button
+                  type="button"
+                  disabled={installingTool !== null || busy}
+                  onClick={() => void installTool('devtunnel')}
+                  className="h-7 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                >
+                  {installingTool === 'devtunnel' ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Download size={12} />
+                  )}
+                  {installingTool === 'devtunnel' ? 'Installing...' : 'Install devtunnel'}
+                </button>
+              </div>
+            ) : (
+              <div
+                className="p-3 rounded-lg border space-y-2.5 text-[11px]"
+                style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div style={{ color: 'var(--text-muted)' }}>
+                    {status.providers.devtunnel.loggedIn ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--success)' }}>
+                        <Check size={13} /> {status.providers.devtunnel.account || 'Signed in to Dev Tunnels'}
+                      </span>
+                    ) : (
+                      <span>Sign in with GitHub or Microsoft to get a free persistent static <code className="font-mono">*.devtunnels.ms</code> URL.</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {status.providers.devtunnel.loggedIn ? (
+                      <>
+                        {status.devtunnelId && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void saveConfig({ devtunnelId: '' })}
+                            className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                            title="Create a brand new persistent tunnel ID"
+                          >
+                            <RefreshCw size={11} /> New URL
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void logoutProvider('devtunnel')}
+                          className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                          style={{ borderColor: 'var(--border)', color: 'var(--error)' }}
+                        >
+                          <LogOut size={11} /> Sign out
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy || loginActive}
+                          onClick={() => void startLogin('devtunnel-github')}
+                          className="h-7 px-3 rounded-lg font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                          style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                        >
+                          <LogIn size={12} /> Sign in with GitHub
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || loginActive}
+                          onClick={() => void startLogin('devtunnel-microsoft')}
+                          className="h-7 px-3 rounded-lg border font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        >
+                          <LogIn size={12} /> Sign in with Microsoft
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {status.devtunnelId && (
+                  <div className="text-[10.5px] font-mono" style={{ color: 'var(--text-dim)' }}>
+                    Persistent tunnel ID: {status.devtunnelId}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode === 'tailscale' && (
+          <div className="space-y-2.5">
+            {!status?.providers?.tailscale.installed ? (
+              <div
+                className="p-3 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+              >
+                <div style={{ color: 'var(--text-muted)' }}>
+                  <strong style={{ color: 'var(--text)' }}>Tailscale</strong> was not detected on this computer. Install Tailscale for a free static <code className="font-mono">*.ts.net</code> URL.
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openExternalUrl('https://tailscale.com/download')}
+                    className="h-7 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5"
+                    style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                  >
+                    <ExternalLink size={12} /> Download Tailscale
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void refreshProviders()}
+                    className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    <RefreshCw size={11} /> Re-check
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div
+                  className="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+                >
+                  <div style={{ color: 'var(--text-muted)' }}>
+                    {status.providers.tailscale.loggedIn ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--success)' }}>
+                        <Check size={13} /> Connected
+                        {status.providers.tailscale.account ? ` (${status.providers.tailscale.account})` : ''}
+                        {status.providers.tailscale.dnsName ? ` - ${status.providers.tailscale.dnsName}` : ''}
+                      </span>
+                    ) : (
+                      <span>Sign in to Tailscale in your browser to activate your static <code className="font-mono">*.ts.net</code> domain.</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!status.providers.tailscale.loggedIn && (
+                      <button
+                        type="button"
+                        disabled={busy || loginActive}
+                        onClick={() => void startLogin('tailscale')}
+                        className="h-7 px-3 rounded-lg font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                        style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                      >
+                        <LogIn size={12} /> Sign in with Tailscale
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void refreshProviders()}
+                      className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <RefreshCw size={11} /> Refresh
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                    Tailscale exposure
+                  </label>
+                  <Combobox
+                    value={status.tailscaleMode || 'funnel'}
+                    options={TAILSCALE_MODE_OPTIONS}
+                    disabled={busy}
+                    onChange={(val) => void saveConfig({ tailscaleMode: val })}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode === 'ngrok' && (
+          <div className="space-y-2.5">
+            {!status?.providers?.ngrok.installed ? (
+              <div
+                className="p-3 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
+              >
+                <div style={{ color: 'var(--text-muted)' }}>
+                  <strong style={{ color: 'var(--text)' }}>ngrok</strong> is required for ngrok tunnels (includes 1 free static <code className="font-mono">*.ngrok-free.app</code> domain per account).
+                </div>
+                <button
+                  type="button"
+                  disabled={installingTool !== null || busy}
+                  onClick={() => void installTool('ngrok')}
+                  className="h-7 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                >
+                  {installingTool === 'ngrok' ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Download size={12} />
+                  )}
+                  {installingTool === 'ngrok' ? 'Installing...' : 'Install ngrok'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div
+                  className="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+                >
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    Sign in to ngrok Dashboard to copy your Authtoken and claim your free static domain.
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl('https://dashboard.ngrok.com/get-started/your-authtoken')}
+                      className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      <ExternalLink size={11} /> Get Authtoken
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl('https://dashboard.ngrok.com/domains')}
+                      className="h-7 px-2.5 rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <ExternalLink size={11} /> Static Domains
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                      ngrok Authtoken {status.hasNgrokToken ? '(saved)' : ''}
+                    </label>
+                    <input
+                      type="password"
+                      value={ngrokTokenDraft}
+                      onChange={(e) => setNgrokTokenDraft(e.target.value)}
+                      placeholder={status.hasNgrokToken ? 'Leave blank to keep saved token' : '2abc...'}
+                      className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none font-mono"
+                      style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Static domain (optional)
+                    </label>
+                    <input
+                      value={ngrokDomainDraft}
+                      onChange={(e) => setNgrokDomainDraft(e.target.value)}
+                      placeholder="your-static-name.ngrok-free.app"
+                      className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
+                      style={{ background: 'var(--input-bg)', borderColor: 'var(--input-border)', color: 'var(--text)' }}
+                    />
+                  </div>
+                  <div className="sm:col-span-2 flex items-center justify-end gap-2">
+                    {status.hasNgrokToken && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void logoutProvider('ngrok')}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                        style={{ borderColor: 'var(--border)', color: 'var(--error)' }}
+                      >
+                        <LogOut size={11} /> Clear token
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void saveConfig({
+                          enabled: true,
+                          ngrokDomain: ngrokDomainDraft,
+                          ...(ngrokTokenDraft.trim() ? { ngrokAuthtoken: ngrokTokenDraft.trim() } : {}),
+                        })
+                      }
+                      className="h-7 px-3 rounded-lg text-[11px] font-medium"
+                      style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+                    >
+                      Save &amp; Connect ngrok
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -595,8 +1233,18 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
         )}
 
         {(error || status?.tunnelError) && (
-          <div className="text-[11px]" style={{ color: 'var(--error)' }} role="alert">
-            {error || status?.tunnelError}
+          <div className="space-y-1.5 text-[11px]" style={{ color: 'var(--error)' }} role="alert">
+            <div>{error || status?.tunnelError}</div>
+            {status?.tunnelActionUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalUrl(status.tunnelActionUrl!)}
+                className="h-7 px-3 rounded-lg font-medium inline-flex items-center gap-1.5"
+                style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
+              >
+                <ExternalLink size={12} /> Open Authorization Link
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -799,7 +1447,7 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
                 )}
                 {status?.tunnelStatus === 'starting' && (
                   <div className="text-[11px] vc-shimmer-text">
-                    Starting Cloudflare Quick Tunnel to get your public HTTPS URL…
+                    Starting tunnel to get your public HTTPS URL...
                   </div>
                 )}
               </div>

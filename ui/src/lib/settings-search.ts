@@ -557,9 +557,9 @@ export const STATIC_SETTINGS_INDEX: SettingSearchEntry[] = [
     id: 'pairing-tunnel',
     section: 'pairing',
     group: 'Connection & Tunnel',
-    title: 'Access mode, Gateway port & Cloudflare Tunnel',
-    description: 'Choose Local LAN, Cloudflare Quick Tunnel, Cloudflare Named Tunnel, or Custom URL (Tailscale/ngrok).',
-    keywords: ['cloudflare', 'cloudflared', 'tunnel', 'lan', 'port', '8792', 'tailscale', 'ngrok', 'custom url', 'domain'],
+    title: 'Access mode, Gateway port & Tunnel providers',
+    description: 'Choose Local LAN, Cloudflare (Quick, Browser Login, or Token), Microsoft Dev Tunnels, Tailscale Funnel/Serve, ngrok, or Custom URL.',
+    keywords: ['cloudflare', 'cloudflared', 'devtunnel', 'microsoft', 'github', 'tunnel', 'lan', 'port', '8792', 'tailscale', 'funnel', 'serve', 'ngrok', 'custom url', 'domain', 'static url', 'login'],
     matchText: 'Connection & Tunnel',
   },
   {
