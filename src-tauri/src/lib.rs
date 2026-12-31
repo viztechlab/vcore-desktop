@@ -107,20 +107,92 @@ fn save_close_to_tray_pref(enabled: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Focus payload carried by a system toast: what the UI should open when the
+/// user clicks it. Serialized into the toast activation arguments (Windows)
+/// and re-emitted into the webview as `vcore:notification-activate`.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationTarget {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    room_id: Option<String>,
+}
+
+/// Bring the main window to the front and tell the UI which thread/room to
+/// open. Shared by the toast click handler and the non-Windows path.
+fn focus_main_window_for(app: &tauri::AppHandle, target: &NotificationTarget) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    if target.thread_id.is_none() && target.room_id.is_none() {
+        return;
+    }
+    let payload = serde_json::to_string(target).unwrap_or_else(|_| "{}".into());
+    // The webview listens for this and navigates (same bridge the pilot bar
+    // uses with `pilot-open-thread`).
+    if let Some(main) = app.get_webview_window("main") {
+        let js = format!(
+            "window.dispatchEvent(new CustomEvent('vcore:notification-activate',{{detail:{payload}}}))"
+        );
+        let _ = main.eval(&js);
+    }
+}
+
 fn send_system_toast(app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
+    send_system_toast_to(app, title, body, None)
+}
+
+fn send_system_toast_to(
+    app: &tauri::AppHandle,
+    title: &str,
+    body: &str,
+    target: Option<NotificationTarget>,
+) -> Result<(), String> {
     let clean_title: String = title.chars().take(100).collect();
     let clean_body: String = body.chars().take(240).collect();
     #[cfg(windows)]
     {
         let app_id = app.config().identifier.clone();
         ensure_notification_identity(&app_id, "VCORE Cowork Desktop");
-        tauri_winrt_notification::Toast::new(&app_id)
+        let handle = app.clone();
+        let target_json = target
+            .as_ref()
+            .and_then(|t| serde_json::to_string(t).ok());
+        let has_target = target_json.is_some();
+        let mut toast = tauri_winrt_notification::Toast::new(&app_id)
             .title(&clean_title)
             .text1(&clean_body)
             .sound(None)
-            .duration(tauri_winrt_notification::Duration::Short)
-            .show()
-            .map_err(|e| format!("{e:?}"))
+            .duration(tauri_winrt_notification::Duration::Short);
+        // Clicking the toast brings the app forward and opens the thread/room
+        // that produced it. Without this handler Windows just dismisses it.
+        toast = toast.on_activated(move |action| {
+            let parsed: Option<NotificationTarget> = action
+                .as_deref()
+                .and_then(|a| serde_json::from_str::<NotificationTarget>(a).ok());
+            let resolved = parsed.or_else(|| {
+                target_json
+                    .as_deref()
+                    .and_then(|a| serde_json::from_str::<NotificationTarget>(a).ok())
+            });
+            if let Some(t) = resolved {
+                focus_main_window_for(&handle, &t);
+            } else if has_target {
+                focus_main_window_for(
+                    &handle,
+                    &NotificationTarget { thread_id: None, room_id: None },
+                );
+            } else if let Some(win) = handle.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            Ok(())
+        });
+        toast.show().map_err(|e| format!("{e:?}"))
     }
     #[cfg(not(windows))]
     {
@@ -130,7 +202,11 @@ fn send_system_toast(app: &tauri::AppHandle, title: &str, body: &str) -> Result<
             .title(clean_title)
             .body(clean_body)
             .show()
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        if let Some(t) = target {
+            focus_main_window_for(app, &t);
+        }
+        Ok(())
     }
 }
 
@@ -335,9 +411,23 @@ mod single_instance {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[tauri::command]
-fn desktop_notification(app: tauri::AppHandle, window: tauri::Window, title:String, body:String)->Result<(),String>{
-    if window.label()!="main"{return Err("Not available here".into());}
-    send_system_toast(&app, &title, &body)
+fn desktop_notification(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    title: String,
+    body: String,
+    thread_id: Option<String>,
+    room_id: Option<String>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Not available here".into());
+    }
+    let target = if thread_id.is_some() || room_id.is_some() {
+        Some(NotificationTarget { thread_id, room_id })
+    } else {
+        None
+    };
+    send_system_toast_to(&app, &title, &body, target)
 }
 
 /// Register the app's own AppUserModelID in HKCU so Windows toast notifications

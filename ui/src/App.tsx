@@ -1839,8 +1839,9 @@ export function App() {
     bgSock.on('settings:changed', applyDesktopPrefEvent);
     const activeRuns=new Set<string>();
     bgSock.on('agent:error',(ev:{payload?:{threadId?:string}})=>{
-       activeRuns.delete(ev.payload?.threadId||'');
-       notifyDesktop('errors','Assistant stopped','Open Cowork to review the error.');
+       const tid = ev.payload?.threadId || '';
+       activeRuns.delete(tid);
+       notifyDesktop('errors','Assistant stopped','Open Cowork to review the error.', tid ? { threadId: tid } : undefined);
     });
     bgSock.on('agent:status', (ev: { payload?: { status?: string; threadId?: string } }) => {
       const tid = ev?.payload?.threadId;
@@ -1848,7 +1849,7 @@ export function App() {
       const status = ev?.payload?.status;
       const running = status === 'running' || status === 'waiting';
       if(running)activeRuns.add(tid);
-      if(status==='idle'&&activeRuns.delete(tid)) notifyDesktop('agents','Assistant finished','Your response is ready.');
+      if(status==='idle'&&activeRuns.delete(tid)) notifyDesktop('agents','Assistant finished','Your response is ready.', { threadId: tid });
       setStreamingThreads((prev) => (prev[tid] === running ? prev : { ...prev, [tid]: running }));
       if (!running) {
         setWaitingThreads((prev) => (prev[tid] ? { ...prev, [tid]: false } : prev));
@@ -1882,8 +1883,13 @@ export function App() {
       });
     });
     bgSock.on('agent:question', (ev: { payload?: PendingQuestionPayload }) => {
-      notifyDesktop('questions','Input needed','An assistant is waiting for your answer.');
       const p = ev?.payload;
+      notifyDesktop(
+        'questions',
+        'Input needed',
+        'An assistant is waiting for your answer.',
+        p?.threadId ? { threadId: p.threadId } : undefined,
+      );
       if (!p?.threadId) return;
       setWaitingThreads((prev) => ({ ...prev, [p.threadId!]: true }));
       setPendingQuestionByThread((prev) => ({ ...prev, [p.threadId!]: p }));
@@ -3024,6 +3030,42 @@ export function App() {
 
   const navigateToRef = useCommittedRef(navigateTo);
   const setStatusErrorRef = useCommittedRef(setStatusError);
+  const openRoomsRef = useCommittedRef(openRooms);
+  const markThreadReadRef = useCommittedRef(markThreadRead);
+  // Toast / browser-notification click → open the thread or room that produced
+  // it. Rust re-emits the activation as `vcore:notification-activate` after
+  // focusing the window; the web fallback dispatches the same event.
+  useEffect(() => {
+    const onActivate = (e: Event) => {
+      const detail = (e as CustomEvent<{ threadId?: string; roomId?: string }>).detail;
+      if (!detail) return;
+      if (detail.threadId) {
+        const id = detail.threadId;
+        // The thread may not be in the list yet (a brand new one), so pull the
+        // fresh list first and only then navigate — same shape as pilot-open.
+        void vcoreApi.listThreads().then((rows) => {
+          if (!rows.some((t) => t.id === id)) return;
+          setThreads(rows);
+          setPendingProjectId(null);
+          setPendingWorkspaceKey(null);
+          markThreadReadRef.current(id);
+          navigateToRef.current('chat', id);
+        }).catch(() => {});
+        return;
+      }
+      if (detail.roomId) {
+        const roomId = detail.roomId;
+        const known = threadsRef.current.find((t) => t.id === roomId);
+        openRoomsRef.current({
+          id: roomId,
+          name: known?.title,
+          team: true,
+        });
+      }
+    };
+    window.addEventListener('vcore:notification-activate', onActivate);
+    return () => window.removeEventListener('vcore:notification-activate', onActivate);
+  }, [threadsRef, openRoomsRef, markThreadReadRef, navigateToRef]);
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__ || !profile?.id) return;
     const key = 'vcore.pilot.visible.' + profile.id;

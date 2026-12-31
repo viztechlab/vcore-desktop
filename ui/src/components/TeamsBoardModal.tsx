@@ -83,7 +83,7 @@ export function useChannels(enabled: boolean, active: string | null, refresh: ()
           cursors[t.id] = t.cursor;
           for (const [id, task, at] of t.tasks || []) {
             if (!notified.has(id) && Date.parse(at) >= start)
-              notifyDesktop('mentions', t.name + ' · Task assigned', task);
+              notifyDesktop('mentions', t.name + ' · Task assigned', task, { roomId: t.id });
             notified.add(id);
           }
           const incoming = t.events.filter((e) => e.incoming);
@@ -99,6 +99,7 @@ export function useChannels(enabled: boolean, active: string | null, refresh: ()
               last.text.toLowerCase().includes('@' + t.me.toLowerCase()) ? 'mentions' : 'teams',
               t.name + ' · ' + last.name,
               last.text,
+              { roomId: t.id },
             );
         }
         setErrors((p) => (JSON.stringify(p) === JSON.stringify(failures) ? p : failures));

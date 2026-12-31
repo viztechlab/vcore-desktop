@@ -71,14 +71,38 @@ function soundForKind(p: NotifPrefs, kind: keyof typeof labels): NotificationSou
   return p.soundAgents;
 }
 
-async function show(title: string, body: string) {
-  if (isTauriDesktop()) return window.__TAURI_INTERNALS__!.invoke('desktop_notification', { title, body });
+async function show(title: string, body: string, target?: NotificationTarget) {
+  if (isTauriDesktop())
+    return window.__TAURI_INTERNALS__!.invoke('desktop_notification', {
+      title,
+      body,
+      threadId: target?.threadId ?? null,
+      roomId: target?.roomId ?? null,
+    });
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted')
     throw new Error('Enable notifications for this app first.');
-  void new Notification(title, { body });
+  const n = new Notification(title, { body });
+  // Browser fallback: same contract as the Tauri toast - clicking focuses the
+  // app and asks it to open the thread/room that produced the notification.
+  n.onclick = () => {
+    window.focus();
+    if (target) window.dispatchEvent(new CustomEvent('vcore:notification-activate', { detail: target }));
+    n.close();
+  };
 }
 
-export function notifyDesktop(kind: keyof typeof labels, title: string, body: string) {
+/** What the notification should open when clicked. */
+export type NotificationTarget = {
+  threadId?: string;
+  roomId?: string;
+};
+
+export function notifyDesktop(
+  kind: keyof typeof labels,
+  title: string,
+  body: string,
+  target?: NotificationTarget,
+) {
   const p = prefs();
   if (!p[kind]) return;
   if (localStorage.getItem('vcore.mail') === '1')
@@ -93,7 +117,7 @@ export function notifyDesktop(kind: keyof typeof labels, title: string, body: st
   if (!p.focused && document.hasFocus()) return;
   if (p.soundEnabled) playNotificationSound(soundForKind(p, kind));
   if (!p.enabled) return;
-  void show(title, p.preview ? body : 'Open VCORE Cowork for details.').catch(() => {});
+  void show(title, p.preview ? body : 'Open VCORE Cowork for details.', target).catch(() => {});
 }
 
 export function NotificationSettings() {
