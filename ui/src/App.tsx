@@ -459,6 +459,7 @@ export function App() {
   const [isStreaming, setIsStreaming] = useKeyedState(activeThreadId, false);
   const [runningTeamSlotByThread, setRunningTeamSlotByThread] = useState<Record<string, string | null>>({});
   const [streamingThreads, setStreamingThreads] = useState<Record<string, boolean>>({});
+  const streamingThreadsRef = useCommittedRef(streamingThreads);
   useRealtimeWork(Object.values(streamingThreads).some(Boolean));
   const [waitingThreads, setWaitingThreads] = useState<Record<string, boolean>>({});
   /** Busy state of the thread on screen - never leak another thread's run. */
@@ -804,7 +805,13 @@ export function App() {
       for (const m of sameThreadPrev) {
         if (fetchedIds.has(m.id)) continue;
         if (m.id.startsWith('u-')) {
-          const alreadyPersisted = fetched.some((f) => f.senderType === 'user' && f.content === m.content);
+          const tempMs = m.createdAt ? Date.parse(m.createdAt) : Number.NaN;
+          const alreadyPersisted = fetched.some((f) => {
+            if (f.senderType !== 'user' || f.content !== m.content) return false;
+            if (!Number.isFinite(tempMs)) return true;
+            const fetchedMs = f.createdAt ? Date.parse(f.createdAt) : Number.NaN;
+            return !Number.isFinite(fetchedMs) || fetchedMs >= tempMs - 5000;
+          });
           if (!alreadyPersisted) {
             merged.push(m);
             addedFromPrev = true;
@@ -1446,15 +1453,22 @@ export function App() {
         setRunningTeamSlotByThread((prev) => (prev[tid] ? { ...prev, [tid]: null } : prev));
         setPreviewRefresh(prev=>({...prev,[tid]:(prev[tid]??0)+1}));
         if (tid === activeThreadId) {
+          const fetchStartedAt = Date.now();
           Promise.all([
             vcoreApi.getThreadContext(activeThreadId).catch(() => null),
             listChatMessages(activeThreadId).catch(() => null),
             vcoreApi.listThreads().catch(() => null),
           ]).then(([ctx, msgs, nextThreads]) => {
+            if (threadRef.current !== tid) return;
             if (ctx) setThreadContext(ctx as ThreadContextInfo);
             if (msgs) {
-              setMessages(msgs);
-              setLiveTools({});
+              // Merge instead of blindly overwriting: a queued or follow-up user turn
+              // may have already appended an optimistic/socket bubble while this
+              // post-run fetch was in flight.
+              setMessages((prev) => mergeFetchedMessages(prev, msgs, tid, fetchStartedAt));
+              if (!streamingThreadsRef.current[tid]) {
+                setLiveTools({});
+              }
             }
             if (nextThreads) setThreads(nextThreads);
           });
@@ -1523,11 +1537,14 @@ export function App() {
       if (tid && tid === activeThreadId && activeThreadId) {
         // The server persisted a "Background process finished" system note; reload
         // the thread so it shows before the wake run streams its reply.
+        const fetchStartedAt = Date.now();
         listChatMessages(activeThreadId)
           .then((msgs) => {
-            if (msgs) {
-              setMessages(msgs);
-              setLiveTools({});
+            if (msgs && threadRef.current === tid) {
+              setMessages((prev) => mergeFetchedMessages(prev, msgs, tid, fetchStartedAt));
+              if (!streamingThreadsRef.current[tid]) {
+                setLiveTools({});
+              }
             }
           })
           .catch(() => {});
@@ -2611,12 +2628,16 @@ export function App() {
       // Re-read persisted rows so a cancelled tool call (marked stopped on the
       // server) replaces its live "running" chip immediately. A second read
       // covers the brief window while the server finalizes the cancelled step.
+      const stopThreadId = activeThreadId;
       const refreshAfterStop = () => {
-        listChatMessages(activeThreadId)
+        const fetchStartedAt = Date.now();
+        listChatMessages(stopThreadId)
           .then((msgs) => {
-            if (msgs) {
-              setMessages(msgs);
-              setLiveTools({});
+            if (msgs && threadRef.current === stopThreadId) {
+              setMessages((prev) => mergeFetchedMessages(prev, msgs, stopThreadId, fetchStartedAt));
+              if (!streamingThreadsRef.current[stopThreadId]) {
+                setLiveTools({});
+              }
             }
           })
           .catch(() => {});
