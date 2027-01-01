@@ -198,11 +198,18 @@ export function MessageAnchorRail({
     const schedule = () => {
       if (!raf) raf = window.requestAnimationFrame(computeActive);
     };
+    const releaseJumpLock = () => {
+      jumpLockUntilRef.current = 0;
+    };
     schedule();
     container.addEventListener('scroll', schedule, { passive: true });
+    container.addEventListener('wheel', releaseJumpLock, { passive: true });
+    container.addEventListener('pointerdown', releaseJumpLock, { passive: true });
     window.addEventListener('resize', schedule);
     return () => {
       container.removeEventListener('scroll', schedule);
+      container.removeEventListener('wheel', releaseJumpLock);
+      container.removeEventListener('pointerdown', releaseJumpLock);
       window.removeEventListener('resize', schedule);
       if (raf) window.cancelAnimationFrame(raf);
     };
@@ -353,7 +360,7 @@ export function MessageAnchorRail({
                 setHover({ kind: 'item', idx: globalIdx, anchorY: r.top + r.height / 2, anchorX: r.right });
               }}
               onClick={() => {
-                jumpLockUntilRef.current = Date.now() + 700;
+                jumpLockUntilRef.current = Date.now() + 950;
                 setActiveIdx(globalIdx);
                 onJump(item.messageId);
                 setHover(null);

@@ -1509,6 +1509,8 @@ export function ChatStage(props: Props) {
   const sliceExtendingRef = useRef<'earlier' | 'newer' | null>(null);
   const jumpScrollUntilRef = useRef(0);
   const jumpSettleTimerRef = useRef<number | null>(null);
+  const jumpConvergeTokenRef = useRef(0);
+  const pendingLiveJumpRef = useRef<{ id: string; align: 'start' | 'center' } | null>(null);
   const [jumpError, setJumpError] = useState(false);
   const [jumpPending, setJumpPending] = useState(false);
   useLayoutEffect(() => {
@@ -2627,6 +2629,12 @@ export function ChatStage(props: Props) {
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     jumpSerial.current++;
+    jumpConvergeTokenRef.current++;
+    pendingLiveJumpRef.current = null;
+    if (jumpSettleTimerRef.current) {
+      window.clearTimeout(jumpSettleTimerRef.current);
+      jumpSettleTimerRef.current = null;
+    }
     setJumpPending(false);
     setSlice(undefined);
     const el = scrollRef.current;
@@ -2834,6 +2842,12 @@ export function ChatStage(props: Props) {
   );
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    // Cancel any pending jump settle loop as soon as the user scrolls manually.
+    if (jumpSettleTimerRef.current) {
+      window.clearTimeout(jumpSettleTimerRef.current);
+      jumpSettleTimerRef.current = null;
+    }
+    jumpConvergeTokenRef.current++;
     const el = scrollRef.current;
     if (!el || Date.now() < jumpScrollUntilRef.current) return;
     if (e.deltaY < 0 && el.scrollTop <= 16) {
@@ -3019,39 +3033,52 @@ export function ChatStage(props: Props) {
 
       const scrollToTarget = (el: HTMLElement) => {
         pinnedRef.current = false;
-        jumpScrollUntilRef.current = Date.now() + 800;
+        const token = ++jumpConvergeTokenRef.current;
+        jumpScrollUntilRef.current = Date.now() + 900;
         if (jumpSettleTimerRef.current) {
           window.clearTimeout(jumpSettleTimerRef.current);
           jumpSettleTimerRef.current = null;
         }
         const { maxScroll, targetTop } = computeTargetTop(el);
-        // If we just swapped into a fresh history slice and already sit at targetTop,
-        // paint a nudged frame first and smooth-scroll on the next rAF (Chromium/WebView2
-        // coalesces two synchronous scrollTo calls in the same frame into zero animation).
-        if (Math.abs(root.scrollTop - targetTop) < 12 && maxScroll > 24) {
+        const distance = Math.abs(root.scrollTop - targetTop);
+        // Non-streaming rows use `content-visibility: auto; contain-intrinsic-size: auto 110px`.
+        // Across long jumps, smooth-scrolling expands un-rendered rows underneath the
+        // animation and stops thousands of pixels short. Snap straight to the target for
+        // long jumps, then iteratively re-align as nearby rows finish laying out.
+        const useSmooth = distance > 24 && distance <= 1200;
+        const converge = (delays: number[], idx: number) => {
+          if (idx >= delays.length) return;
+          jumpSettleTimerRef.current = window.setTimeout(() => {
+            jumpSettleTimerRef.current = null;
+            if (token !== jumpConvergeTokenRef.current || root !== scrollRef.current) return;
+            const settled = findNode();
+            if (!settled) return;
+            const { targetTop: finalTop } = computeTargetTop(settled);
+            if (Math.abs(root.scrollTop - finalTop) > 4) {
+              jumpScrollUntilRef.current = Date.now() + 350;
+              root.scrollTop = finalTop;
+            }
+            converge(delays, idx + 1);
+          }, delays[idx]);
+        };
+
+        if (useSmooth) {
+          root.scrollTo({ top: targetTop, behavior: 'smooth' });
+          converge([360, 120, 180, 240], 0);
+        } else if (distance < 12 && maxScroll > 24) {
+          // If we just swapped into a fresh slice and already sit at targetTop,
+          // paint a nudged frame first so Chromium/WebView2 doesn't swallow the jump.
           const nudge = targetTop >= 96 ? targetTop - 96 : Math.min(maxScroll, targetTop + 96);
           root.scrollTop = nudge;
           requestAnimationFrame(() => {
-            if (root !== scrollRef.current) return;
+            if (token !== jumpConvergeTokenRef.current || root !== scrollRef.current) return;
             root.scrollTo({ top: targetTop, behavior: 'smooth' });
+            converge([360, 120], 0);
           });
         } else {
-          root.scrollTo({ top: targetTop, behavior: 'smooth' });
+          root.scrollTop = targetTop;
+          converge([32, 80, 140, 220, 300], 0);
         }
-        // Virtualized placeholders passed along the way can expand after smooth-scroll
-        // starts, shifting the real element below the initial targetTop. Re-check once
-        // the scroll settles and glide the remaining distance if needed.
-        jumpSettleTimerRef.current = window.setTimeout(() => {
-          jumpSettleTimerRef.current = null;
-          if (root !== scrollRef.current) return;
-          const settled = findNode();
-          if (!settled) return;
-          const { targetTop: finalTop } = computeTargetTop(settled);
-          if (Math.abs(root.scrollTop - finalTop) > 24) {
-            jumpScrollUntilRef.current = Date.now() + 450;
-            root.scrollTo({ top: finalTop, behavior: 'smooth' });
-          }
-        }, 380);
         setHighlightId(messageId);
         if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = window.setTimeout(() => setHighlightId(null), 2400);
@@ -3085,10 +3112,8 @@ export function ChatStage(props: Props) {
     // 1-message tail slice.
     if (browsing && props.messages.some(m => m.id === id)) {
       pinnedRef.current = false;
+      pendingLiveJumpRef.current = { id, align: 'start' };
       setSlice(undefined);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => handleJumpToMessage(id, 'start'));
-      });
       return;
     }
     pinnedRef.current = false;
@@ -3112,6 +3137,15 @@ export function ChatStage(props: Props) {
     const frame = requestAnimationFrame(() => handleJumpToMessage(browsingTarget, 'start'));
     return () => cancelAnimationFrame(frame);
   }, [browsingTarget, browsingJumpNonce, handleJumpToMessage]);
+
+  useLayoutEffect(() => {
+    if (browsing || !pendingLiveJumpRef.current) return;
+    const target = pendingLiveJumpRef.current;
+    pendingLiveJumpRef.current = null;
+    pinnedRef.current = false;
+    const frame = requestAnimationFrame(() => handleJumpToMessage(target.id, target.align));
+    return () => cancelAnimationFrame(frame);
+  }, [browsing, props.messages, handleJumpToMessage]);
 
   const promptNavIdxRef = useRef<number | null>(null);
   useEffect(() => {
