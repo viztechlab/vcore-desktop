@@ -7,15 +7,15 @@ import {
   KeyRound,
   Plug,
   RefreshCw,
-  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { req } from '../lib/api';
 import { Combobox } from './ui/Combobox';
 import { Switch } from './ui/Switch';
+import { WorkspaceFootnote } from './WorkspaceFootnote';
 
 type AuthMode = 'both' | 'oauth' | 'bearer';
-type PermissionMode = 'thread' | 'auto' | 'allow' | 'ask' | 'deny-readonly';
+type ContextTargetMode = 'auto' | 'thread' | 'workspace';
 
 interface McpClientDto {
   id: string;
@@ -26,19 +26,6 @@ interface McpClientDto {
   lastUsed: string;
 }
 
-interface PendingApprovalDto {
-  id: string;
-  clientName: string;
-  toolName: string;
-  argsPreview: string;
-  createdAt: string;
-}
-
-interface ThreadOptionDto {
-  id: string;
-  title: string;
-}
-
 interface McpConnectorStatusDto {
   enabled: boolean;
   authMode: AuthMode;
@@ -46,17 +33,20 @@ interface McpConnectorStatusDto {
   approvalPin: string;
   defaultThreadId: string | null;
   defaultWorkspace: string | null;
-  permissionMode: PermissionMode;
   exposeUpstreamMcp: boolean;
-  alwaysPatterns: string[];
   publicMcpUrl: string | null;
   localMcpUrl: string;
   builtinToolCount: number;
   activeUpstreamCount: number;
   activeSessionCount: number;
   clients: McpClientDto[];
-  pendingApprovals: PendingApprovalDto[];
   threads: ThreadOptionDto[];
+}
+
+interface ThreadOptionDto {
+  id: string;
+  title: string;
+  workspaceKey?: string | null;
 }
 
 const AUTH_OPTIONS: Array<{ value: AuthMode; label: string; sublabel: string }> = [
@@ -77,34 +67,6 @@ const AUTH_OPTIONS: Array<{ value: AuthMode; label: string; sublabel: string }> 
   },
 ];
 
-const PERMISSION_OPTIONS: Array<{ value: PermissionMode; label: string; sublabel: string }> = [
-  {
-    value: 'thread',
-    label: 'Follow thread permission (Recommended)',
-    sublabel: 'Uses the active VCORE thread permission setting (defaults to Auto)',
-  },
-  {
-    value: 'auto',
-    label: 'Auto (smart approval)',
-    sublabel: 'Auto-runs safe tools, asks in VCORE Desktop for high-impact actions',
-  },
-  {
-    value: 'allow',
-    label: 'Allow all (Turbo)',
-    sublabel: 'Auto-approves every tool call without prompting',
-  },
-  {
-    value: 'ask',
-    label: 'Ask before writes',
-    sublabel: 'Prompts in VCORE Desktop before any write or shell tool',
-  },
-  {
-    value: 'deny-readonly',
-    label: 'Read-only',
-    sublabel: 'Allows read/search tools and denies all write or shell tools',
-  },
-];
-
 export function McpConnectorSection({
   serverOnline,
   tunnelUrl,
@@ -119,7 +81,7 @@ export function McpConnectorSection({
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showToken, setShowToken] = useState(false);
-  const [workspaceDraft, setWorkspaceDraft] = useState('');
+  const [contextModeDraft, setContextModeDraft] = useState<ContextTargetMode | null>(null);
 
   useEffect(() => {
     if (!serverOnline) return;
@@ -129,7 +91,6 @@ export function McpConnectorSection({
         const data = await req<McpConnectorStatusDto>('/api/mcp-connector/status');
         if (cancelled) return;
         setStatus(data);
-        setWorkspaceDraft((prev) => (prev === '' && data.defaultWorkspace ? data.defaultWorkspace : prev));
         setError(null);
       } catch (e) {
         if (!cancelled) {
@@ -219,21 +180,8 @@ export function McpConnectorSection({
     }
   }, []);
 
-  const resolveApproval = useCallback(async (id: string, decision: 'allow' | 'always' | 'deny') => {
-    try {
-      const next = await req<McpConnectorStatusDto>(`/api/mcp-connector/approvals/${encodeURIComponent(id)}`, {
-        method: 'POST',
-        body: JSON.stringify({ decision }),
-      });
-      setStatus(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, []);
-
   const enabled = !!status?.enabled;
   const authMode: AuthMode = status?.authMode ?? 'both';
-  const permMode: PermissionMode = status?.permissionMode ?? 'thread';
   const showOAuth = authMode === 'both' || authMode === 'oauth';
   const showBearer = authMode === 'both' || authMode === 'bearer';
   const publicUrl = status?.publicMcpUrl ?? (tunnelUrl ? `${tunnelUrl.replace(/\/+$/, '')}/mcp` : null);
@@ -241,18 +189,18 @@ export function McpConnectorSection({
     ? `${status.approvalPin.slice(0, 3)} ${status.approvalPin.slice(3)}`
     : '--- ---';
 
-  const threadOptions = [
-    {
-      value: '__auto__',
-      label: 'Auto (most recent active thread)',
-      sublabel: 'Automatically follows your latest VCORE thread; switchable by name in chat',
-    },
-    ...(status?.threads ?? []).map((t) => ({
-      value: t.id,
-      label: t.title || 'Untitled thread',
-      sublabel: t.id,
-    })),
-  ];
+  const derivedContextMode: ContextTargetMode = status?.defaultThreadId
+    ? 'thread'
+    : status?.defaultWorkspace
+      ? 'workspace'
+      : 'auto';
+  const contextMode: ContextTargetMode = contextModeDraft ?? derivedContextMode;
+
+  const threadOptions = (status?.threads ?? []).map((t) => ({
+    value: t.id,
+    label: t.title || 'Untitled thread',
+    sublabel: t.id,
+  }));
 
   return (
     <div
@@ -297,67 +245,6 @@ export function McpConnectorSection({
         </div>
       )}
 
-      {/* Pending Tool Approvals */}
-      {status && status.pendingApprovals.length > 0 && (
-        <div
-          className="rounded-lg border p-3 space-y-2.5"
-          style={{ borderColor: 'var(--warning, #f59e0b)', background: 'rgba(245,158,11,0.08)' }}
-        >
-          <div className="text-[12px] font-semibold flex items-center gap-1.5">
-            <ShieldAlert size={13} />
-            Tool approval requested ({status.pendingApprovals.length})
-          </div>
-          {status.pendingApprovals.map((ap) => (
-            <div
-              key={ap.id}
-              className="rounded-lg border p-2.5 space-y-2"
-              style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11.5px] font-semibold">{ap.toolName}</span>
-                <span className="text-[10.5px]" style={{ color: 'var(--text-dim)' }}>
-                  via {ap.clientName}
-                </span>
-              </div>
-              {ap.argsPreview && (
-                <pre
-                  className="m-0 p-2 rounded text-[10.5px] font-mono overflow-x-auto max-h-24"
-                  style={{ background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
-                >
-                  {ap.argsPreview}
-                </pre>
-              )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void resolveApproval(ap.id, 'allow')}
-                  className="h-7 px-2.5 rounded-lg text-[11px] font-medium"
-                  style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
-                >
-                  Allow once
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void resolveApproval(ap.id, 'always')}
-                  className="h-7 px-2.5 rounded-lg border text-[11px] hover:bg-[var(--bg-hover)]"
-                  style={{ borderColor: 'var(--border-strong)' }}
-                >
-                  Always allow
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void resolveApproval(ap.id, 'deny')}
-                  className="h-7 px-2.5 rounded-lg border text-[11px] hover:bg-[var(--bg-hover)]"
-                  style={{ borderColor: 'var(--border)', color: 'var(--error)' }}
-                >
-                  Deny
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
       {enabled && (
         <div className="space-y-3.5 pt-1 border-t" style={{ borderColor: 'var(--border-muted)' }}>
           {/* Endpoint URLs */}
@@ -391,7 +278,16 @@ export function McpConnectorSection({
                 className="px-3 py-2 rounded-lg border text-[11.5px]"
                 style={{ borderColor: 'var(--border)', background: 'var(--bg)', color: 'var(--text-muted)' }}
               >
-                Enable <strong>Remote Access</strong> above with an HTTPS tunnel (Microsoft Dev Tunnels, Cloudflare, Tailscale Funnel, or ngrok) to get a public <code>https://.../mcp</code> URL for web AI connectors.
+                Enable <strong>Remote Access</strong> above with an HTTPS tunnel (Cloudflare Tunnel, Tailscale Funnel, ngrok, or Microsoft Dev Tunnels) to get a public <code>https://.../mcp</code> URL for web AI connectors.
+              </div>
+            )}
+
+            {publicUrl && publicUrl.includes('.devtunnels.ms') && (
+              <div
+                className="px-3 py-2 rounded-lg border text-[11px]"
+                style={{ borderColor: 'var(--warning, #f59e0b)', background: 'rgba(245,158,11,0.08)', color: 'var(--text-muted)' }}
+              >
+                Note: Microsoft Dev Tunnels shows an anti-phishing interstitial page on automated server requests, which can cause Gemini / ChatGPT / Claude web connectors to fail account linking. Switch to <strong>Cloudflare Tunnel</strong> or <strong>Tailscale Funnel</strong> for reliable web MCP connectors.
               </div>
             )}
 
@@ -420,32 +316,17 @@ export function McpConnectorSection({
           </div>
 
           {/* Auth Mode */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium block" style={{ color: 'var(--text-muted)' }}>
-                Authentication mode
-              </label>
-              <Combobox
-                size="sm"
-                value={authMode}
-                options={AUTH_OPTIONS}
-                disabled={busy}
-                onChange={(v) => void updateConfig({ authMode: v })}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium block" style={{ color: 'var(--text-muted)' }}>
-                Tool permission policy
-              </label>
-              <Combobox
-                size="sm"
-                value={permMode}
-                options={PERMISSION_OPTIONS}
-                disabled={busy}
-                onChange={(v) => void updateConfig({ permissionMode: v })}
-              />
-            </div>
+          <div className="space-y-1">
+            <label className="text-[11px] font-medium block" style={{ color: 'var(--text-muted)' }}>
+              Authentication mode
+            </label>
+            <Combobox
+              size="sm"
+              value={authMode}
+              options={AUTH_OPTIONS}
+              disabled={busy}
+              onChange={(v) => void updateConfig({ authMode: v })}
+            />
           </div>
 
           {/* OAuth PIN & Static Bearer Token */}
@@ -540,55 +421,99 @@ export function McpConnectorSection({
 
           {/* Default Context & Upstream MCP */}
           <div className="space-y-2.5">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="text-[11px] font-medium block" style={{ color: 'var(--text-muted)' }}>
-                Default thread context
+                Default context target
               </label>
-              <Combobox
-                size="sm"
-                searchable
-                value={status?.defaultThreadId ?? '__auto__'}
-                options={threadOptions}
-                disabled={busy}
-                onChange={(v) =>
-                  void updateConfig({ defaultThreadId: v === '__auto__' ? null : v })
-                }
-              />
-              <div className="text-[10.5px]" style={{ color: 'var(--text-dim)' }}>
-                Tip: In any web chat, you can say &quot;switch to thread &lt;name&gt;&quot; and the AI will call <code>vcore_select_context</code> to switch thread and workspace automatically.
+              <div
+                className="inline-flex rounded-lg border p-0.5 text-[11px]"
+                style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
+              >
+                {(
+                  [
+                    ['auto', 'Auto (latest thread)'],
+                    ['thread', 'Thread'],
+                    ['workspace', 'Workspace folder'],
+                  ] as const
+                ).map(([val, lbl]) => {
+                  const active = contextMode === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setContextModeDraft(val);
+                        if (val === 'auto') {
+                          void updateConfig({ defaultThreadId: null, defaultWorkspace: null }).then(() =>
+                            setContextModeDraft(null),
+                          );
+                        } else if (val === 'thread') {
+                          const firstId = status?.defaultThreadId || status?.threads?.[0]?.id || null;
+                          if (firstId) {
+                            void updateConfig({ defaultThreadId: firstId, defaultWorkspace: null }).then(() =>
+                              setContextModeDraft(null),
+                            );
+                          }
+                        } else if (val === 'workspace') {
+                          if (!status?.defaultWorkspace) {
+                            void updateConfig({ defaultThreadId: null, defaultWorkspace: 'user' }).then(() =>
+                              setContextModeDraft(null),
+                            );
+                          } else {
+                            setContextModeDraft(null);
+                          }
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-md font-medium transition-colors"
+                      style={
+                        active
+                          ? { background: 'var(--bg-active)', color: 'var(--text)' }
+                          : { color: 'var(--text-muted)' }
+                      }
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
               </div>
-            </div>
 
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium block" style={{ color: 'var(--text-muted)' }}>
-                Fallback workspace folder (optional)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={workspaceDraft}
-                  onChange={(e) => setWorkspaceDraft(e.target.value)}
-                  placeholder="e.g. X:/Projects/MyApp (leave blank to use thread workspace)"
-                  className="flex-1 h-8 px-2.5 rounded-lg border text-[11.5px] font-mono outline-none"
-                  style={{
-                    borderColor: 'var(--border)',
-                    background: 'var(--bg)',
-                    color: 'var(--text)',
-                  }}
-                />
-                <button
-                  type="button"
+              {contextMode === 'thread' && (
+                <Combobox
+                  size="sm"
+                  searchable
+                  placeholder="Choose a VCORE thread..."
+                  value={status?.defaultThreadId ?? ''}
+                  options={threadOptions}
                   disabled={busy}
-                  onClick={() =>
-                    void updateConfig({
-                      defaultWorkspace: workspaceDraft.trim() || null,
-                    })
+                  onChange={(v) =>
+                    void updateConfig({ defaultThreadId: v || null, defaultWorkspace: null }).then(() =>
+                      setContextModeDraft(null),
+                    )
                   }
-                  className="h-8 px-3 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-hover)]"
-                  style={{ borderColor: 'var(--border-strong)' }}
-                >
-                  Save
-                </button>
+                />
+              )}
+
+              {contextMode === 'workspace' && (
+                <div className="pt-0.5">
+                  <WorkspaceFootnote
+                    value={status?.defaultWorkspace ?? null}
+                    onChange={(key) =>
+                      void updateConfig({
+                        defaultThreadId: null,
+                        defaultWorkspace: key,
+                      }).then(() => setContextModeDraft(null))
+                    }
+                    threads={status?.threads ?? []}
+                    variant="project"
+                    appearance="pill"
+                    disabled={busy}
+                  />
+                </div>
+              )}
+
+              <div className="text-[10.5px]" style={{ color: 'var(--text-dim)' }}>
+                Tip: In any web chat, you can still say &quot;switch to thread &lt;name&gt;&quot; or &quot;switch to workspace &lt;folder&gt;&quot; anytime via <code>vcore_select_context</code>.
               </div>
             </div>
 

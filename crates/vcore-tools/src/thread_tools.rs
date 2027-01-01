@@ -226,12 +226,32 @@ pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value
                 settings["projectId"] = json!(pid);
             }
 
+            let owner_id: String = sqlx::query_scalar::<_, String>(
+                "SELECT owner_id FROM cowork_threads WHERE id = ? AND owner_id IS NOT NULL AND owner_id != ''",
+            )
+            .bind(&ctx.thread_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .or(
+                sqlx::query_scalar::<_, String>(
+                    "SELECT owner_id FROM cowork_threads WHERE owner_id IS NOT NULL AND owner_id != '' ORDER BY created_at ASC LIMIT 1",
+                )
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten(),
+            )
+            .unwrap_or_else(|| "local-user".to_string());
+
             let new_id = new_uuid_v7();
             sqlx::query(
-                "INSERT INTO cowork_threads (id, type, title, workspace_type, settings_json, last_message_at, created_at, updated_at) VALUES (?, 'ai', ?, 'private', ?, ?, ?, ?)",
+                "INSERT INTO cowork_threads (id, type, title, owner_id, workspace_type, settings_json, last_message_at, created_at, updated_at) VALUES (?, 'ai', ?, ?, 'private', ?, ?, ?, ?)",
             )
             .bind(&new_id)
             .bind(&title)
+            .bind(&owner_id)
             .bind(settings.to_string())
             .bind(if prompt.is_empty() { None } else { Some(&now) })
             .bind(&now)

@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,9 @@ pub struct BrowseEntryDto {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/ai-cowork/workspace/browse", get(workspace_browse))
+        .route("/api/ai-cowork/workspace/mkdir", post(workspace_mkdir))
+        .route("/api/ai-cowork/workspace/rename", post(workspace_rename))
+        .route("/api/ai-cowork/workspace/delete", post(workspace_delete))
         .route("/api/ai-cowork/threads/:id/workspace", get(thread_workspace))
 }
 
@@ -611,4 +614,146 @@ async fn workspace_browse(
         "roots": roots,
         "entries": entries,
     })))
+}
+
+fn validate_folder_name(raw: &str) -> Result<String, AppError> {
+    let name = raw.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.len() > 200
+        || name.chars().any(|c| {
+            matches!(
+                c,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+            )
+        })
+    {
+        return Err(AppError::bad_request("Invalid folder name."));
+    }
+    Ok(name.to_string())
+}
+
+fn is_protected_root(canon: &FsPath, home: &FsPath) -> bool {
+    if canon.parent().is_none() || canon == home {
+        return true;
+    }
+    if let Ok(home_canon) = std::fs::canonicalize(home) {
+        if canon == home_canon {
+            return true;
+        }
+    }
+    let disp = path_to_display(canon).to_lowercase();
+    let trimmed = disp.trim_end_matches('/');
+    matches!(
+        trimmed,
+        "/" | "/home" | "/users" | "/etc" | "/usr" | "/var" | "c:/windows" | "c:/users" | "c:/program files" | "c:/program files (x86)"
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceMkdirReq {
+    parent: String,
+    name: String,
+}
+
+async fn workspace_mkdir(
+    State(_state): State<AppState>,
+    Json(req): Json<WorkspaceMkdirReq>,
+) -> Result<Json<Value>, AppError> {
+    let name = validate_folder_name(&req.name)?;
+    let parent = tokio::fs::canonicalize(req.parent.trim())
+        .await
+        .map_err(|_| AppError::bad_request("Parent folder not found."))?;
+    let meta = tokio::fs::metadata(&parent)
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?;
+    if !meta.is_dir() {
+        return Err(AppError::bad_request("Parent path is not a folder."));
+    }
+    let target = parent.join(&name);
+    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+        return Err(AppError::bad_request("A folder with that name already exists."));
+    }
+    tokio::fs::create_dir(&target)
+        .await
+        .map_err(|e| AppError::bad_request(format!("Could not create folder: {e}")))?;
+    Ok(Json(json!({
+        "ok": true,
+        "name": name,
+        "path": path_to_display(&target),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceRenameReq {
+    path: String,
+    new_name: String,
+}
+
+async fn workspace_rename(
+    State(_state): State<AppState>,
+    Json(req): Json<WorkspaceRenameReq>,
+) -> Result<Json<Value>, AppError> {
+    let new_name = validate_folder_name(&req.new_name)?;
+    let canon = tokio::fs::canonicalize(req.path.trim())
+        .await
+        .map_err(|_| AppError::bad_request("Folder not found."))?;
+    let home = home_dir();
+    if is_protected_root(&canon, &home) {
+        return Err(AppError::bad_request("Cannot rename a protected root folder."));
+    }
+    let Some(parent) = canon.parent() else {
+        return Err(AppError::bad_request("Cannot rename a root folder."));
+    };
+    let target = parent.join(&new_name);
+    if target == canon {
+        return Ok(Json(json!({
+            "ok": true,
+            "name": new_name,
+            "path": path_to_display(&canon),
+        })));
+    }
+    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+        return Err(AppError::bad_request("A folder with that name already exists."));
+    }
+    tokio::fs::rename(&canon, &target)
+        .await
+        .map_err(|e| AppError::bad_request(format!("Could not rename folder: {e}")))?;
+    Ok(Json(json!({
+        "ok": true,
+        "name": new_name,
+        "path": path_to_display(&target),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceDeleteReq {
+    path: String,
+}
+
+async fn workspace_delete(
+    State(_state): State<AppState>,
+    Json(req): Json<WorkspaceDeleteReq>,
+) -> Result<Json<Value>, AppError> {
+    let canon = tokio::fs::canonicalize(req.path.trim())
+        .await
+        .map_err(|_| AppError::bad_request("Folder not found."))?;
+    let meta = tokio::fs::metadata(&canon)
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?;
+    if !meta.is_dir() {
+        return Err(AppError::bad_request("That path is not a folder."));
+    }
+    let home = home_dir();
+    if is_protected_root(&canon, &home) {
+        return Err(AppError::bad_request("Cannot delete a protected root folder."));
+    }
+    tokio::fs::remove_dir_all(&canon)
+        .await
+        .map_err(|e| AppError::bad_request(format!("Could not delete folder: {e}")))?;
+    Ok(Json(json!({ "ok": true })))
 }

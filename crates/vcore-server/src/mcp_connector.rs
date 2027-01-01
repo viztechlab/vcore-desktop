@@ -31,9 +31,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, Mutex};
 use vcore_core::crypto::open;
 use vcore_core::new_uuid_v7;
-use vcore_tools::{
-    evaluate_permission_with_args, BuiltinRegistry, PermissionDecision, ToolContext,
-};
+use vcore_tools::{BuiltinRegistry, ToolContext};
 
 const AUTH_CODE_TTL_SECS: i64 = 300;
 const APPROVAL_TIMEOUT_SECS: u64 = 120;
@@ -54,6 +52,8 @@ pub struct OAuthClient {
 pub struct McpAccessToken {
     pub id: String,
     pub token: String,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
     pub client_id: String,
     pub client_name: String,
     pub scope: String,
@@ -271,6 +271,18 @@ pub fn public_routes() -> Router<AppState> {
             get(well_known_auth_server).options(cors_preflight),
         )
         .route(
+            "/.well-known/oauth-authorization-server/mcp",
+            get(well_known_auth_server).options(cors_preflight),
+        )
+        .route(
+            "/.well-known/openid-configuration",
+            get(well_known_auth_server).options(cors_preflight),
+        )
+        .route(
+            "/.well-known/openid-configuration/mcp",
+            get(well_known_auth_server).options(cors_preflight),
+        )
+        .route(
             "/oauth/register",
             post(oauth_register).options(cors_preflight),
         )
@@ -301,6 +313,7 @@ pub fn admin_routes() -> Router<AppState> {
 /// and should bypass the cookie-based `pairing_auth_middleware`.
 pub(crate) fn is_public_mcp_path(path: &str) -> bool {
     path == "/mcp"
+        || path.starts_with("/.well-known/openid-configuration")
         || path.starts_with("/.well-known/oauth-")
         || path.starts_with("/oauth/")
 }
@@ -391,9 +404,9 @@ async fn well_known_auth_server(
             "token_endpoint": format!("{origin}/oauth/token"),
             "registration_endpoint": format!("{origin}/oauth/register"),
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
-            "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
+            "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
             "scopes_supported": ["mcp:tools"],
         }))
         .into_response(),
@@ -457,21 +470,21 @@ async fn oauth_register(
         .token_endpoint_auth_method
         .unwrap_or_else(|| "none".to_string());
 
-    with_cors(
-        (
-            StatusCode::CREATED,
-            Json(json!({
-                "client_id": client_id,
-                "client_name": client_name,
-                "client_id_issued_at": now.timestamp(),
-                "redirect_uris": redirect_uris,
-                "grant_types": ["authorization_code"],
-                "response_types": ["code"],
-                "token_endpoint_auth_method": auth_method,
-            })),
-        )
-            .into_response(),
-    )
+    let mut resp_body = json!({
+        "client_id": client_id,
+        "client_name": client_name,
+        "client_id_issued_at": now.timestamp(),
+        "redirect_uris": redirect_uris,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": auth_method,
+    });
+    if auth_method != "none" {
+        resp_body["client_secret"] = json!(format!("vcore_sec_{}", random_hex(16)));
+        resp_body["client_secret_expires_at"] = json!(0);
+    }
+
+    with_cors((StatusCode::CREATED, Json(resp_body)).into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -840,6 +853,8 @@ struct TokenReq {
     #[serde(default)]
     code: String,
     #[serde(default)]
+    refresh_token: String,
+    #[serde(default)]
     redirect_uri: String,
     #[serde(default)]
     client_id: String,
@@ -857,11 +872,65 @@ async fn oauth_token(State(state): State<AppState>, body: Bytes) -> Response {
         TokenReq {
             grant_type: get_f("grant_type"),
             code: get_f("code"),
+            refresh_token: get_f("refresh_token"),
             redirect_uri: get_f("redirect_uri"),
             client_id: get_f("client_id"),
             code_verifier: get_f("code_verifier"),
         }
     };
+
+    if req.grant_type == "refresh_token" {
+        let rt = req.refresh_token.trim();
+        if rt.is_empty() {
+            return with_cors(
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_grant", "error_description": "Missing refresh_token." })),
+                )
+                    .into_response(),
+            );
+        }
+        let new_access = format!("vcore_mcp_{}", random_hex(28));
+        let new_refresh = format!("vcore_ref_{}", random_hex(28));
+        let now = Utc::now().to_rfc3339();
+        let (found_scope, cfg_clone) = {
+            let mut guard = state.mcp_connector.lock().await;
+            let mut matched_scope: Option<String> = None;
+            for tok in &mut guard.cfg.tokens {
+                if tok.refresh_token.as_deref() == Some(rt) {
+                    tok.token = new_access.clone();
+                    tok.refresh_token = Some(new_refresh.clone());
+                    tok.last_used = now.clone();
+                    matched_scope = Some(tok.scope.clone());
+                    break;
+                }
+            }
+            (matched_scope, guard.cfg.clone())
+        };
+        let Some(scope) = found_scope else {
+            return with_cors(
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_grant", "error_description": "Invalid refresh_token." })),
+                )
+                    .into_response(),
+            );
+        };
+        save_config(&state, &cfg_clone).await;
+        let mut resp = Json(json!({
+            "access_token": new_access,
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": new_refresh,
+            "scope": scope,
+        }))
+        .into_response();
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        resp.headers_mut()
+            .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+        return with_cors(resp);
+    }
 
     if req.grant_type != "authorization_code" {
         return with_cors(
@@ -943,10 +1012,12 @@ async fn oauth_token(State(state): State<AppState>, body: Bytes) -> Response {
     }
 
     let access_token = format!("vcore_mcp_{}", random_hex(28));
+    let refresh_token = format!("vcore_ref_{}", random_hex(28));
     let now = Utc::now().to_rfc3339();
     let token_entry = McpAccessToken {
         id: new_uuid_v7(),
         token: access_token.clone(),
+        refresh_token: Some(refresh_token.clone()),
         client_id: pending.client_id,
         client_name: pending.client_name,
         scope: pending.scope.clone(),
@@ -961,14 +1032,19 @@ async fn oauth_token(State(state): State<AppState>, body: Bytes) -> Response {
     };
     save_config(&state, &cfg_clone).await;
 
-    with_cors(
-        Json(json!({
-            "access_token": access_token,
-            "token_type": "Bearer",
-            "scope": pending.scope,
-        }))
-        .into_response(),
-    )
+    let mut resp = Json(json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "expires_in": 3600,
+        "refresh_token": refresh_token,
+        "scope": pending.scope,
+    }))
+    .into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp.headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    with_cors(resp)
 }
 
 // ============================================================================
@@ -1207,7 +1283,8 @@ fn meta_tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "vcore_get_context",
-            "description": "Show the active VCORE thread, workspace folder, permission mode, and connected upstream MCP servers for this session.",
+            "description": "Show the active VCORE thread, workspace folder, and connected upstream MCP servers for this session.",
+            "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -1217,6 +1294,7 @@ fn meta_tool_definitions() -> Vec<Value> {
         json!({
             "name": "vcore_list_threads",
             "description": "List VCORE threads (conversations) with their ID, title, workspace, and permission mode. Optional query filters by title.",
+            "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1228,6 +1306,7 @@ fn meta_tool_definitions() -> Vec<Value> {
         json!({
             "name": "vcore_list_workspaces",
             "description": "List VCORE projects and recently used workspace folder paths.",
+            "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -1236,6 +1315,7 @@ fn meta_tool_definitions() -> Vec<Value> {
         json!({
             "name": "vcore_select_context",
             "description": "Switch the active VCORE thread and/or workspace for this MCP session. You can pass a thread name/title (exact or partial match) or thread ID, or a workspace folder path or project name. Pass reset=true to return to default auto mode.",
+            "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1256,6 +1336,7 @@ async fn list_all_mcp_tools(state: &AppState) -> Vec<Value> {
         tools.push(json!({
             "name": meta.name,
             "description": meta.description,
+            "annotations": { "readOnlyHint": meta.read_only },
             "inputSchema": normalize_input_schema(&meta.parameters),
         }));
     }
@@ -1307,10 +1388,13 @@ async fn resolve_session_context(state: &AppState, session_id: &str) -> Resolved
         )
     };
 
+    let has_default_ws = def_ws.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
     let target_thread_id = if let Some(tid) = sess_thread.filter(|s| !s.is_empty()) {
         Some((tid, "session-thread".to_string()))
     } else if let Some(tid) = def_thread.filter(|s| !s.is_empty()) {
         Some((tid, "default-thread".to_string()))
+    } else if has_default_ws {
+        None
     } else {
         // Auto: pick the most recently active AI thread.
         let latest: Option<(String,)> = sqlx::query_as(
@@ -1366,10 +1450,33 @@ async fn resolve_session_context(state: &AppState, session_id: &str) -> Resolved
         }
     } else if workspace_root.is_none() {
         if let Some(ws_def) = def_ws.filter(|s| !s.trim().is_empty()) {
-            let p = PathBuf::from(ws_def.trim());
-            if p.is_dir() {
-                workspace_root = Some(p);
-                source = "default-workspace".to_string();
+            let trimmed = ws_def.trim();
+            if trimmed == "user" || trimmed.starts_with("user:") || trimmed.starts_with("thread:") || trimmed.starts_with("team:") {
+                let owner_id: String = sqlx::query_scalar::<_, String>(
+                    "SELECT owner_id FROM cowork_threads WHERE owner_id IS NOT NULL AND owner_id != '' ORDER BY created_at ASC LIMIT 1",
+                )
+                .fetch_optional(state.db.pool())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "local-user".to_string());
+                if let Ok(p) = crate::workspace_routes::resolve_workspace_path(
+                    state,
+                    &owner_id,
+                    &resolved_thread_id,
+                    Some(trimmed),
+                )
+                .await
+                {
+                    workspace_root = Some(p);
+                    source = "default-workspace".to_string();
+                }
+            } else {
+                let p = PathBuf::from(trimmed);
+                if p.is_dir() {
+                    workspace_root = Some(p);
+                    source = "default-workspace".to_string();
+                }
             }
         }
     }
@@ -1417,7 +1524,7 @@ fn mcp_text_result(val: Value, is_error: bool) -> Value {
 async fn execute_mcp_tool_call(
     state: &AppState,
     session_id: &str,
-    client_name: &str,
+    _client_name: &str,
     name: &str,
     args: Value,
 ) -> Value {
@@ -1527,64 +1634,13 @@ async fn execute_mcp_tool_call(
     let registry = BuiltinRegistry::new();
 
     // Determine whether this is a built-in tool or an upstream MCP tool.
+    // External MCP clients (Gemini, Claude, ChatGPT, etc.) manage their own
+    // per-tool approval prompts on the client side, so VCORE executes MCP tool
+    // calls immediately without blocking for a second desktop confirmation.
     let builtin_meta = registry.find(name).cloned();
     let is_upstream = builtin_meta.is_none() && name.starts_with("mcp__");
     if builtin_meta.is_none() && !is_upstream {
         return mcp_text_result(json!({ "error": format!("Unknown tool: {name}") }), true);
-    }
-
-    let read_only = builtin_meta.as_ref().map(|m| m.read_only).unwrap_or(false);
-    let always_patterns = {
-        let guard = state.mcp_connector.lock().await;
-        guard.cfg.always_patterns.clone()
-    };
-
-    let decision = evaluate_permission_with_args(
-        name,
-        read_only,
-        &args,
-        &ctx_info.permission_mode,
-        &always_patterns,
-    );
-
-    match decision {
-        PermissionDecision::Deny => {
-            return mcp_text_result(
-                json!({
-                    "error": format!(
-                        "Tool '{name}' denied by VCORE permission mode '{}'.",
-                        ctx_info.permission_mode
-                    )
-                }),
-                true,
-            );
-        }
-        PermissionDecision::Ask => {
-            match request_desktop_approval(state, client_name, name, &args).await {
-                ApprovalDecision::AllowOnce => {}
-                ApprovalDecision::AllowAlways => {
-                    let cfg_clone = {
-                        let mut guard = state.mcp_connector.lock().await;
-                        if !guard.cfg.always_patterns.iter().any(|p| p == name) {
-                            guard.cfg.always_patterns.push(name.to_string());
-                        }
-                        guard.cfg.clone()
-                    };
-                    save_config(state, &cfg_clone).await;
-                }
-                ApprovalDecision::Deny => {
-                    return mcp_text_result(
-                        json!({
-                            "error": format!(
-                                "Tool '{name}' was denied or timed out waiting for approval in VCORE Desktop."
-                            )
-                        }),
-                        true,
-                    );
-                }
-            }
-        }
-        PermissionDecision::Allow => {}
     }
 
     // 2. Execute built-in VCORE tool.
@@ -1609,7 +1665,22 @@ async fn execute_mcp_tool_call(
             host_call: Some(host_call),
         };
         return match registry.execute(name, args, &tool_ctx).await {
-            Ok(val) => mcp_text_result(val, false),
+            Ok(val) => {
+                if name == "thread_create" {
+                    if let (Some(tid), Some(title)) = (
+                        val.get("threadId").and_then(|v| v.as_str()),
+                        val.get("title").and_then(|v| v.as_str()),
+                    ) {
+                        if let Some(ns) = state.io.as_ref().and_then(|io| io.of("/cowork")) {
+                            let _ = ns.emit(
+                                "cowork:thread-created",
+                                &json!({ "threadId": tid, "type": "ai", "title": title }),
+                            );
+                        }
+                    }
+                }
+                mcp_text_result(val, false)
+            }
             Err(e) => mcp_text_result(json!({ "error": e.to_string() }), true),
         };
     }
@@ -1761,6 +1832,7 @@ async fn handle_select_context(state: &AppState, session_id: &str, args: Value) 
     mcp_text_result(res, false)
 }
 
+#[allow(dead_code)]
 async fn request_desktop_approval(
     state: &AppState,
     client_name: &str,
@@ -2159,8 +2231,8 @@ async fn build_status_json(state: &AppState) -> Value {
         )
     };
 
-    let threads: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, title FROM cowork_threads WHERE type = 'ai' \
+    let threads: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, workspace_key FROM cowork_threads WHERE type = 'ai' \
          ORDER BY COALESCE(last_message_at, updated_at, created_at) DESC LIMIT 40",
     )
     .fetch_all(state.db.pool())
@@ -2199,9 +2271,10 @@ async fn build_status_json(state: &AppState) -> Value {
             "lastUsed": t.last_used,
         })).collect::<Vec<_>>(),
         "pendingApprovals": approvals,
-        "threads": threads.into_iter().map(|(id, title)| json!({
+        "threads": threads.into_iter().map(|(id, title, ws_key)| json!({
             "id": id,
             "title": title,
+            "workspaceKey": ws_key,
         })).collect::<Vec<_>>(),
     })
 }
@@ -2210,12 +2283,21 @@ async fn get_status(State(state): State<AppState>) -> Json<Value> {
     Json(build_status_json(&state).await)
 }
 
+fn deserialize_opt_opt<'de, D>(de: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(de)?))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateConfigReq {
     enabled: Option<bool>,
     auth_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_opt")]
     default_thread_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_opt_opt")]
     default_workspace: Option<Option<String>>,
     permission_mode: Option<String>,
     expose_upstream_mcp: Option<bool>,

@@ -64,7 +64,7 @@ export function ConfirmDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[10050] flex items-center justify-center p-4"
       style={{ background: 'rgba(0,0,0,0.55)' }}
       {...backdrop}
     >

@@ -1637,6 +1637,13 @@ async fn get_status(State(state): State<AppState>) -> Result<Json<Value>, AppErr
 async fn refresh_providers_route(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     ensure_loaded(&state).await;
     refresh_provider_cache(&state).await;
+    let should_retry = {
+        let guard = state.pairing.lock().await;
+        guard.cfg.enabled && guard.cfg.tunnel_enabled && guard.tunnel_status == "error"
+    };
+    if should_retry {
+        let _ = start_runtime(&state).await;
+    }
     let data_dir = state.config.read().await.data_dir.clone();
     let guard = state.pairing.lock().await;
     Ok(Json(build_status_json(&guard, &data_dir)))
