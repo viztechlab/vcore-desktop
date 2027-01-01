@@ -9,7 +9,7 @@ export interface RunTrace {
     seconds: number;
     cost?: {
       usd: number | null;
-      lines: { id: string; model: string; input: number; output: number; missing: number; usd: number | null }[];
+      lines: { id: string; model: string; input: number; output: number; cacheRead?: number; cacheWrite?: number; missing: number; usd: number | null }[];
     };
   };
   steps?: number;

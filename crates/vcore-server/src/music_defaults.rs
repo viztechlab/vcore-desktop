@@ -3,7 +3,7 @@
 //! Mirrors Cowork web `scripts/seed/fetch-room-audio.mjs` + `room-audio.defaults.ts`:
 //! the 20 default tracks are Kevin MacLeod (Incompetech) CC BY 4.0 recordings
 //! that live on the public site. The desktop keeps them in the global music
-//! library (`channel_assets.global_music=1`, `music=1`, full MP3 in `payload`)
+//! library (`channel_assets.global_music=1`, `music=1`, file-backed audio)
 //! and downloads the missing ones from the server process so no Node.js
 //! install is needed. The operation is idempotent: already present files/hashes
 //! are skipped, and each finished track is committed on its own.
@@ -250,6 +250,8 @@ async fn store_track(
         "license": "CC BY 4.0",
         "duration": 0.0,
     });
+    let blob=crate::asset_files::put(s,bytes.to_vec()).await?;
+    let mut tx=db.begin().await?;
     sqlx::query(
         "INSERT INTO channel_assets(id,team,sender,filename,mime,music,payload,complete,bytes,touched,global_music,music_mood,music_info,music_cover,music_hash) \
          VALUES(?,?,?,?,?,1,?,1,?,?,1,?,?,NULL,?)",
@@ -259,13 +261,15 @@ async fn store_track(
     .bind("owner")
     .bind(track.file)
     .bind("audio/mpeg")
-    .bind(bytes)
+    .bind(Vec::<u8>::new())
     .bind(bytes.len() as i64)
     .bind(now)
     .bind(track.mood)
     .bind(info.to_string())
     .bind(&hash)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    crate::asset_files::insert(&mut tx,&id,0,&blob).await?;
+    tx.commit().await?;
     Ok(true)
 }

@@ -1284,12 +1284,16 @@ export function App() {
       try {
         const fetchStartedAt = Date.now();
         const [msgs, ns, ts, ps, ctxInfo] = await Promise.all([
-          vcoreApi.listMessages(activeThreadId),
+          vcoreApi.listMessages(activeThreadId, latest => {
+            if (threadRef.current === activeThreadId) setMessages(prev =>
+              prev.some(m => m.threadId === activeThreadId) ? prev : mergeFetchedMessages(prev, latest, activeThreadId, fetchStartedAt));
+          }),
           vcoreApi.listNotes(activeThreadId),
           vcoreApi.listTodos(activeThreadId),
           vcoreApi.listPlans(activeThreadId),
           vcoreApi.getThreadContext(activeThreadId).catch(() => null),
         ]);
+        if (threadRef.current !== activeThreadId) return;
         setMessages((prev) => mergeFetchedMessages(prev, msgs, activeThreadId, fetchStartedAt));
         if (msgs.some((m) => m.status === 'streaming')) {
           setIsStreaming(true);

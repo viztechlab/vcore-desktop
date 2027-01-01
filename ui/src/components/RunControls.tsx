@@ -73,12 +73,14 @@ export function RunControls({
   const tasks = running
     ? messages.flatMap((m) => (m.toolCallsJson ?? []).filter((t) => t.status === 'running' && t.name === 'task'))
     : [];
-  const byModel = new Map<string, { tokens: number; usd: number; missing: boolean }>();
+  const byModel = new Map<string, { tokens: number; input: number; cached: number; usd: number; missing: boolean }>();
   for (const run of runs.values()) {
     const runTrace = run.metadataJson?.harness as Trace;
     for (const line of runTrace.usage?.cost?.lines ?? []) {
-      const value = byModel.get(line.model) ?? { tokens: 0, usd: 0, missing: false };
+      const value = byModel.get(line.model) ?? { tokens: 0, input: 0, cached: 0, usd: 0, missing: false };
       value.tokens += line.input + line.output;
+      value.input += line.input;
+      value.cached += line.cacheRead ?? 0;
       value.usd += line.usd ?? 0;
       value.missing ||= line.usd == null || !!line.missing;
       byModel.set(line.model, value);
@@ -342,6 +344,9 @@ export function RunControls({
               <div className="my-2 break-all" key={model}>
                 {model}
                 <div className="text-[var(--text-muted)]">
+                  {v.input > 0 && v.cached > 0 && (
+                    <div>{v.cached.toLocaleString()} cached input tokens ({(100*v.cached/v.input).toFixed(1)}%)</div>
+                  )}
                   {v.tokens.toLocaleString()} tokens · {v.missing ? 'Incomplete cost' : money(v.usd)}
                 </div>
               </div>

@@ -443,7 +443,7 @@ try {
       );
     window.showGroup('antigravity');
   });
-  const modePicker = page.getByLabel('Default Antigravity execution mode');
+  const modePicker = page.getByLabel('Default AGY execution mode');
   await modePicker.getByText('Hybrid').waitFor();
   await modePicker.click();
   await page

@@ -26,6 +26,7 @@ pub mod pilot_tasks;
 pub mod cdp_browser;
 pub mod settings_tools;
 mod agent_defaults;
+pub mod asset_files;
 pub mod ai_backend;
 mod oauth_routes;
 pub mod ext_routes;
@@ -511,6 +512,9 @@ pub fn build_http_routes(state: AppState) -> Router {
             patch(update_thread_request).delete(delete_thread),
         )
         .route("/api/ai-cowork/threads/:id/close", post(close_direct_thread))
+        .route("/api/ai-cowork/message-search", post(message_search))
+        .route("/api/ai-cowork/storage-report", get(asset_files::report))
+        .route("/api/ai-cowork/threads/:id/message-sync", post(sync_messages))
         .route("/api/ai-cowork/threads/:id/messages", get(list_messages).post(post_message))
         .route("/api/ai-cowork/threads/:id/btw", post(ask_side_question))
         .route("/api/ai-cowork/threads/:id/agent/run", post(run_agent))
@@ -1758,6 +1762,67 @@ async fn list_messages(
         .ok()
         .map(|u| u.id)
         .unwrap_or_else(|| "local".to_string());
+    let mut db = state.db.pool().acquire().await?;
+    Ok(Json(message_rows(&mut db, &viewer_id, &thread_id, None).await?))
+}
+
+async fn message_search(State(state):State<AppState>, headers:axum::http::HeaderMap, Json(body):Json<Value>)->Result<Json<Vec<String>>,AppError>{
+    let caller=resolve_request_user(&state,&headers).await?;
+    let terms=body["query"].as_str().unwrap_or_default()
+        .split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).take(8)
+        .map(|s|format!("{}*",s.chars().take(64).collect::<String>())).collect::<Vec<_>>().join(" AND ");
+    if terms.is_empty(){return Ok(Json(vec![]));}
+    let ids=sqlx::query_scalar("SELECT DISTINCT t.id FROM cowork_message_search f
+        JOIN cowork_message_revisions r ON r.revision=f.rowid
+        JOIN cowork_messages m ON m.id=r.message JOIN cowork_threads t ON t.id=m.thread_id
+        LEFT JOIN cowork_message_hidden h ON h.message_id=m.id AND h.user_id=?
+        WHERE cowork_message_search MATCH ? AND t.owner_id=? AND t.type='ai'
+        AND h.message_id IS NULL AND m.deleted_at IS NULL LIMIT 500")
+        .bind(&caller.id).bind(terms).bind(&caller.id).fetch_all(state.db.pool()).await?;
+    Ok(Json(ids))
+}
+
+#[derive(serde::Deserialize)]
+struct MessageSync {
+    #[serde(default)]
+    known: std::collections::HashSet<i64>,
+    limit: Option<usize>,
+}
+
+async fn sync_messages(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(thread_id): Path<String>,
+    Json(request): Json<MessageSync>,
+) -> Result<Json<Value>, AppError> {
+    let viewer = resolve_request_user(&state, &headers).await?.id;
+    let mut db = state.db.pool().begin().await?;
+    let order: Vec<(String,i64)> = sqlx::query_as(
+        "SELECT m.id, r.revision FROM cowork_messages m
+         JOIN cowork_message_revisions r ON m.id=r.message
+         LEFT JOIN cowork_message_hidden h ON h.message_id=m.id AND h.user_id=?
+         WHERE m.thread_id=? AND h.message_id IS NULL
+           AND (m.deleted_at IS NULL OR m.deleted_at NOT LIKE 'undo:%')
+         ORDER BY m.created_at,m.rowid"
+    ).bind(&viewer).bind(&thread_id).fetch_all(&mut *db).await?;
+    let mut missing = order.iter().rev().filter(|(_,v)| !request.known.contains(v));
+    let ids:Vec<_> = missing.by_ref().take(request.limit.unwrap_or(200).clamp(1,500))
+        .map(|(id,_)|id).collect();
+    let more = missing.next().is_some();
+    let rows = if ids.is_empty() { vec![] } else {
+        message_rows(&mut db, &viewer, &thread_id, Some(json!(ids).to_string())).await?
+    };
+    db.commit().await?;
+    // Intermediate pages only carry their own revision pairs. The last page
+    // reconciles visibility, removals and ordering against the same snapshot.
+    let manifest = if more {
+        let page:std::collections::HashSet<_> = ids.into_iter().collect();
+        order.iter().filter(|(id,_)|page.contains(id)).cloned().collect()
+    } else {order};
+    Ok(Json(json!({"order":manifest,"rows":rows,"more":more})))
+}
+
+async fn message_rows(db:&mut sqlx::SqliteConnection,viewer_id:&str,thread_id:&str,ids:Option<String>)->Result<Vec<MessageDto>,AppError>{
     let rows: Vec<(
         String,
         String,
@@ -1785,12 +1850,15 @@ async fn list_messages(
             WHERE m.thread_id = ?
               AND h.message_id IS NULL
               AND (m.deleted_at IS NULL OR m.deleted_at NOT LIKE 'undo:%')
-            ORDER BY m.created_at ASC
+              AND (? IS NULL OR m.id IN (SELECT value FROM json_each(?)))
+            ORDER BY m.created_at ASC, m.rowid ASC
             "#,
         )
         .bind(&viewer_id)
         .bind(&thread_id)
-        .fetch_all(state.db.pool())
+        .bind(&ids)
+        .bind(&ids)
+        .fetch_all(db)
         .await?;
 
     let items = rows
@@ -1804,7 +1872,7 @@ async fn list_messages(
             content: r.5,
             content_type: r.6,
             status: r.7,
-            metadata_json: r.8.and_then(|s| serde_json::from_str(&s).ok()),
+            metadata_json: r.8.and_then(vcore_agent::transcript::metadata),
             tool_calls_json: parse_tool_calls_for_ui(r.9),
             usage_json: r.10.and_then(|s| serde_json::from_str(&s).ok()),
             reply_to_id: r.11,
@@ -1814,21 +1882,13 @@ async fn list_messages(
             created_at: r.15,
         })
         .collect();
-    Ok(Json(items))
+    Ok(items)
 }
 
 /// Strip internal `modelOutput` blobs (persisted for exact LLM cross-turn replay)
 /// before sending `tool_calls_json` over HTTP to the UI.
 pub(crate) fn parse_tool_calls_for_ui(raw: Option<String>) -> Option<Value> {
-    let mut val: Value = raw.and_then(|s| serde_json::from_str(&s).ok())?;
-    if let Some(arr) = val.as_array_mut() {
-        for item in arr.iter_mut() {
-            if let Some(obj) = item.as_object_mut() {
-                obj.remove("modelOutput");
-            }
-        }
-    }
-    Some(val)
+    vcore_agent::transcript::decode_tools(&raw?,true)
 }
 
 async fn post_message(
@@ -4536,6 +4596,13 @@ mod tests {
             .unwrap();
         assert_eq!(app.clone().oneshot(msg_req).await.unwrap().status(), StatusCode::OK);
 
+        let sync = format!("/api/ai-cowork/threads/{}/message-sync", thread.id);
+        let (_, first) = json_req(&app,"POST",&sync,Some(json!({"limit":1}))).await;
+        assert_eq!(first["rows"].as_array().unwrap().len(),1);
+        let (_,same) = json_req(&app,"POST",&sync,Some(json!({"known":[first["order"][0][1]]}))).await;
+        assert_eq!(same["rows"],json!([]));
+        let (_,hits)=json_req(&app,"POST","/api/ai-cowork/message-search",Some(json!({"query":"Hello Rus"}))).await;
+        assert_eq!(hits,json!([thread.id]));
         let todo_req = Request::builder()
             .method("POST")
             .uri(format!("/api/ai-cowork/threads/{}/knowledge/todos", thread.id))

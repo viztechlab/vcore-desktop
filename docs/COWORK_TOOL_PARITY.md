@@ -412,3 +412,9 @@ Desktop adds per-thread Native, VCORE MCP and Hybrid choices to Agent run for pr
 ### Desktop agent defaults and context
 
 The web context panel reports session usage. Desktop keeps the context indicator and adds a compact Run view with History, Git, Lab and Overrides. Settings > Agent holds new-chat defaults, project overrides, saved approvals and rates. Do not infer VCORE MCP for old chats missing agyMode. Both the composer and the separate remote folder open endpoint must initialize group inheritance when creating a private chat. Group defaults live in AI Backends. Use the current composer provider for Context controls even when earlier messages used a different backend.
+
+## Desktop transcript and channel storage
+
+Desktop shows the latest 20 messages on a cold chat open and fetches the rest in background pages for the existing ChatStage, minimap and anchors. Revision sync still exchanges IDs and revisions for unchanged messages on the final page. Keep the full messages endpoint for older servers and clients. Sidebar search also uses a local contentless FTS5 index for owned AI chats.
+
+Channel metadata, permissions and range offsets stay in SQLite. Music and shared attachments use the same file store. Keep legacy inline reads for interrupted migrations and portable backups. See DESKTOP_PERFORMANCE.md before copying profiles.

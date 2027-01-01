@@ -836,6 +836,10 @@ pub async fn execute(state: &AppState, args: Value) -> Result<Value> {
             let path = dir.join(format!("cowork-{}.db", vcore_core::new_uuid_v7()));
             // SQLite snapshots the WAL as well. The caller cannot choose an output path.
             sqlx::query("VACUUM INTO ?").bind(path.to_string_lossy().as_ref()).execute(state.db.pool()).await?;
+            if let Err(error)=crate::asset_files::pack_backup(state,&path).await {
+                let _=tokio::fs::remove_file(&path).await;
+                return Err(error);
+            }
             Ok(json!({"ok":true,"backup":path,"bytes":tokio::fs::metadata(&path).await?.len()}))
         }
         "run" => run_area(state, Some(&area)).await,

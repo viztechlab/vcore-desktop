@@ -1012,7 +1012,7 @@ async fn edit_message(
         content: text,
         content_type: r.6,
         status: r.7,
-        metadata_json: r.8.and_then(|s| serde_json::from_str(&s).ok()),
+        metadata_json: r.8.and_then(vcore_agent::transcript::metadata),
         tool_calls_json: crate::parse_tool_calls_for_ui(r.9),
         usage_json: r.10.and_then(|s| serde_json::from_str(&s).ok()),
         reply_to_id: r.11,

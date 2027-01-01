@@ -373,6 +373,18 @@ export function SessionSidebar({
 }: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [contentMatches,setContentMatches]=useState<{query:string;ids:Set<string>}>();
+  useEffect(()=>{
+    const text=query.trim().toLowerCase();
+    if(text.length<2)return;
+    let live=true;
+    const timer=window.setTimeout(()=>{
+      void vcoreApi.searchMessages(text).then(ids=>{
+        if(live)setContentMatches({query:text,ids:new Set(ids)});
+      }).catch(()=>undefined);
+    },220);
+    return ()=>{live=false;window.clearTimeout(timer);};
+  },[query]);
   const [showArchivedOnly, setShowArchivedOnly] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(true);
@@ -561,7 +573,7 @@ export function SessionSidebar({
     const q = query.trim().toLowerCase();
     if (!q) return true;
     const hay = `${t.title} ${t.lastMessageSender || ''} ${t.lastMessagePreview || ''}`.toLowerCase();
-    return hay.includes(q);
+    return hay.includes(q) || (contentMatches?.query===q && contentMatches.ids.has(t.id));
   }
 
   const orderedThreads = useMemo(

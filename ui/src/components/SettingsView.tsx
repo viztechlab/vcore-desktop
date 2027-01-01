@@ -84,6 +84,8 @@ export function SettingsView(props: Props) {
   const [areaDirty,setAreaDirty]=useState(false)
   const [leave,setLeave]=useState<(()=>void)|null>(null)
   function navigate(go:()=>void){if(section==='areas'&&areaDirty)setLeave(()=>go);else go()}
+  const [storage,setStorage]=useState<Record<string,number>>();
+  const [storageError,setStorageError]=useState('');
   const [section, setSection] = useState<SettingsSection>(props.initialSection || 'backends');
   const [prevInitialSection, setPrevInitialSection] = useState(props.initialSection);
   if (prevInitialSection !== props.initialSection) {
@@ -1095,6 +1097,18 @@ export function SettingsView(props: Props) {
             <div className="space-y-4 text-xs">
               <div>
                 <h2 className="text-base font-semibold tracking-tight">Storage &amp; Updates</h2>
+                <button className="my-2 rounded-lg border border-[var(--border-muted)] px-3 py-2 hover:bg-[var(--bg-hover)]" onClick={async()=>{
+                  try {setStorageError('');setStorage(await vcoreApi.storageReport());}
+                  catch(e){setStorageError(String(e));}
+                }}>Inspect storage</button>
+                {storageError&&<p role="alert">{storageError}</p>}
+                {storage&&<div className="mb-3 rounded-lg bg-[var(--bg-subtle)] p-3">
+                  <strong>{storage.messages} messages / {storage.assets} channel files</strong>
+                  <p className="my-2">{storage.runs} recorded runs / {storage.tokens.toLocaleString()} reported tokens / USD {storage.usd.toFixed(4)} estimated across {storage.priced} priced runs</p>
+                  {Object.entries({content:'Message text',tools:'Tool calls',metadata:'Message metadata',music:'Music',attachments:'Channel attachments',reusable:'Reusable SQLite space'}).map(([key,label])=>
+                    <div className="mt-1 flex justify-between" key={key}><span>{label}</span><span className="tabular-nums">{(storage[key]/1048576).toFixed(2)} MiB</span></div>)}
+                  <p className="mt-2 text-[var(--text-muted)]">File sizes are logical totals before deduplication. SQLite reuses free pages automatically.</p>
+                </div>}
                 <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                   SQLite WAL checkpointing and desktop auto-updater status.
                 </p>

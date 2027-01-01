@@ -1534,7 +1534,7 @@ impl AgentRunner {
                 if let Some(ft) = first_token_ms {
                     obj.insert("ttftMs".into(), json!((ft - step_started_ms).max(0)));
                 }
-                Value::Object(obj).to_string()
+                crate::transcript::encode_metadata(Value::Object(obj))
             };
 
             let mut running_records: Vec<Value> = executed_calls
@@ -1555,7 +1555,7 @@ impl AgentRunner {
             let tc_json = if running_records.is_empty() {
                 None
             } else {
-                Some(Value::Array(running_records).to_string())
+                Some(if executed_calls.is_empty() { crate::transcript::encode_tools(running_records) } else { Value::Array(running_records).to_string() })
             };
             let model_completed_ms = Utc::now().timestamp_millis();
             let meta_json = Some(build_meta(model_completed_ms, 0, &check));
@@ -2652,7 +2652,7 @@ impl AgentRunner {
             let final_tc_json = if tool_records.is_empty() {
                 None
             } else {
-                Some(Value::Array(tool_records).to_string())
+                Some(crate::transcript::encode_tools(tool_records))
             };
             sqlx::query("UPDATE cowork_messages SET metadata_json = ?, tool_calls_json = ?, status = 'sent' WHERE id = ?")
                 .bind(&final_meta)
@@ -2739,7 +2739,7 @@ impl AgentRunner {
             Option<String>,
         )> = if let Some((ref cid, ref through)) = checkpoint_filter {
             sqlx::query_as(
-                "SELECT CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN 'user' ELSE m.sender_type END, CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN '[Team context from '||m.sender_name||'] '||m.content ELSE m.content END, m.reply_to_id, q.sender_name, q.sender_type, q.content, m.metadata_json, m.sender_name, m.tool_calls_json \
+                "SELECT CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN 'user' ELSE m.sender_type END, CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN '[Team context from '||m.sender_name||'] '||m.content ELSE m.content END, m.reply_to_id, q.sender_name, q.sender_type, q.content, CASE WHEN m.sender_type='system' THEN m.metadata_json END, m.sender_name, m.tool_calls_json \
                  FROM cowork_messages m \
                  LEFT JOIN cowork_messages q \
                    ON q.id = m.reply_to_id AND q.thread_id = m.thread_id AND q.deleted_at IS NULL \
@@ -2754,7 +2754,7 @@ impl AgentRunner {
             .await?
         } else {
             sqlx::query_as(
-                "SELECT CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN 'user' ELSE m.sender_type END, CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN '[Team context from '||m.sender_name||'] '||m.content ELSE m.content END, m.reply_to_id, q.sender_name, q.sender_type, q.content, m.metadata_json, m.sender_name, m.tool_calls_json \
+                "SELECT CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN 'user' ELSE m.sender_type END, CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN '[Team context from '||m.sender_name||'] '||m.content ELSE m.content END, m.reply_to_id, q.sender_name, q.sender_type, q.content, CASE WHEN m.sender_type='system' THEN m.metadata_json END, m.sender_name, m.tool_calls_json \
                  FROM cowork_messages m \
                  LEFT JOIN cowork_messages q \
                    ON q.id = m.reply_to_id AND q.thread_id = m.thread_id AND q.deleted_at IS NULL \
@@ -3454,7 +3454,11 @@ fn replay_persisted_tool_calls(
     raw_json: &str,
     row_idx: usize,
 ) -> Option<(Vec<ToolCallRef>, Vec<ChatMessage>)> {
-    let arr = serde_json::from_str::<Value>(raw_json).ok()?;
+    crate::transcript::cached_replay(raw_json,row_idx,|| decode_replay(raw_json,row_idx))
+}
+
+fn decode_replay(raw_json:&str,row_idx:usize)->Option<(Vec<ToolCallRef>,Vec<ChatMessage>)>{
+    let arr = crate::transcript::decode_tools(raw_json,false)?;
     let calls = arr.as_array()?;
     if calls.is_empty() {
         return None;

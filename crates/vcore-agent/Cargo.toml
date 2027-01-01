@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+flate2 = "1"
 tempfile = "3"
 vcore-terminal = { path = "../vcore-terminal" }
 anyhow.workspace = true

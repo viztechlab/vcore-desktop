@@ -100,8 +100,13 @@ pub async fn handle(s: &AppState, team: &str, member: &str, a: &Value) -> Result
             } else {
                 Vec::new()
             };
+            let size=payload.len() as i64;
+            let blob=if size>0 {Some(crate::asset_files::put(s,payload).await?)}else{None};
+            let mut tx=db.begin().await?;
             sqlx::query("INSERT INTO channel_assets(id,team,sender,filename,mime,music,payload,complete,bytes,touched,global_music,music_info,music_cover,music_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-                .bind(&key).bind(team).bind(member).bind(name).bind(mime).bind(music).bind(&payload).bind(cmd=="upload").bind(payload.len() as i64).bind(now).bind(global).bind(info.to_string()).bind(cover).bind(hash).execute(db).await?;
+                .bind(&key).bind(team).bind(member).bind(name).bind(mime).bind(music).bind(Vec::<u8>::new()).bind(cmd=="upload").bind(size).bind(now).bind(global).bind(info.to_string()).bind(cover).bind(hash).execute(&mut *tx).await?;
+            if let Some(blob)=blob{crate::asset_files::insert(&mut tx,&key,0,&blob).await?;}
+            tx.commit().await?;
             return Ok(json!({"id":key}));
         }
         "append" | "finish" | "abort" => {
@@ -131,12 +136,8 @@ pub async fn handle(s: &AppState, team: &str, member: &str, a: &Value) -> Result
                 "Upload expired or offset mismatch"
             );
             if cmd == "append" {
-                sqlx::query("INSERT INTO channel_asset_parts(asset,start,data) VALUES(?,?,?)")
-                    .bind(id)
-                    .bind(offset)
-                    .bind(&part)
-                    .execute(&mut *tx)
-                    .await?;
+                let hash=crate::asset_files::put(s,part).await?;
+                crate::asset_files::insert(&mut tx,id,offset,&hash).await?;
             }
             tx.commit().await?;
             return Ok(json!({"ok":true}));
@@ -216,8 +217,10 @@ pub async fn handle(s: &AppState, team: &str, member: &str, a: &Value) -> Result
                 let mut buf = Vec::new();
                 while (buf.len() as i64) < len && offset + (buf.len() as i64) < size {
                     let pos = offset + buf.len() as i64;
-                    let part:Vec<u8>=sqlx::query_scalar("SELECT substr(data,?-start+1,?) FROM channel_asset_parts WHERE asset=? AND start<=? ORDER BY start DESC LIMIT 1")
-                        .bind(pos).bind(len-buf.len() as i64).bind(id).bind(pos).fetch_one(db).await?;
+                    let left=(len-buf.len() as i64).min(size-pos);
+                    let (start,hash,mut part):(i64,Option<String>,Vec<u8>)=sqlx::query_as("SELECT start,blob_hash,substr(data,?-start+1,?) FROM channel_asset_parts WHERE asset=? AND start<=? ORDER BY start DESC LIMIT 1")
+                        .bind(pos).bind(left).bind(id).bind(pos).fetch_one(db).await?;
+                    if let Some(hash)=hash{part=crate::asset_files::read(s,&hash,(pos-start) as u64,left as u64).await?;}
                     ensure!(!part.is_empty(), "Missing file data");
                     buf.extend(part);
                 }

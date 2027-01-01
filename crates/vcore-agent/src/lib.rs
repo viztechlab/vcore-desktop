@@ -2,6 +2,7 @@ pub mod loop_runner;
 mod router;
 mod harness;
 pub mod meter;
+pub mod transcript;
 mod verification;
 pub mod media_proxy;
 pub mod prompt;

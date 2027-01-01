@@ -1159,6 +1159,9 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+import {TranscriptCache} from './transcript-cache';
+const transcriptCache=new TranscriptCache();
+const transcriptIdentity=()=>JSON.stringify([getApiBase(),localStorage.getItem('vcore.accessToken'),localStorage.getItem('vcore.pairToken')]);
 export const vcoreApi = {
   health: () => req<{ ok: boolean; service: string; version: string; mode: AppMode }>('/health'),
   getMode: () => req<ModeStatus>('/api/mode'),
@@ -1265,7 +1268,22 @@ export const vcoreApi = {
     req<ThreadDto>(`/api/ai-cowork/threads/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteThread: (id: string) =>
     req<{ ok: boolean }>(`/api/ai-cowork/threads/${id}`, { method: 'DELETE' }),
-  listMessages: (threadId: string) => req<MessageDto[]>(`/api/ai-cowork/threads/${threadId}/messages`),
+  listMessages: async (threadId:string, preview?:(rows:MessageDto[])=>void) => {
+    const root='/api/ai-cowork/threads/'+encodeURIComponent(threadId);
+
+    const account=transcriptIdentity();
+    try{
+      return await transcriptCache.load(account,threadId,async (known,limit)=>{
+        if(transcriptIdentity()!==account)throw new Error('Account changed');
+        return req<{order:[string,number][];rows:MessageDto[];more:boolean}>(root+'/message-sync',{method:'POST',body:JSON.stringify({known,limit})});
+      },preview);
+    }catch(e){
+      if(transcriptIdentity()!==account)throw e;
+      return req<MessageDto[]>(root+'/messages');
+    }
+  },
+  searchMessages: (query:string)=>req<string[]>('/api/ai-cowork/message-search',{method:'POST',body:JSON.stringify({query})}),
+  storageReport: ()=>req<Record<string,number>>('/api/ai-cowork/storage-report'),
   runAgent: (
     threadId: string,
     payload: {

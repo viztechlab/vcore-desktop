@@ -32,6 +32,7 @@ async fn main() -> Result<()> {
     );
 
     let mut state = AppState::new(db, config);
+    vcore_server::asset_files::initialize(&state).await;
     vcore_server::init_socket_io(&mut state);
     vcore_server::git_credentials::init_helper(&state).await;
     vcore_server::pairing::init_on_startup(&state).await;
