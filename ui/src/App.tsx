@@ -2347,6 +2347,7 @@ export function App() {
           content: text,
           replyToId: pendingReply?.id,
         });
+        clearPendingRedo(activeThreadId);
         const [rows, updatedThreads] = await Promise.all([
           listChatMessages(activeThreadId),
           vcoreApi.listThreads().catch(() => null),
@@ -2440,6 +2441,10 @@ export function App() {
       setPermMode(perm);
       void saveThreadSettings(activeThreadId, { permissionMode: perm });
       return;
+    }
+    // Any real user message supersedes a pending Redo branch (matches server).
+    if (activeThreadId && !/^\/(undo|redo)\b/i.test(text)) {
+      clearPendingRedo(activeThreadId);
     }
     const threadBusy = activeStreaming;
     if (threadBusy && !opts?.bypassQueue) {
@@ -2727,6 +2732,16 @@ export function App() {
     } catch (e) {
       setStatusError(e instanceof Error ? e.message : 'Failed to undo message');
       listChatMessages(threadId).then(setMessages).catch(() => undefined);
+    }
+  }
+
+  function clearPendingRedo(threadId: string | null | undefined) {
+    if (!threadId) return;
+    if (redoItem?.threadId === threadId) {
+      setRedoItem(null);
+      if (serverOnline) {
+        vcoreApi.dismissRedo(threadId).catch(() => {});
+      }
     }
   }
 

@@ -2722,18 +2722,50 @@ async fn start_run_inner(
     // and clear any pending Redo branch since a new user turn supersedes it.
     // A background wake is a continuation, not a user turn: skip it so Undo
     // keeps pointing at the tree before the user's last request.
-    if !recovering && !is_wake && !remote && !linked {
-    if let Ok(Some(pre_oid)) = vcore_git::checkpoint_snapshot(&workspace_root, "pre-run").await {
-        let last_user_id: Option<(String,)> = sqlx::query_as(
-            "SELECT id FROM cowork_transcript WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
-             ORDER BY created_at DESC, rowid DESC LIMIT 1",
-        )
-        .bind(&thread_id)
-        .fetch_optional(state.db.pool())
-        .await
-        .ok()
-        .flatten();
-        if let Some((uid,)) = last_user_id {
+    if !recovering && !is_wake {
+        let mut cleared_with_checkpoint = false;
+        if !remote && !linked {
+            if let Ok(Some(pre_oid)) = vcore_git::checkpoint_snapshot(&workspace_root, "pre-run").await {
+                let last_user_id: Option<(String,)> = sqlx::query_as(
+                    "SELECT id FROM cowork_transcript WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                )
+                .bind(&thread_id)
+                .fetch_optional(state.db.pool())
+                .await
+                .ok()
+                .flatten();
+                if let Some((uid,)) = last_user_id {
+                    let row: Option<(String,)> =
+                        sqlx::query_as("SELECT settings_json FROM cowork_threads WHERE id = ?")
+                            .bind(&thread_id)
+                            .fetch_optional(state.db.pool())
+                            .await
+                            .ok()
+                            .flatten();
+                    let mut settings: Value = row
+                        .and_then(|(s,)| serde_json::from_str(&s).ok())
+                        .unwrap_or_else(|| json!({}));
+                    if !settings.is_object() {
+                        settings = json!({});
+                    }
+                    if !settings.get("msgCheckpoints").map(|v| v.is_object()).unwrap_or(false) {
+                        settings["msgCheckpoints"] = json!({});
+                    }
+                    settings["msgCheckpoints"][uid] = json!(pre_oid);
+                    if let Some(obj) = settings.as_object_mut() {
+                        obj.remove("pendingUndo");
+                    }
+                    let _ = sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = ?")
+                        .bind(settings.to_string())
+                        .bind(&thread_id)
+                        .execute(state.db.pool())
+                        .await;
+                    cleared_with_checkpoint = true;
+                }
+            }
+        }
+        if !cleared_with_checkpoint {
             let row: Option<(String,)> =
                 sqlx::query_as("SELECT settings_json FROM cowork_threads WHERE id = ?")
                     .bind(&thread_id)
@@ -2741,47 +2773,20 @@ async fn start_run_inner(
                     .await
                     .ok()
                     .flatten();
-            let mut settings: Value = row
-                .and_then(|(s,)| serde_json::from_str(&s).ok())
-                .unwrap_or_else(|| json!({}));
-            if !settings.is_object() {
-                settings = json!({});
-            }
-            if !settings.get("msgCheckpoints").map(|v| v.is_object()).unwrap_or(false) {
-                settings["msgCheckpoints"] = json!({});
-            }
-            settings["msgCheckpoints"][uid] = json!(pre_oid);
-            if let Some(obj) = settings.as_object_mut() {
-                obj.remove("pendingUndo");
-            }
-            let _ = sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = ?")
-                .bind(settings.to_string())
-                .bind(&thread_id)
-                .execute(state.db.pool())
-                .await;
-        }
-    } else {
-        let row: Option<(String,)> =
-            sqlx::query_as("SELECT settings_json FROM cowork_threads WHERE id = ?")
-                .bind(&thread_id)
-                .fetch_optional(state.db.pool())
-                .await
-                .ok()
-                .flatten();
-        if let Some((s,)) = row {
-            if let Ok(mut settings) = serde_json::from_str::<Value>(&s) {
-                if let Some(obj) = settings.as_object_mut() {
-                    if obj.remove("pendingUndo").is_some() {
-                        let _ = sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = ?")
-                            .bind(settings.to_string())
-                            .bind(&thread_id)
-                            .execute(state.db.pool())
-                            .await;
+            if let Some((s,)) = row {
+                if let Ok(mut settings) = serde_json::from_str::<Value>(&s) {
+                    if let Some(obj) = settings.as_object_mut() {
+                        if obj.remove("pendingUndo").is_some() {
+                            let _ = sqlx::query("UPDATE cowork_threads SET settings_json = ? WHERE id = ?")
+                                .bind(settings.to_string())
+                                .bind(&thread_id)
+                                .execute(state.db.pool())
+                                .await;
+                        }
                     }
                 }
             }
         }
-    }
     }
 
 
