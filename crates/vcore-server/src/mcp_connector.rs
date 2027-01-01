@@ -18,7 +18,10 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{
+    engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD},
+    Engine as _,
+};
 use chrono::{DateTime, Duration, Utc};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -1325,6 +1328,21 @@ fn meta_tool_definitions() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "name": "vcore_save_binary",
+            "description": "Save a binary file (PNG, JPG, WebP, GIF, MP4, PDF, etc.) into the active VCORE workspace from base64, a data URL, or an HTTP/HTTPS download URL.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Target file path relative to the active workspace (or absolute path), e.g. 'assets/banner.png' or 'public/demo.gif'" },
+                    "base64": { "type": "string", "description": "Base64-encoded file bytes (or data URL)" },
+                    "dataUrl": { "type": "string", "description": "Optional data URL such as 'data:image/png;base64,...'" },
+                    "url": { "type": "string", "description": "Optional HTTP/HTTPS URL to download and save to path" }
+                },
+                "required": ["path"]
+            }
+        }),
     ]
 }
 
@@ -1627,6 +1645,9 @@ async fn execute_mcp_tool_call(
         "vcore_select_context" => {
             return handle_select_context(state, session_id, args).await;
         }
+        "vcore_save_binary" => {
+            return handle_save_binary(state, session_id, args).await;
+        }
         _ => {}
     }
 
@@ -1665,7 +1686,7 @@ async fn execute_mcp_tool_call(
             host_call: Some(host_call),
         };
         return match registry.execute(name, args, &tool_ctx).await {
-            Ok(val) => {
+            Ok(mut val) => {
                 if name == "thread_create" {
                     if let (Some(tid), Some(title)) = (
                         val.get("threadId").and_then(|v| v.as_str()),
@@ -1677,6 +1698,13 @@ async fn execute_mcp_tool_call(
                                 &json!({ "threadId": tid, "type": "ai", "title": title }),
                             );
                         }
+                    }
+                }
+                if val.get("delivered").and_then(|v| v.as_bool()) == Some(true) {
+                    if let Some(media_res) =
+                        try_inline_mcp_media(&mut val, &ctx_info.workspace_root).await
+                    {
+                        return media_res;
                     }
                 }
                 mcp_text_result(val, false)
@@ -1696,6 +1724,175 @@ async fn execute_mcp_tool_call(
         }
         Err(e) => mcp_text_result(json!({ "error": e.to_string() }), true),
     }
+}
+
+/// Converts VCORE `read_file` media metadata (`delivered: true`) into native
+/// MCP `image` / `audio` content blocks so remote clients (Claude, Gemini,
+/// ChatGPT, Grok) receive the actual binary media inline in `tools/call`.
+async fn try_inline_mcp_media(val: &mut Value, workspace_root: &std::path::Path) -> Option<Value> {
+    const MAX_INLINE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
+    let kind = val.get("type").and_then(|v| v.as_str())?.to_string();
+    if kind != "image" && kind != "audio" {
+        return None;
+    }
+    let mime = val.get("mime").and_then(|v| v.as_str())?.to_string();
+    let rel_or_abs = val.get("path").and_then(|v| v.as_str())?;
+    let p = PathBuf::from(rel_or_abs);
+    let full = if p.is_absolute() {
+        p
+    } else {
+        workspace_root.join(rel_or_abs)
+    };
+    let meta = tokio::fs::metadata(&full).await.ok()?;
+    if !meta.is_file() || meta.len() > MAX_INLINE_BYTES {
+        return None;
+    }
+    let bytes = tokio::fs::read(&full).await.ok()?;
+    let b64 = B64_STD.encode(&bytes);
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "note".to_string(),
+            json!(format!("Attached inline as MCP {kind} content.")),
+        );
+    }
+    let meta_text = serde_json::to_string_pretty(val).unwrap_or_else(|_| val.to_string());
+    Some(json!({
+        "content": [
+            { "type": "text", "text": meta_text },
+            { "type": kind, "data": b64, "mimeType": mime }
+        ],
+        "isError": false
+    }))
+}
+
+async fn handle_save_binary(state: &AppState, session_id: &str, args: Value) -> Value {
+    const MAX_SAVE_BYTES: usize = 50 * 1024 * 1024; // 50 MB
+    let raw_path = args
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if raw_path.is_empty() {
+        return mcp_text_result(json!({ "error": "Missing required 'path' parameter." }), true);
+    }
+
+    let ctx = resolve_session_context(state, session_id).await;
+    let candidate = PathBuf::from(raw_path);
+    let target = if candidate.is_absolute() {
+        candidate
+    } else {
+        ctx.workspace_root.join(raw_path)
+    };
+
+    let b64_input = args
+        .get("base64")
+        .or_else(|| args.get("dataUrl"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let url_input = args
+        .get("url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (bytes, source) = if let Some(raw) = b64_input {
+        let stripped = raw
+            .split_once(";base64,")
+            .map(|(_, rest)| rest)
+            .unwrap_or(raw);
+        let compact: String = stripped.chars().filter(|c| !c.is_whitespace()).collect();
+        match B64_STD.decode(&compact) {
+            Ok(b) => (b, "base64"),
+            Err(e) => {
+                return mcp_text_result(
+                    json!({ "error": format!("Invalid base64 data: {e}") }),
+                    true,
+                );
+            }
+        }
+    } else if let Some(url) = url_input {
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return mcp_text_result(
+                json!({ "error": "URL must start with https:// or http://." }),
+                true,
+            );
+        }
+        let client = match reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                return mcp_text_result(
+                    json!({ "error": format!("HTTP client error: {e}") }),
+                    true,
+                );
+            }
+        };
+        let resp = match client.get(url).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                return mcp_text_result(
+                    json!({ "error": format!("Failed to download URL: {e}") }),
+                    true,
+                );
+            }
+        };
+        if !resp.status().is_success() {
+            return mcp_text_result(
+                json!({ "error": format!("Download failed with HTTP {}", resp.status()) }),
+                true,
+            );
+        }
+        match resp.bytes().await {
+            Ok(b) => (b.to_vec(), "url"),
+            Err(e) => {
+                return mcp_text_result(
+                    json!({ "error": format!("Failed reading response body: {e}") }),
+                    true,
+                );
+            }
+        }
+    } else {
+        return mcp_text_result(
+            json!({ "error": "Provide either 'base64', 'dataUrl', or 'url'." }),
+            true,
+        );
+    };
+
+    if bytes.len() > MAX_SAVE_BYTES {
+        return mcp_text_result(
+            json!({ "error": format!("File exceeds 50 MB limit ({} bytes).", bytes.len()) }),
+            true,
+        );
+    }
+
+    if let Some(parent) = target.parent() {
+        if let Err(e) = tokio::fs::create_dir_all(parent).await {
+            return mcp_text_result(
+                json!({ "error": format!("Could not create parent directory: {e}") }),
+                true,
+            );
+        }
+    }
+
+    if let Err(e) = tokio::fs::write(&target, &bytes).await {
+        return mcp_text_result(
+            json!({ "error": format!("Could not write file: {e}") }),
+            true,
+        );
+    }
+
+    mcp_text_result(
+        json!({
+            "ok": true,
+            "path": crate::workspace_routes::path_to_display(&target),
+            "bytes": bytes.len(),
+            "source": source,
+        }),
+        false,
+    )
 }
 
 async fn handle_select_context(state: &AppState, session_id: &str, args: Value) -> Value {
