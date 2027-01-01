@@ -54,6 +54,9 @@ impl Timeline {
         if let Some(name) = name.filter(|s| *s != "tool" || row["args"]["tool"].is_null()) {
             row["args"]["tool"] = json!(name.chars().take(96).collect::<String>());
         }
+        if let Some(provider) = step["provider"].as_str().filter(|s| !s.is_empty()) {
+            row["args"]["provider"] = json!(provider);
+        }
         if !info["parameters"].is_null() {
             row["args"]["parameters"] = preview(&info["parameters"], 16384);
         }

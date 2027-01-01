@@ -118,7 +118,7 @@ pub struct ThreadDto {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agy_default_mode: Option<String>,
+    pub cli_default_mode: Option<String>,
     pub id: String,
     pub code: Option<String>,
     pub name: String,
@@ -178,7 +178,7 @@ pub struct ProviderDto {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderGroupDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agy_default_mode: Option<String>,
+    pub cli_default_mode: Option<String>,
     pub id: String,
     pub name: String,
     pub provider_type: String,

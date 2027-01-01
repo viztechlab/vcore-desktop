@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AgentCheckout, MergeResult, BenchmarkResult, ProviderDto } from '../lib/api';
+import { isCliAgentProvider } from '../lib/providerCatalog';
 
 export interface Lab {
   models: Pick<ProviderDto, 'id' | 'name' | 'modelId' | 'providerType'>[];
@@ -52,7 +53,7 @@ export function AgentLab({
   const [results, setResults] = useState<BenchmarkResult[]>([]);
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState('');
-  const direct = lab.models.filter((m) => !['opencode_local', 'antigravity'].includes(m.providerType));
+  const direct = lab.models.filter((m) => m.providerType !== 'opencode_local' && !isCliAgentProvider(m.providerType));
   const selected = direct.filter((m) => models.includes(m.id)).map((m) => m.id);
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);

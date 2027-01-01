@@ -152,7 +152,7 @@ export interface BenchmarkResult {
 }
 
 export interface ProviderDto {
-  agyDefaultMode?: string | null;
+  cliDefaultMode?: string | null;
   id: string;
   code?: string | null;
   name: string;
@@ -206,7 +206,7 @@ export interface ProviderDto {
 }
 
 export interface ProviderGroupDto {
-  agyDefaultMode?: string | null;
+  cliDefaultMode?: string | null;
   id: string;
   name: string;
   providerType: string;
@@ -274,7 +274,7 @@ export interface ModelDefaultsDto {
 }
 
 export interface ProviderGroupUpsertPayload {
-  agyDefaultMode?: string | null;
+  cliDefaultMode?: string | null;
   name?: string;
   providerType?: string;
   apiType?: string;
@@ -358,6 +358,20 @@ export interface AntigravityInstallState {
   downloadedBytes: number;
   totalBytes?: number | null;
   error?: string | null;
+}
+
+export interface CliAgentStatusDto {
+  providerType: string;
+  displayName: string;
+  binaryName: string;
+  installed: boolean;
+  path?: string | null;
+  version?: string | null;
+  installHint?: string | null;
+  supportsAcp: boolean;
+  supportsNative: boolean;
+  supportsMcp: boolean;
+  supportsHybrid: boolean;
 }
 
 export interface OAuthStartResult {
@@ -1357,6 +1371,8 @@ export const vcoreApi = {
     req<{ installed: boolean; path?: string | null; version?: string | null; installHint?: string | null }>(
       '/api/ai-cowork/providers/antigravity/status',
     ),
+  getCliAgentStatus: (providerType: string) =>
+    req<CliAgentStatusDto>(`/api/ai-cowork/providers/cli-agent/${encodeURIComponent(providerType)}/status`),
   startAntigravityInstall: () =>
     req<AntigravityInstallState>('/api/ai-cowork/providers/antigravity/install', { method: 'POST' }),
   getAntigravityInstallStatus: () =>

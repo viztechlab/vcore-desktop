@@ -478,8 +478,8 @@ impl LlmClient {
     }
 
     pub async fn stream(&self, req: LlmRequest, tx: mpsc::Sender<LlmEvent>) -> Result<()> {
-        if req.provider_type == "antigravity" {
-            return crate::antigravity::stream_antigravity_cli(req, tx).await;
+        if crate::cli_agents::is_cli_agent_provider(&req.provider_type) {
+            return crate::cli_agents::stream_cli_agent_native(req, tx).await;
         }
         match req.api_type {
             WireApiType::Messages => self.stream_anthropic(req, tx).await,
@@ -864,8 +864,8 @@ impl LlmClient {
         api_key: Option<&str>,
         custom_headers: Option<&HashMap<String, String>>,
     ) -> Result<Vec<String>> {
-        if provider_type == "antigravity" {
-            return Ok(crate::antigravity::discover_agy_models()
+        if crate::cli_agents::is_cli_agent_provider(provider_type) {
+            return Ok(crate::cli_agents::discover_cli_agent_models(provider_type)
                 .await
                 .into_iter()
                 .map(|m| m.id)
@@ -945,8 +945,8 @@ impl LlmClient {
         api_key: Option<&str>,
         custom_headers: Option<&HashMap<String, String>>,
     ) -> Result<Vec<DiscoveredModel>> {
-        if provider_type == "antigravity" {
-            return Ok(crate::antigravity::discover_agy_models().await);
+        if crate::cli_agents::is_cli_agent_provider(provider_type) {
+            return Ok(crate::cli_agents::discover_cli_agent_models(provider_type).await);
         }
         let default_base = match provider_type {
             "opencode_zen" => "https://opencode.ai/inference/openai/v1",

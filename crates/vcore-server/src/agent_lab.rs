@@ -187,8 +187,8 @@ async fn benchmark(
         let backend = crate::ai_backend::row_to_resolved(&s, &row).await;
         if matches!(
             backend.provider_type.as_str(),
-            "opencode_local" | "antigravity" | "orchestrator"
-        ) {
+            "opencode_local" | "orchestrator"
+        ) || vcore_llm::is_cli_agent_provider(&backend.provider_type) {
             return Err(bad("Use direct API models for tool-free comparisons."));
         }
         models.push(backend);

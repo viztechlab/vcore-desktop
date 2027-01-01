@@ -97,7 +97,7 @@ export function AgyStep({ tc, openChange }: { tc: UiToolCall; openChange: OpenCh
       </summary>
       <div className="min-w-0 space-y-2 border-t border-[var(--border-muted)] p-2">
         <p className="break-all text-[var(--text-muted)]">
-          Antigravity · {String(args.tool ?? 'Step')} · {running ? 'Running' : failed ? 'Failed' : 'Completed'}
+          {String(args.provider ?? 'Antigravity')} · {String(args.tool ?? 'Step')} · {running ? 'Running' : failed ? 'Failed' : 'Completed'}
         </p>
         {usage && (
           <p className="break-words">

@@ -92,7 +92,7 @@ Install and sign in to the official CLI on the target under the account that run
 
 ### Choose an Antigravity mode
 
-In a private local or direct remote thread, open Context > Agent run > Antigravity. The selection is stored per thread as agyMode and applies only to the Antigravity provider. A legacy remote thread with agyLocalMcp enabled keeps VCORE MCP until the next explicit selection. Existing chats with no mode otherwise keep Native. New private chats store agyMode as group. Settings > AI Backends > Manage group & models sets the execution default for each Antigravity group. VCORE MCP is the fallback for groups without a mode and standalone models. Resolve the group from the active backend on each turn. Manual choices persist until the user selects Group default. Only show this control in Context when the composer selects Antigravity.
+In a private local or direct remote thread, open Context > Agent run. The selection is stored per thread as cliMode and applies to built-in CLI agent providers. Existing chats with no mode keep Native. New private chats store cliMode as group. Settings > AI Backends > Manage group & models sets the execution default (`cli_default_mode`) for each CLI agent group. VCORE MCP is the fallback for groups without a mode and standalone models. Resolve the group from the active backend on each turn. Manual choices persist until the user selects Group default. Only show this control in Context when the composer selects a built-in CLI agent.
 
 | Mode | Local project | Remote project |
 | --- | --- | --- |
@@ -108,6 +108,16 @@ For a remote project:
 - VCORE MCP or Hybrid uses the local CLI and local sign-in. The remote machine only needs its normal VCORE workspace connection. Remote content and tool results are sent to the local agent. Use this mode only when that access is appropriate. Commands run with the remote account's rights and can reach outside the project.
 
 Both MCP modes start agy acp --sandbox for each turn. Register vcore_local or vcore_remote through session/new with a per-turn bearer token on loopback. Wait for tools/list before sending the conversation. Do not rely on a scratch mcp_config.json being loaded or change the user's global MCP configuration. A new session replays conversation history. The timeline shows bridge calls and reported ACP tool updates. File and Git reads, writes, edits and commands use the existing remote workspace transport and chat permissions. Recheck the binding after approval. A failed bridge must never trigger a local project retry.
+
+### Additional built-in CLI agents
+
+The same Native, VCORE MCP and Hybrid modes are available for other local coding CLI providers in Settings > AI Backends:
+
+- **Claude Code (`claude_code`)**: Native uses `claude -p --input-format stream-json --output-format stream-json --verbose`. VCORE MCP passes an ephemeral `--mcp-config` with `--strict-mcp-config` and `--disallowedTools`. Hybrid gates native tool requests through `--permission-prompt-tool` on the loopback MCP bridge.
+- **OpenAI Codex CLI (`codex_cli`)**: Native uses `codex exec --json --skip-git-repo-check -`. VCORE MCP and Hybrid use `codex-acp` when installed, or pass ephemeral `-c mcp_servers.<server>` overrides to `codex exec`.
+- **ACP-native CLIs**: **GitHub Copilot CLI (`copilot_cli`)**, **Gemini CLI (`gemini_cli`)**, **OpenCode ACP (`opencode_acp`)**, **Cursor CLI (`cursor_cli`)**, **Kiro CLI (`kiro_cli`)**, **Qwen Code CLI (`qwen_code`)**, and **Cline CLI (`cline_cli`)** run over the generic ACP client (`crates/vcore-llm/src/acp_client.rs`). When an ACP agent does not advertise `mcpCapabilities.http`, VCORE automatically bridges through an ephemeral stdio-to-HTTP MCP shim in the turn's scratch directory.
+
+For remote workspaces, non-Antigravity CLI agents run locally in VCORE MCP or Hybrid mode using `vcore_remote` tools, so no remote CLI installation is required. Group default execution modes (`mcp`, `native`, `hybrid`) apply to all built-in CLI agent groups.
 
 ## Regression checks
 

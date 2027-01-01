@@ -14,10 +14,11 @@ import { formatContextWindow } from './ModelPicker';
 import { ProviderMark } from './ProviderMark';
 import { ProviderGroupModal } from './ProviderGroupModal';
 import { ShareDialog } from './ShareDialog';
-import { PROVIDER_CATALOG, providerDefaultAuthMode, providerDefaultName, providerTypeLabel } from '../lib/providerCatalog';
+import { PROVIDER_CATALOG, isCliAgentProvider, providerDefaultAuthMode, providerDefaultName, providerTypeLabel } from '../lib/providerCatalog';
 import type { AuthMode } from '../lib/providerCatalog';
 import { AuthModeFields } from './AuthModeFields';
 import { AntigravityCliNotice } from './AntigravityCliNotice';
+import { CliAgentNotice } from './CliAgentNotice';
 
 type EditorTab = 'general' | 'fallback' | 'orchestrator' | 'headers' | 'multimodal' | 'params';
 
@@ -1182,6 +1183,9 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
 
                 {draft.providerType === 'antigravity' && (
                   <AntigravityCliNotice active={draft.providerType === 'antigravity'} />
+                )}
+                {draft.providerType !== 'antigravity' && isCliAgentProvider(draft.providerType) && (
+                  <CliAgentNotice providerType={draft.providerType} active />
                 )}
 
                 {draft.providerType !== 'orchestrator' && (

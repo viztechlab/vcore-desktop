@@ -42,7 +42,16 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
   { value: 'gemini_oauth', label: 'Google Gemini (OAuth)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'gemini-2.5-pro', keyOptional: true },
   { value: 'azure_openai', label: 'Azure OpenAI', defaultUrl: '', apiType: 'chat-completions', placeholder: 'gpt-4o', keyOptional: false },
   { value: 'm365_copilot', label: 'Microsoft 365 Copilot', defaultUrl: '', apiType: 'chat-completions', placeholder: 'gpt-4o', keyOptional: true },
-  { value: 'antigravity', label: 'Antigravity Built-in (agy CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'gemini-4-hydrogen', keyOptional: true },
+  { value: 'antigravity', label: 'Antigravity Built-in (agy CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'gemini-4-hydrogen', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'claude_code', label: 'Claude Code Built-in (claude CLI)', defaultUrl: '', apiType: 'messages', placeholder: 'sonnet', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'codex_cli', label: 'OpenAI Codex Built-in (codex CLI)', defaultUrl: '', apiType: 'responses', placeholder: 'gpt-5-codex', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'copilot_cli', label: 'GitHub Copilot Built-in (copilot CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'default', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'gemini_cli', label: 'Gemini CLI Built-in (gemini CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'gemini-2.5-pro', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'opencode_acp', label: 'OpenCode ACP Built-in (opencode CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'default', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'cursor_cli', label: 'Cursor Agent Built-in (cursor-agent CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'auto', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'kiro_cli', label: 'Kiro CLI Built-in (kiro-cli)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'default', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'qwen_code', label: 'Qwen Code Built-in (qwen CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'qwen3-coder-plus', keyOptional: true, badge: 'CLI Agent' },
+  { value: 'cline_cli', label: 'Cline CLI Built-in (cline CLI)', defaultUrl: '', apiType: 'chat-completions', placeholder: 'default', keyOptional: true, badge: 'CLI Agent' },
 
   // ── Gateways & cloud inference ───────────────────────────────────────────
   { value: 'vercel_ai_gateway', label: 'Vercel AI Gateway', defaultUrl: 'https://ai-gateway.vercel.sh/v1', apiType: 'chat-completions', placeholder: 'anthropic/claude-sonnet-4', keyOptional: false, badge: 'Gateway' },
@@ -124,6 +133,50 @@ export function providerDefaultAuthMode(providerType: string): AuthMode {
 
 export function providerSupportsOAuth(providerType: string): boolean {
   return providerAuthModes(providerType).includes('oauth');
+}
+
+export const CLI_AGENT_PROVIDER_TYPES = new Set<string>([
+  'antigravity',
+  'claude_code',
+  'codex_cli',
+  'copilot_cli',
+  'gemini_cli',
+  'opencode_acp',
+  'cursor_cli',
+  'kiro_cli',
+  'qwen_code',
+  'cline_cli',
+]);
+
+export function isCliAgentProvider(providerType?: string | null): boolean {
+  return Boolean(providerType && CLI_AGENT_PROVIDER_TYPES.has(providerType));
+}
+
+export function cliAgentShortName(providerType?: string | null): string {
+  switch (providerType) {
+    case 'antigravity':
+      return 'AGY';
+    case 'claude_code':
+      return 'Claude Code';
+    case 'codex_cli':
+      return 'Codex';
+    case 'copilot_cli':
+      return 'Copilot';
+    case 'gemini_cli':
+      return 'Gemini CLI';
+    case 'opencode_acp':
+      return 'OpenCode';
+    case 'cursor_cli':
+      return 'Cursor';
+    case 'kiro_cli':
+      return 'Kiro';
+    case 'qwen_code':
+      return 'Qwen Code';
+    case 'cline_cli':
+      return 'Cline';
+    default:
+      return providerTypeLabel(providerType || 'CLI Agent');
+  }
 }
 
 export function providerOAuthLabel(providerType: string): string | null {

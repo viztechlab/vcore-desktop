@@ -228,7 +228,7 @@ async fn windows_agent_roundtrip() -> anyhow::Result<()> {
             !choice.is_empty()
         );
     }
-    assert_eq!(chat.settings_json["agyMode"], "group");
+    assert_eq!(chat.settings_json["cliMode"], "group");
     let Json(project) = crate::project_routes::projects_create(
         State(s.clone()), Json(serde_json::from_value(json!({
             "name":"Mixed", "defaultPermissionMode":"auto", "workspaceFolders":[key, "user"], "defaultWorkspaceKey":key
@@ -241,7 +241,7 @@ async fn windows_agent_roundtrip() -> anyhow::Result<()> {
         Json(serde_json::from_value(json!({"title":"Project","projectId":project.id}))?)
     ).await.unwrap();
     assert_eq!(project_chat.settings_json["permissionMode"], "auto");
-    assert_eq!(project_chat.settings_json["agyMode"], "group");
+    assert_eq!(project_chat.settings_json["cliMode"], "group");
     assert_eq!(project_chat.settings_json["steps"], 8);
     let Json(manual) = crate::create_thread(State(s.clone()), HeaderMap::new(),
         Json(serde_json::from_value(json!({"title":"Override","projectId":project.id,

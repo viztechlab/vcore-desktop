@@ -370,7 +370,7 @@ impl AgentRunner {
         overflow: bool,
         background: bool,
     ) -> Result<Summary> {
-        anyhow::ensure!(backend.provider_type!="antigravity","Use native AGY conversation management or select an API model for compaction.");
+        anyhow::ensure!(!vcore_llm::is_cli_agent_provider(&backend.provider_type),"Use native CLI conversation management or select an API model for compaction.");
         let previous = history.first().filter(|m| is_checkpoint(m));
         let first = usize::from(previous.is_some());
         anyhow::ensure!(history.len() > first, "Nothing to compact yet");

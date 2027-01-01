@@ -31,7 +31,7 @@ pub(super) async fn resolve(
     if project.is_some() {
         apply_thread_settings(&mut settings, &layer(state, owner, project).await?);
     }
-    settings["agyMode"]=json!("group");
+    settings["cliMode"]=json!("group");
     Ok(settings)
 }
 

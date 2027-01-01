@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { RemoteWorkspaceDto } from '../lib/api';
+import { cliAgentShortName } from '../lib/providerCatalog';
 import { Combobox } from './ui/Combobox';
 
 export type SetupAction = 'check' | 'install' | 'login';
@@ -71,41 +72,46 @@ export function RemoteAgySetup({
   );
 }
 
-export interface AgyWorkspace {
+export interface CliWorkspace {
   groupMode?: string | null;
   name: string;
   openTerminal?: () => void;
 }
 
-export function AgyMode({
+export function CliMode({
+  providerType = 'antigravity',
   workspace,
   settings,
   running,
   save,
 }: {
-  workspace: AgyWorkspace;
+  providerType?: string;
+  workspace: CliWorkspace;
   settings: Record<string, unknown>;
   running: boolean;
   save: (patch: Record<string, unknown>) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const isAgy = !providerType || providerType === 'antigravity';
+  const title = isAgy ? 'Antigravity' : cliAgentShortName(providerType);
+  const short = isAgy ? 'AGY' : cliAgentShortName(providerType);
   const remote = !!workspace.openTerminal;
-  const mode = settings.agyMode ?? (remote && settings.agyLocalMcp === true ? 'mcp' : 'native');
+  const mode = settings.cliMode ?? 'native';
   const options = [
-    { value: 'native', label: 'Native', sublabel: 'Run AGY on ' + workspace.name },
-    { value: 'mcp', label: 'VCORE MCP', badge: 'Recommended', sublabel: 'Local AGY with VCORE workspace tools' },
+    { value: 'native', label: 'Native', sublabel: `Run ${short} on ${workspace.name}` },
+    { value: 'mcp', label: 'VCORE MCP', badge: 'Recommended', sublabel: `Local ${short} with VCORE workspace tools` },
     { value: 'hybrid', label: 'Hybrid', sublabel: 'Native actions may bypass VCORE approvals' },
   ];
   const group = options.find((option) => option.value === workspace.groupMode) ?? options[1];
   const selected = mode === 'group' ? group : (options.find((option) => option.value === mode) ?? options[0]);
   return (
     <details className="space-y-2">
-      <summary className="cursor-pointer font-medium">Antigravity · {selected.label}</summary>
+      <summary className="cursor-pointer font-medium">{title} · {selected.label}</summary>
       <Combobox
         size="sm"
         className="w-full"
-        ariaLabel="Antigravity execution mode"
+        ariaLabel={`${title} execution mode`}
         value={mode === 'group' ? 'group' : selected.value}
         disabled={busy || running}
         options={[{ value: 'group', label: 'Group default', sublabel: group.label }, ...options]}
@@ -113,7 +119,7 @@ export function AgyMode({
           setBusy(true);
           setError('');
           try {
-            await save({ agyMode: value, agyLocalMcp: null });
+            await save({ cliMode: value });
           } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
           } finally {
@@ -124,24 +130,24 @@ export function AgyMode({
       <p className="text-[var(--text-muted)]">
         {selected.value === 'native'
           ? remote
-            ? 'Install and sign in on ' + workspace.name + ' under Terminal > Antigravity setup.'
-            : 'AGY runs in the local project with its own tools and permissions.'
+            ? isAgy
+              ? 'Install and sign in on ' + workspace.name + ' under Terminal > Antigravity setup.'
+              : `Native remote execution is only available for Antigravity. Choose VCORE MCP or Hybrid to use ${short} on ${workspace.name}.`
+            : `${short} runs in the local project with its own tools and permissions.`
           : selected.value === 'mcp'
             ? remote
-              ? 'AGY runs locally and receives tool results from ' + workspace.name + '.'
-              : 'AGY uses local VCORE tools. Sign in on this device.'
+              ? `${short} runs locally and receives tool results from ${workspace.name}.`
+              : `${short} uses local VCORE tools. Sign in on this device.`
             : remote
-              ? 'Sign in locally. AGY can use native web and planning tools. Project files, Git and commands use MCP on ' +
-                workspace.name +
-                '.'
-              : 'Sign in locally. AGY can use its own tools alongside VCORE tools in the local project.'}
+              ? `Sign in locally. ${short} can use native web and planning tools. Project files, Git and commands use MCP on ${workspace.name}.`
+              : `Sign in locally. ${short} can use its own tools alongside VCORE tools in the local project.`}
       </p>
       {selected.value === 'hybrid' && (
         <p className="text-amber-500">
           Native actions can run outside VCORE permissions and budgets. Read-only runs use MCP mode.
         </p>
       )}
-      {remote && selected.value === 'native' && (
+      {isAgy && remote && selected.value === 'native' && (
         <button
           type="button"
           className="rounded-md border border-[var(--border-muted)] px-2 py-1 hover:bg-[var(--bg-hover)]"

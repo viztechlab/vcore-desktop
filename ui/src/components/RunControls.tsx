@@ -1,7 +1,8 @@
 import { RawMessages } from './RawMessages';
 import { AgentOptions } from './AgentOptions';
 import { Settings2, SlidersHorizontal, History, FlaskConical, GitBranch, Activity } from 'lucide-react';
-import { AgyMode, type AgyWorkspace } from './RemoteAgySetup';
+import { CliMode, type CliWorkspace } from './RemoteAgySetup';
+import { isCliAgentProvider } from '../lib/providerCatalog';
 import { AgentLab, money, type Lab } from './AgentLab';
 import { compareModels, reviewRun, type RunTrace as Trace } from '../lib/run-review';
 import { useRef, useState } from 'react';
@@ -18,7 +19,7 @@ export interface Controls {
   running: boolean;
   agentSettings?: () => void;
   providerType?: string | null;
-  agyWorkspace?: AgyWorkspace;
+  cliWorkspace?: CliWorkspace;
   lab?: Lab;
   worktree?: () => Promise<void>;
 }
@@ -34,7 +35,7 @@ export function RunControls({
   refresh,
   worktree,
   lab,
-  agyWorkspace,
+  cliWorkspace,
   providerType,
   agentSettings,
 }: Controls & { messages: MessageDto[] }) {
@@ -145,7 +146,7 @@ export function RunControls({
         )}
       </nav>
       <div hidden={page !== 'Run'} className="space-y-3">
-        {agyWorkspace && <div className="truncate text-[var(--text-muted)]">Workspace · {agyWorkspace.name}</div>}
+        {cliWorkspace && <div className="truncate text-[var(--text-muted)]">Workspace · {cliWorkspace.name}</div>}
         {trace && (
           <div className="grid grid-cols-3 gap-1">
             {[
@@ -160,8 +161,8 @@ export function RunControls({
             ))}
           </div>
         )}
-        {providerType === 'antigravity' && agyWorkspace && (
-          <AgyMode workspace={agyWorkspace} settings={settings} running={running} save={save} />
+        {isCliAgentProvider(providerType) && cliWorkspace && (
+          <CliMode providerType={providerType ?? undefined} workspace={cliWorkspace} settings={settings} running={running} save={save} />
         )}
         {!!tasks.length && (
           <details>

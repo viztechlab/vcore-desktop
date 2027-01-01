@@ -1,9 +1,9 @@
 #[path = "compaction.rs"]
 mod compaction;
-#[path = "agy_activity.rs"]
-mod agy_activity;
-#[path = "agy_mcp.rs"]
-mod agy_mcp;
+#[path = "cli_activity.rs"]
+mod cli_activity;
+#[path = "cli_mcp.rs"]
+mod cli_mcp;
 
 use crate::media_proxy::{prepare_messages, MediaCache};
 use crate::prompt::build_prompt_parts;
@@ -972,7 +972,7 @@ impl AgentRunner {
                 None => estimate_history_tokens(&system, &history,
                     estimate_tool_schema_tokens(&registry.active_definitions(&cfg.mode, &searched_tools))),
             };
-            if cfg.provider_type!="antigravity" && estimate >= compaction::ceiling(context_window) && !history.is_empty()
+            if !vcore_llm::is_cli_agent_provider(&cfg.provider_type) && estimate >= compaction::ceiling(context_window) && !history.is_empty()
                 && !history.last().is_some_and(compaction::is_checkpoint)
             {
                 let comp_id = tokio::select! {
@@ -1096,7 +1096,7 @@ impl AgentRunner {
             let mut stream_finish_reason = String::from("stop");
             let mut latest_usage: Option<UsageStats> = None;
             let mut tool_order: Vec<String> = Vec::new();
-            let mut agy=agy_activity::Timeline::default();
+            let mut agy=cli_activity::Timeline::default();
             let mut tool_names: HashMap<String, String> = HashMap::new();
             let mut tool_arg_bufs: HashMap<String, String> = HashMap::new();
             let mut last_err: Option<anyhow::Error> = None;
@@ -1138,14 +1138,17 @@ impl AgentRunner {
                     .await;
                     restore_scope(&mut prepared_messages, &scope, &history);
                     let mut custom_headers = backend.custom_headers.clone();
+                    let is_cli_agent = vcore_llm::is_cli_agent_provider(&backend.provider_type);
                     let mut agy_location = agy_location.clone();
-                    let mut agy_mode = agy_mcp::mode(&thread_settings, remote.is_some());
-                    if backend.provider_type == "antigravity" {
-                        if thread_settings["agyMode"] == "group" {
+                    let mut agy_mode = cli_mcp::mode(&thread_settings);
+                    if is_cli_agent {
+                        let cli_display = vcore_llm::cli_agent_display_name(&backend.provider_type);
+                        let cli_short = vcore_llm::cli_agent_short_name(&backend.provider_type);
+                        if thread_settings["cliMode"] == "group" {
                             let id = if idx == 0 { &self.backend_id } else { &backend.id };
                             let group: Option<String> = sqlx::query_scalar(
-                                "SELECT g.agy_default_mode FROM ai_backend_configs b JOIN ai_provider_groups g ON g.id=b.group_id WHERE b.id=? AND g.provider_type='antigravity'"
-                            ).bind(id).fetch_optional(self.db.pool()).await?.flatten();
+                                "SELECT g.cli_default_mode FROM ai_backend_configs b JOIN ai_provider_groups g ON g.id=b.group_id WHERE b.id=? AND g.provider_type=?"
+                            ).bind(id).bind(&backend.provider_type).fetch_optional(self.db.pool()).await?.flatten();
                             agy_mode = match group.as_deref() {
                                 Some("native") => "native",
                                 Some("hybrid") => "hybrid",
@@ -1154,11 +1157,11 @@ impl AgentRunner {
                         }
                         if agy_mode != "native" {
                             let label = if agy_mode == "hybrid" { "Hybrid" } else { "VCORE MCP" };
-                            agy_location = format!("Local AGY / {label} / {agy_location}");
+                            agy_location = format!("Local {cli_short} / {label} / {agy_location}");
                         }
                         let _ = tx.send(AgentEvent::Focus {
                             thread_id: cfg.thread_id.clone(),
-                            focus: format!("Antigravity / {agy_location}"),
+                            focus: format!("{cli_display} / {agy_location}"),
                         }).await;
                         let map = custom_headers.get_or_insert_with(HashMap::new);
                         map.insert(
@@ -1198,9 +1201,11 @@ impl AgentRunner {
                     let llm_client = self.llm.clone();
                     let custom_llm = self.custom_llm.clone();
                     let llm_cancel = cancel.clone();
-                    let bridge = if agy_mode != "native" && backend.provider_type == "antigravity" {
-                        let mut bridge = agy_mcp::Bridge::new(self, policy.clone(), tx.clone(), &cfg,
+                    let bridge = if agy_mode != "native" && is_cli_agent {
+                        let mut bridge = cli_mcp::Bridge::new(self, policy.clone(), tx.clone(), &cfg,
                             last.is_some() || self.recovering, cancel.clone());
+                        bridge.provider_type = backend.provider_type.clone();
+                        bridge.provider_label = vcore_llm::cli_agent_display_name(&backend.provider_type).into();
                         if remote.is_none() {
                             bridge.local = Some(ToolContext {
                                 versions: versions.clone(), terminals: self.terminals.clone(),
@@ -1218,13 +1223,17 @@ impl AgentRunner {
                     let agy_key=self.remote_key;
                     let unsupported_agy=self.workspace_call.is_some() || team || !cfg.is_admin;
                     let llm_task = tokio::spawn(async move {
-                        if req.provider_type=="antigravity" {
-                            anyhow::ensure!(!unsupported_agy, "Use Antigravity in your own private local or remote workspace.");
+                        if vcore_llm::is_cli_agent_provider(&req.provider_type) {
+                            let label = vcore_llm::cli_agent_display_name(&req.provider_type);
+                            anyhow::ensure!(!unsupported_agy, "Use {label} in your own private local or remote workspace.");
                             if let Some(bridge) = bridge {
                                 return bridge.run(agy_remote, req, llm_tx).await;
                             }
                             if let Some(binding)=agy_remote{
-                                return agy_activity::remote_turn(&agy_db,agy_key,binding,req,llm_tx).await;
+                                if req.provider_type == "antigravity" {
+                                    return cli_activity::remote_turn(&agy_db,agy_key,binding,req,llm_tx).await;
+                                }
+                                anyhow::bail!("Native remote execution is only available for Antigravity. Switch {label} to VCORE MCP or Hybrid mode in Context > Agent run to work on remote workspaces.");
                             }
                         }
                         if let Some(hook) = custom_llm {

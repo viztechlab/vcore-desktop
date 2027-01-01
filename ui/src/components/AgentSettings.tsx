@@ -55,7 +55,7 @@ export function AgentSettings({
     setError('');
     try {
       const overrides: Settings = reset ? {} : { ...data.overrides };
-      delete overrides.agyMode;
+      delete overrides.cliMode;
       for (const [key, value] of Object.entries(patch)) {
         const base = global ? undefined : data.global[key];
         const empty = key === 'toolRules' ? [] : typeof value === 'boolean' ? false : null;

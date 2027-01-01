@@ -43,9 +43,9 @@ try {
     window.showProvider = (providerType, groupMode) =>
       root.render(
         createElement(RunControls, {
-          settings: { alwaysAllowedTools: ['edit'], agyMode: groupMode ? 'group' : undefined },
+          settings: { alwaysAllowedTools: ['edit'], cliMode: groupMode ? 'group' : undefined },
           providerType,
-          agyWorkspace: { name: 'Fixture', groupMode, openTerminal: () => window.calls.push('open-terminal') },
+          cliWorkspace: { name: 'Fixture', groupMode, openTerminal: () => window.calls.push('open-terminal') },
           lab: {
             models: ['alpha', 'beta'].map((id) => ({
               id,
@@ -260,31 +260,31 @@ try {
     .locator('div.font-medium')
     .filter({ hasText: /^VCORE MCP$/ })
     .click();
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { agyMode: 'mcp', agyLocalMcp: null });
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { cliMode: 'mcp' });
   await page.getByTitle('Native', { exact: true }).click();
   await click('Hybrid');
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { agyMode: 'hybrid', agyLocalMcp: null });
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { cliMode: 'hybrid' });
   await page.evaluate(async () => {
     const { createRoot, createElement } = await import('/test-entry.js');
-    const { AgyMode } = await import('/src/components/RemoteAgySetup.tsx');
+    const { CliMode } = await import('/src/components/RemoteAgySetup.tsx');
     const el = document.createElement('div');
     el.id = 'local-mode';
     document.body.append(el);
     const root = createRoot(el);
     window.renderMode = (remote, settings, running = false) =>
       root.render(
-        createElement(AgyMode, {
+        createElement(CliMode, {
           workspace: remote ? { name: 'Fixture', openTerminal: () => {} } : { name: 'this device' },
           settings,
           running,
           save: async (patch) => window.renderMode(remote, patch),
         }),
       );
-    window.renderMode(true, { agyLocalMcp: true });
+    window.renderMode(true, { cliMode: 'mcp' });
   });
   const localMode = page.locator('#local-mode');
   await localMode.getByText('Antigravity · VCORE MCP').click();
-  await page.evaluate(() => window.renderMode(false, { agyLocalMcp: true }));
+  await page.evaluate(() => window.renderMode(false, { cliMode: 'native' }));
   await localMode.getByText(/AGY runs in the local project/).waitFor();
   assert.equal(await localMode.getByText('Open remote terminal').count(), 0);
   for (const [current, next] of [
@@ -390,7 +390,7 @@ try {
     const el = document.createElement('div');
     el.id = 'defaults';
     document.body.append(el);
-    const layers = { global: { agyMode: 'mcp', steps: 8 }, project: {} };
+    const layers = { global: { cliMode: 'mcp', steps: 8 }, project: {} };
     window.fetch = async (url, init) => {
       if (!url.includes('/agent-defaults')) throw new Error('Unexpected request ' + url);
       const scope = url.includes('?project=abc') ? 'project' : 'global';
@@ -425,7 +425,7 @@ try {
     const { createRoot, createElement } = await import('/test-entry.js');
     const { ProviderGroupModal } = await import('/src/components/ProviderGroupModal.tsx');
     const { vcoreApi } = await import('/src/lib/api.ts');
-    vcoreApi.updateProviderGroup = async (id, patch) => window.calls.push([id, patch.agyDefaultMode]);
+    vcoreApi.updateProviderGroup = async (id, patch) => window.calls.push([id, patch.cliDefaultMode]);
     vcoreApi.syncProviderGroup = async () => ({});
     window.fetch = async () => Response.json({});
     const el = document.createElement('div');
@@ -435,7 +435,7 @@ try {
       root.render(
         createElement(ProviderGroupModal, {
           open: true,
-          group: { id: providerType, name: 'Fixture group', providerType, agyDefaultMode: 'hybrid' },
+          group: { id: providerType, name: 'Fixture group', providerType, cliDefaultMode: 'hybrid' },
           existingModels: [],
           onClose: () => {},
           onSaved: async () => {},

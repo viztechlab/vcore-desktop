@@ -13,6 +13,8 @@ use vcore_remote::workspace::{execute, relative};
 pub(super) struct Bridge {
     pub(super) local: Option<ToolContext>,
     pub(super) hybrid: bool,
+    pub(super) provider_type: String,
+    pub(super) provider_label: String,
     db: DbPool,
     key: Option<[u8; 32]>,
     thread: String,
@@ -29,11 +31,10 @@ pub(super) struct Bridge {
     gate: tokio::sync::Mutex<()>,
 }
 type Binding = Option<(String, String)>;
-pub(super) fn mode(settings: &Value, remote: bool) -> &'static str {
-    match settings["agyMode"].as_str() {
+pub(super) fn mode(settings: &Value) -> &'static str {
+    match settings["cliMode"].as_str() {
         Some("hybrid") => "hybrid",
         Some("mcp") => "mcp",
-        None if remote && settings["agyLocalMcp"] == true => "mcp",
         _ => "native",
     }
 }
@@ -60,6 +61,8 @@ impl Bridge {
             auth: format!("Bearer {}", uuid::Uuid::new_v4()),
             local: None,
             hybrid: false,
+            provider_type: "antigravity".into(),
+            provider_label: "Antigravity".into(),
             gate: Default::default(),
             ready: Default::default(),
             events: None,
@@ -83,7 +86,7 @@ impl Bridge {
         let _revoke = self.cancel.clone().drop_guard();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
-        let dir = tempfile::Builder::new().prefix("vcore-agy-").tempdir()?;
+        let dir = tempfile::Builder::new().prefix("vcore-cli-").tempdir()?;
         let url = format!("http://{addr}/mcp");
         let auth = self.auth.clone();
         let ready = self.ready.clone();
@@ -102,8 +105,10 @@ impl Bridge {
             Err(anyhow!("Workspace MCP listener stopped"))
         };
         let counter = state.0.counter.clone();
+        let provider_label = state.0.provider_label.clone();
         let confirm = move |tool: Value| {
             let state = state.clone();
+            let provider_label = provider_label.clone();
             async move {
                 let (bridge, binding) = &*state;
                 let _guard = bridge.gate.lock().await;
@@ -112,7 +117,11 @@ impl Bridge {
                     return false;
                 }
                 bridge
-                    .confirm("native AGY tool", &tool, "this device, outside MCP")
+                    .confirm(
+                        &format!("native {provider_label} tool"),
+                        &tool,
+                        "this device, outside MCP",
+                    )
                     .await
                     .is_ok()
                     && bridge.check_binding(binding).await.is_ok()
@@ -121,7 +130,7 @@ impl Bridge {
                     && bridge.policy.reserve(1)
             }
         };
-        let session = vcore_llm::antigravity::stream_workspace_mcp(
+        let session = vcore_llm::stream_cli_agent_mcp(
             req, tx, &cwd, url, auth, ready, remote, hybrid, counter, confirm,
         );
         tokio::select! {
@@ -132,7 +141,7 @@ impl Bridge {
 
     async fn confirm(&self, name: &str, args: &Value, scope: &str) -> Result<()> {
         let questions = normalize_questions(
-            &json!({"questions":[{"header":"Antigravity permission",
+            &json!({"questions":[{"header":format!("{} permission", self.provider_label),
                 "question":format!("Allow {name} ({scope})?\n{}",args.to_string().chars().take(4000).collect::<String>()),
                 "options":["Allow once","Deny"],"custom":false}]}),
         );
@@ -254,6 +263,22 @@ impl Bridge {
             tools.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object",
                 "properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":!write}}));
         }
+        if self.hybrid && self.provider_type == "claude_code" && self.writable {
+            tools.push(json!({
+                "name": "vcore_confirm_native",
+                "description": "Ask VCORE Desktop to approve a native Claude Code tool call",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "tool_name": { "type": "string" },
+                        "input": { "type": "object" },
+                        "tool_use_id": { "type": "string" }
+                    },
+                    "required": ["tool_name"]
+                },
+                "annotations": { "readOnlyHint": true }
+            }));
+        }
         tools
     }
 
@@ -261,6 +286,33 @@ impl Bridge {
         let _guard = self.gate.lock().await;
         ensure!(!self.cancel.is_cancelled(), "Turn has ended");
         let name = params["name"].as_str().context("Missing tool name")?;
+        if name == "vcore_confirm_native" && self.hybrid && self.provider_type == "claude_code" {
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let tool_name = args["tool_name"].as_str().unwrap_or("native tool");
+            let input = args.get("input").cloned().unwrap_or_else(|| json!({}));
+            let approved = self.writable
+                && !self.final_step
+                && self
+                    .confirm(
+                        &format!("native Claude Code tool `{tool_name}`"),
+                        &input,
+                        "this device, outside MCP",
+                    )
+                    .await
+                    .is_ok()
+                && self.check_binding(binding).await.is_ok()
+                && !self.cancel.is_cancelled()
+                && self.policy.end(0, false).is_none()
+                && self.policy.reserve(1);
+            return Ok(if approved {
+                json!({ "behavior": "allow", "updatedInput": input })
+            } else {
+                json!({ "behavior": "deny", "message": "Denied by VCORE Desktop permission prompt" })
+            });
+        }
         let schema = self
             .tools()
             .into_iter()
@@ -371,7 +423,7 @@ async fn handle(
         "initialize" => {
             json!({"protocolVersion":match body.pointer("/params/protocolVersion").and_then(Value::as_str){
             Some("2025-11-25")=>"2025-11-25",Some("2025-03-26")=>"2025-03-26",_=>"2025-06-18"
-        },"capabilities":{"tools":{}},"serverInfo":{"name":"vcore_remote","version":env!("CARGO_PKG_VERSION")}})
+        },"capabilities":{"tools":{}},"serverInfo":{"name":if binding.is_some(){"vcore_remote"}else{"vcore_local"},"version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
         "tools/list" => {
@@ -384,7 +436,7 @@ async fn handle(
                 .counter
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 + 1;
-            let mut step = json!({"step_index":index,"step_type":"tool","state":"ACTIVE","tool_name":body["params"]["name"],
+            let mut step = json!({"step_index":index,"step_type":"tool","provider":bridge.provider_label,"state":"ACTIVE","tool_name":body["params"]["name"],
                 "tool_info":{"parameters":body["params"]["arguments"]}});
             if let Some(tx) = bridge.events.as_ref().and_then(|sender| sender.upgrade()) {
                 let _ = tx.send(LlmEvent::HarnessStep { step: step.clone() }).await;
@@ -445,6 +497,8 @@ mod tests {
             counter: Default::default(),
             local: None,
             hybrid: false,
+            provider_type: "antigravity".into(),
+            provider_label: "Antigravity".into(),
             gate: Default::default(),
         }
     }
@@ -566,19 +620,10 @@ mod tests {
     }
 
     #[test]
-    fn mode_defaults_and_migration() {
-        for remote in [true, false] {
-            assert_eq!(mode(&json!({}), remote), "native");
-            for choice in ["native", "mcp", "hybrid"] {
-                assert_eq!(
-                    mode(&json!({"agyMode":choice,"agyLocalMcp":true}), remote),
-                    choice
-                );
-            }
-            assert_eq!(
-                mode(&json!({"agyLocalMcp":true}), remote),
-                if remote { "mcp" } else { "native" }
-            );
+    fn mode_defaults() {
+        assert_eq!(mode(&json!({})), "native");
+        for choice in ["native", "mcp", "hybrid"] {
+            assert_eq!(mode(&json!({"cliMode":choice})), choice);
         }
     }
 

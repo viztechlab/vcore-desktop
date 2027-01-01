@@ -5114,11 +5114,11 @@ export function App() {
                       review: () => setRightTab('git'),
                       refresh: refreshThreads,
                       agentSettings: () => { setSettingsSection('agent'); setViewMode('settings'); },
-                      agyWorkspace: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.liveGuest || activeThread.settingsJson?.roomThreadFor ? undefined : typeof activeThread.settingsJson?.remoteId === 'string' ? {
-                        groupMode: activeProvider?.agyDefaultMode,
+                      cliWorkspace: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.liveGuest || activeThread.settingsJson?.roomThreadFor ? undefined : typeof activeThread.settingsJson?.remoteId === 'string' ? {
+                        groupMode: activeProvider?.cliDefaultMode,
                         name: String(activeThread.settingsJson.remoteName || 'remote workspace'),
                         openTerminal: () => { setRightTab('terminal'); setRightOpen(true); },
-                      } : { name: 'this device', groupMode: activeProvider?.agyDefaultMode },
+                      } : { name: 'this device', groupMode: activeProvider?.cliDefaultMode },
                       lab: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : {
                         models: providers.filter(p => p.isActive && p.providerType !== 'orchestrator'),
                         list: () => vcoreApi.agentCheckouts(activeThread.id),
