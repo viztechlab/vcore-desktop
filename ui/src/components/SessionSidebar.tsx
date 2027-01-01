@@ -443,6 +443,8 @@ export function SessionSidebar({
   }, [collapsed]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const renameSessionRef = useRef<{ id: string; done: boolean } | null>(null);
   const [menuThreadId, setMenuThreadId] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -859,11 +861,52 @@ export function SessionSidebar({
   }
 
   function openRename(t: ThreadDto) {
+    renameSessionRef.current = { id: t.id, done: false };
     setEditingId(t.id);
     setEditTitle(t.title);
     setMenuThreadId(null);
     setMenuAnchor(null);
   }
+
+  function cancelRename() {
+    if (renameSessionRef.current) renameSessionRef.current.done = true;
+    setEditingId(null);
+  }
+
+  async function commitRename(t: ThreadDto) {
+    const session = renameSessionRef.current;
+    if (!session || session.id !== t.id || session.done) return;
+    session.done = true;
+    const next = editTitle.trim();
+    setEditingId(null);
+    if (!next || next === (t.title || '').trim()) return;
+    await onPatchThread(t.id, { title: next });
+  }
+
+  // F2 renames the focused (or active) conversation row while the sidebar has focus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F2' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('dialog[open]')) return;
+      const aside = sidebarRef.current;
+      const active = document.activeElement as HTMLElement | null;
+      if (!aside || !active || !aside.contains(active)) return;
+      if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable) return;
+      if (editingId) return;
+      const rowId = active.closest('[data-thread-id]')?.getAttribute('data-thread-id');
+      const target = rowId
+        ? threads.find((t) => t.id === rowId)
+        : activeThreadId
+          ? threads.find((t) => t.id === activeThreadId)
+          : undefined;
+      if (!target || target.threadType === 'direct') return;
+      e.preventDefault();
+      openRename(target);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threads, activeThreadId, editingId]);
 
   function avatarFor(t: ThreadDto): string {
     const code = typeof (t.settingsJson as Record<string, unknown> | undefined)?.assistantCode === 'string'
@@ -1028,6 +1071,10 @@ export function SessionSidebar({
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onSelectThread(t.id);
+          } else if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (t.threadType !== 'direct') openRename(t);
           }
         }}
         className={`cowork-row group relative w-full flex items-center ${
@@ -1074,22 +1121,24 @@ export function SessionSidebar({
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
               onClick={(e) => e.stopPropagation()}
-              onKeyDown={async (e) => {
-                if (e.key === 'Enter' && editTitle.trim()) {
-                  await onPatchThread(t.id, { title: editTitle.trim() });
-                  setEditingId(null);
+              onBlur={() => void commitRename(t)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void commitRename(t);
                 } else if (e.key === 'Escape') {
-                  setEditingId(null);
+                  e.preventDefault();
+                  cancelRename();
                 }
               }}
             />
             <button
               type="button"
               className="p-0.5 rounded hover:bg-[var(--bg-hover)]"
-              onClick={async (e) => {
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
                 e.stopPropagation();
-                if (editTitle.trim()) await onPatchThread(t.id, { title: editTitle.trim() });
-                setEditingId(null);
+                void commitRename(t);
               }}
             >
               <Check size={12} />
@@ -1097,9 +1146,10 @@ export function SessionSidebar({
             <button
               type="button"
               className="p-0.5 rounded hover:bg-[var(--bg-hover)]"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation();
-                setEditingId(null);
+                cancelRename();
               }}
             >
               <X size={12} />
@@ -1525,6 +1575,7 @@ export function SessionSidebar({
   return (
     <>
       <aside
+        ref={sidebarRef}
         className="flex flex-col min-h-0 h-full select-none shrink-0"
         style={{ width, background: 'var(--bg-sidebar)' }}
       >
