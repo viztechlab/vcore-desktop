@@ -84,6 +84,12 @@ export class ContinuousVoice {
       return;
     }
     if (this.phase !== 'thinking' && this.phase !== 'transcribing') return;
+    // While waiting for a review approval (`asking`), let the user speak their
+    // confirmation ("allow"/"deny") instead of cancelling the pending review.
+    if (this.lastState?.status === 'asking') {
+      this.setPhase('listening');
+      return;
+    }
     this.turn++;
     this.pendingEpoch = undefined;
     window.clearTimeout(this.poll);
@@ -214,7 +220,12 @@ export class ContinuousVoice {
       this.pendingEpoch = state.epoch;
     }
     this.events.state(state);
-    if (['asking', 'working', 'recording'].includes(state.status)) return;
+    if (state.status === 'asking') {
+      // Keep listening so the user can speak "allow"/"deny" while the review dialog is open.
+      if (this.phase === 'thinking') this.setPhase('listening');
+      return;
+    }
+    if (['working', 'recording'].includes(state.status)) return;
     window.clearTimeout(this.poll);
     this.pendingEpoch = undefined;
     this.started = undefined;

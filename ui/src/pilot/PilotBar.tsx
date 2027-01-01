@@ -257,8 +257,15 @@ export function PilotBar({
       if (epoch !== undefined && next.epoch >= epoch && (!next.liveActive || next.epoch !== epoch)) closeLiveRef.current();
       setState(prev => prev && prev.epoch > next.epoch ? prev : next);
     });
-    sock.on('pilot:bar', (ev: { payload?: { action: string; data: { epoch: number; pcm?: string; query?: string } } }) => {
+    sock.on('pilot:bar', (ev: { payload?: { action: string; data: { epoch: number; pcm?: string; query?: string; id?: string } } }) => {
       const p = ev.payload;
+      if (p?.action === 'task-autosent' && p.data?.id) {
+        window.dispatchEvent(new CustomEvent('pilot-job-submitted', { detail: p.data.id }));
+        setTaskPanel(null);
+      }
+      if (p?.action === 'task-cancel') {
+        setTaskPanel(null);
+      }
       if (p?.action === 'task-list' && pilotWindows.isNativeAvailable()) {
         setInlineSettingsOpen(false);
         setTaskPanel({ review: 0, draft: '' });
@@ -405,6 +412,9 @@ export function PilotBar({
       submittingRef.current = true;
       setLocalError(null);
       setInlineSettingsOpen(false);
+      if (fromVoice && (settings?.voiceConfirmations ?? true)) {
+        window.dispatchEvent(new CustomEvent('pilot-voice-transcript', { detail: cleaned }));
+      }
       if (!fromVoice) { setInput(''); setTranscript(''); }
       try {
         const next = await pilotApi.run(cleaned, { fromVoice });
@@ -417,7 +427,7 @@ export function PilotBar({
         submittingRef.current = false;
       }
     },
-    [],
+    [settings?.voiceConfirmations],
   );
 
   const toggleVoice = useCallback(async () => {
@@ -484,16 +494,6 @@ export function PilotBar({
     }
   }, [listening, settings, submitCommand]);
 
-  useEffect(() => {
-    if (!settings || !state || listened.current === showCount) return;
-    listened.current = showCount;
-    if (settings.enabled && settings.listenOnOpen && !isBusy && !listening &&
-        settings.voiceMode !== 'off') {
-      const t = window.setTimeout(() => { void toggleVoice(); }, 0);
-      return () => window.clearTimeout(t);
-    }
-  }, [settings, state, showCount, isBusy, listening, toggleVoice]);
-
   const stateLiveActive = state?.liveActive;
   const statePinnedWindowTitle = state?.pinnedWindowTitle;
   const toggleLive = useCallback(async () => {
@@ -519,7 +519,14 @@ export function PilotBar({
       const native = chooseConversation(settings, Boolean(statePinnedWindowTitle), selected, caps.liveBackends);
       if (!native) {
         const voiceSession = new ContinuousVoice(caps, {
-          phase: setPhase, transcript: text => { setTranscript(text); setLocalError(null); },
+          phase: setPhase,
+          transcript: text => {
+            setTranscript(text);
+            setLocalError(null);
+            if (settings.voiceConfirmations ?? true) {
+              window.dispatchEvent(new CustomEvent('pilot-voice-transcript', { detail: text }));
+            }
+          },
           state: next => setState(prev => prev && prev.epoch > next.epoch ? prev : next), error: setLocalError, end: closeLive,
         });
         continuous.current = voiceSession;
@@ -549,6 +556,16 @@ export function PilotBar({
       setLocalError(e instanceof Error ? e.message : 'Could not start conversation.');
     }
   }, [stateLiveActive, statePinnedWindowTitle, settings, handleStop, closeLive, stopListening, interruptWork]);
+
+  useEffect(() => {
+    if (!settings || !state || listened.current === showCount) return;
+    listened.current = showCount;
+    if (settings.enabled && settings.listenOnOpen && !isBusy && !stateLiveActive &&
+        !liveAudio.current && !continuous.current && settings.voiceMode !== 'off') {
+      const t = window.setTimeout(() => { void toggleLive(); }, 0);
+      return () => window.clearTimeout(t);
+    }
+  }, [settings, state, showCount, isBusy, stateLiveActive, toggleLive]);
 
   // Auto-focus the floating Pilot bar when pausing OR when a running task finishes
   // so the user can immediately press Enter (Carry on), Esc (Stop), or type the next
@@ -1597,6 +1614,35 @@ export function PilotBar({
                     {lbl}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span style={{ color: 'var(--text-muted)' }}>Voice confirmations</span>
+              <div className="inline-flex rounded-lg border p-0.5 text-[11px]" style={{ borderColor: 'var(--border)' }}>
+                {(
+                  [
+                    [true, 'On'],
+                    [false, 'Off'],
+                  ] as const
+                ).map(([val, lbl]) => {
+                  const active = (settings.voiceConfirmations ?? true) === val;
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => void quickUpdateSetting({ voiceConfirmations: val })}
+                      className="px-2 py-0.5 rounded-md transition-colors"
+                      style={
+                        active
+                          ? { background: 'var(--bg-active)', color: 'var(--text)', fontWeight: 600 }
+                          : { color: 'var(--text-muted)' }
+                      }
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

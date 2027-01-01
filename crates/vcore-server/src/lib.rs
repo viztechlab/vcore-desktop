@@ -16,6 +16,7 @@ mod remote_io;
 mod remote_git;
 pub mod prefs_routes;
 pub mod pairing;
+pub mod mcp_connector;
 pub mod edge_tts;
 pub mod kokoro_tts;
 pub mod local_tts;
@@ -113,6 +114,7 @@ pub struct AppState {
     pub(crate) arcade: arcade::Library,
     pub(crate) music_defaults: music_defaults::MusicDefaults,
     pub(crate) pairing: pairing::PairingState,
+    pub(crate) mcp_connector: mcp_connector::McpConnectorState,
     pub(crate) artifacts: artifacts::Manager,
     pub(crate) automations: automation_engine::AutomationEngine,
     pub pilot: vcore_pilot::PilotEngine,
@@ -153,6 +155,7 @@ impl AppState {
             arcade: Default::default(),
             music_defaults: music_defaults::state(),
             pairing: Default::default(),
+            mcp_connector: Default::default(),
             artifacts: Default::default(),
             automations: automation_engine::AutomationEngine::new(),
             pilot,
@@ -560,6 +563,8 @@ pub fn build_http_routes(state: AppState) -> Router {
         .merge(prefs_routes::routes())
         .merge(cdp_browser::routes())
         .merge(pairing::routes())
+        .merge(mcp_connector::admin_routes())
+        .merge(mcp_connector::public_routes())
         .merge(voice_routes::routes())
         .merge(pilot_routes::routes())
         .layer(cors)
@@ -572,7 +577,8 @@ pub fn build_http_routes(state: AppState) -> Router {
                 || request.headers().contains_key(axum::http::header::AUTHORIZATION)
                 || request.headers().contains_key("x-vcore-pair-token")
                 || request.uri().query().is_some_and(|q| q.contains("token="));
-            if !has_pair_auth {
+            let is_public_mcp = crate::mcp_connector::is_public_mcp_path(request.uri().path());
+            if !has_pair_auth && !is_public_mcp {
                 if let Some(origin)=request.headers().get("origin"){
                     let allowed=origin.to_str().ok().and_then(|v|v.parse::<axum::http::Uri>().ok())
                         .is_some_and(|uri|matches!(uri.host(),Some("localhost"|"127.0.0.1"|"[::1]"|"tauri.localhost")));

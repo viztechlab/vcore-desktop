@@ -68,6 +68,7 @@ pub fn start_event_bridge(state: &AppState) {
         return;
     };
     let mut rx = state.pilot.subscribe();
+    let state_bg = state.clone();
     tokio::spawn(async move {
         loop {
             let ev = match rx.recv().await {
@@ -75,6 +76,33 @@ pub fn start_event_bridge(state: &AppState) {
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             };
+            if let PilotEvent::BarAction { action, data } = &ev {
+                if action == "task-autosend" {
+                    let epoch = data["epoch"].as_u64().unwrap_or(0);
+                    let st = state_bg.clone();
+                    let io_bg = io.clone();
+                    tokio::spawn(async move {
+                        match crate::pilot_tasks::auto_submit_proposal(&st, epoch).await {
+                            Ok((job_id, label)) => {
+                                st.pilot.complete_auto_task(epoch, &label).await;
+                                if let Some(ns) = io_bg.of("/cowork") {
+                                    let _ = ns.emit(
+                                        "pilot:bar",
+                                        &PilotEvent::BarAction {
+                                            action: "task-autosent".into(),
+                                            data: json!({ "id": job_id, "label": label, "epoch": epoch }),
+                                        },
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                st.pilot.fail_auto_task(epoch, &err).await;
+                            }
+                        }
+                    });
+                    continue;
+                }
+            }
             if let Some(ns) = io.of("/cowork") {
                 let event_name = match &ev {
                     PilotEvent::State(_) => "pilot:state",

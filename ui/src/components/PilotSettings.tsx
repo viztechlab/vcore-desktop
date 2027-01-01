@@ -41,9 +41,9 @@ interface PilotSettingsProps {
 }
 
 const ASK_BEFORE_OPTIONS: Array<{ value: AskBeforePolicy; label: string; hint: string }> = [
-  { value: 'matters', label: 'When it matters', hint: 'Ask before payments, deletes, sending, or terminal commands' },
+  { value: 'matters', label: 'When it matters', hint: 'Ask before payments, deletes, sending tasks, terminal commands, or screen mismatches' },
   { value: 'all', label: 'Every action', hint: 'Review every click, keystroke, and scroll before running' },
-  { value: 'never', label: 'Never', hint: 'Run without confirmation prompts (password fields still stay manual)' },
+  { value: 'never', label: 'Never', hint: 'Fully hands-free: auto-sends VCORE tasks and auto-continues on screen changes (password fields stay manual)' },
 ];
 
 const OFFLINE_COMMANDS: Array<{ cmd: string; desc: string }> = [
@@ -666,14 +666,14 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
 
           <div className="p-3.5 flex items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="font-medium text-[12.5px]">Auto-listen when Pilot opens</div>
+              <div className="font-medium text-[12.5px]">Auto-start Live Conversation when Pilot opens</div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                Start listening immediately when you press {settings.shortcut || 'Ctrl+Space'}.
+                Start Live Conversation immediately when you press {settings.shortcut || 'Ctrl+Space'}.
               </div>
             </div>
             <Switch
               checked={settings.listenOnOpen}
-              ariaLabel="Auto-listen when Pilot opens"
+              ariaLabel="Auto-start Live Conversation when Pilot opens"
               onCheckedChange={(checked) => void patchSettings({ listenOnOpen: checked })}
             />
           </div>
@@ -720,6 +720,20 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
                 );
               })}
             </div>
+          </div>
+
+          <div className="p-3.5 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="font-medium text-[12.5px]">Voice confirmations</div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                Approve actions, continue paused runs, send VCORE tasks, or cancel prompts by voice without clicking.
+              </div>
+            </div>
+            <Switch
+              checked={settings.voiceConfirmations ?? true}
+              ariaLabel="Voice confirmations"
+              onCheckedChange={(checked) => void patchSettings({ voiceConfirmations: checked })}
+            />
           </div>
 
           <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

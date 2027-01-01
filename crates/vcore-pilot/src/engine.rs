@@ -307,6 +307,8 @@ impl PilotEngine {
         if !cfg.enabled || !cfg.allow_vcore_system || epoch != self.current_epoch() {
             return Err(anyhow!("VCORE access is unavailable."));
         }
+        let auto_send = cfg.ask_before == AskBeforePolicy::Never;
+        drop(cfg);
         let trimmed = text.trim();
         let (routing, body) = trimmed.split_once('\n').unwrap_or(("#General", text));
         let (kind, destination) = match routing.chars().next() {
@@ -316,23 +318,61 @@ impl PilotEngine {
         };
         if body.trim().is_empty() || destination.chars().count() > 100 { return Err(anyhow!("Invalid task proposal.")); }
         *self.proposal.lock().await = Some(json!({"kind":kind, "target":destination, "prompt":body.trim(), "original":original, "epoch":epoch}));
-        let _ = self.events.send(PilotEvent::BarAction {action:"task-review".into(),data:json!({"epoch":epoch})});
+        let action = if auto_send { "task-autosend" } else { "task-review" };
+        let _ = self.events.send(PilotEvent::BarAction {action:action.into(),data:json!({"epoch":epoch})});
         Ok(())
     }
 
     async fn propose_turn(&self, epoch:u64, payload:&str, request:&str) -> Result<()> {
+        let auto_send = self.settings.read().await.ask_before == AskBeforePolicy::Never;
         self.propose(epoch,payload,Some(request)).await?;
         let mut st=self.state.write().await;
         if epoch!=self.current_epoch(){return Ok(())}
         st.epoch=epoch;
         st.last_request=Some(request.into());
-        st.status=PilotStatus::Reply;
-        st.status_text="Review task".into();
-        st.reply_text=Some("Review the VCORE task before sending.".into());
+        if auto_send {
+            st.status=PilotStatus::Working;
+            st.status_text="Sending task to VCORE…".into();
+            st.reply_text=None;
+        } else {
+            st.status=PilotStatus::Reply;
+            st.status_text="Review task".into();
+            st.reply_text=Some("Review the VCORE task before sending.".into());
+        }
         st.can_carry_on=false;
         drop(st);
         self.emit_state().await;
         Ok(())
+    }
+
+    pub async fn complete_auto_task(&self, epoch: u64, destination: &str) {
+        self.note_delegation(epoch).await;
+        let mut st = self.state.write().await;
+        if epoch != self.current_epoch() {
+            return;
+        }
+        if st.status == PilotStatus::Working && st.status_text.starts_with("Sending task") {
+            st.status = PilotStatus::Done;
+            st.status_text = format!("Sent to {destination}");
+            st.reply_text = None;
+            st.can_carry_on = false;
+        }
+        drop(st);
+        self.emit_state().await;
+    }
+
+    pub async fn fail_auto_task(&self, epoch: u64, err: &str) {
+        let mut st = self.state.write().await;
+        if epoch != self.current_epoch() {
+            return;
+        }
+        if st.status == PilotStatus::Working && st.status_text.starts_with("Sending task") {
+            st.status = PilotStatus::Error;
+            st.status_text = format!("Could not send task: {err}");
+            st.can_carry_on = false;
+        }
+        drop(st);
+        self.emit_state().await;
     }
 
     pub async fn load_settings(&self) -> PilotSettings {
@@ -648,8 +688,9 @@ impl PilotEngine {
             *guard = Some(pr);
             return Err(anyhow!("Approval ID mismatch."));
         }
-        if by_voice && decision == ReviewDecision::Allow && pr.request.needs_hand {
-            // ASK-6: paying, deleting, terminal run, and unknown clicks require manual hand.
+        let voice_ok = self.settings.read().await.voice_confirmations;
+        if by_voice && decision == ReviewDecision::Allow && pr.request.needs_hand && !voice_ok {
+            // ASK-6: paying, deleting, terminal run, and unknown clicks require manual hand unless voice confirmations are enabled.
             *guard = Some(pr);
             return Err(anyhow!(
                 "This action requires a manual click or keyboard confirmation."
@@ -1123,7 +1164,8 @@ impl PilotEngine {
         } else {
             raw_input
         };
-        let text = raw_input.trim().to_string();
+        let mut text = raw_input.trim().to_string();
+        let mut carry_on = carry_on;
         if text.is_empty() {
             return Ok(self.snapshot().await);
         }
@@ -1131,6 +1173,86 @@ impl PilotEngine {
         // VOICE-12: Standalone local voice "Stop" / "Berhenti" immediately stops everything.
         if is_standalone_stop_command(&text) {
             return Ok(self.stop().await);
+        }
+
+        // Voice confirmations: allow approving/denying pending action reviews,
+        // sending/cancelling proposed VCORE tasks, and continuing paused runs by voice.
+        if from_voice && !carry_on && self.settings.read().await.voice_confirmations {
+            let voice_yes = is_voice_confirm_yes(&text);
+            let voice_no = is_voice_confirm_no(&text);
+            if voice_yes || voice_no {
+                let pending_id = self
+                    .pending_review
+                    .lock()
+                    .await
+                    .as_ref()
+                    .map(|pr| pr.request.id.clone());
+                if let Some(review_id) = pending_id {
+                    let decision = if voice_yes {
+                        ReviewDecision::Allow
+                    } else {
+                        ReviewDecision::Deny
+                    };
+                    self.resolve_review(&review_id, decision, true).await?;
+                    return Ok(self.snapshot().await);
+                }
+
+                let cur_epoch = self.current_epoch();
+                let has_proposal = self
+                    .proposal
+                    .lock()
+                    .await
+                    .as_ref()
+                    .is_some_and(|p| p["epoch"] == cur_epoch);
+                if has_proposal {
+                    if voice_yes {
+                        let _ = self.events.send(PilotEvent::BarAction {
+                            action: "task-autosend".into(),
+                            data: json!({ "epoch": cur_epoch }),
+                        });
+                        {
+                            let mut st = self.state.write().await;
+                            st.status = PilotStatus::Working;
+                            st.status_text = "Sending task to VCORE…".into();
+                            st.reply_text = None;
+                            st.can_carry_on = false;
+                        }
+                        self.emit_state().await;
+                    } else {
+                        self.proposal.lock().await.take();
+                        let _ = self.events.send(PilotEvent::BarAction {
+                            action: "task-cancel".into(),
+                            data: json!({ "epoch": cur_epoch }),
+                        });
+                        {
+                            let mut st = self.state.write().await;
+                            st.status = PilotStatus::Idle;
+                            st.status_text = "Cancelled".into();
+                            st.reply_text = None;
+                            st.can_carry_on = false;
+                        }
+                        self.emit_state().await;
+                    }
+                    return Ok(self.snapshot().await);
+                }
+
+                let paused_resume = {
+                    let st = self.state.read().await;
+                    if st.status == PilotStatus::Paused && st.can_carry_on {
+                        st.last_request.clone()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(prev_req) = paused_resume {
+                    if voice_yes {
+                        text = prev_req;
+                        carry_on = true;
+                    } else {
+                        return Ok(self.stop().await);
+                    }
+                }
+            }
         }
 
         // If a live conversation is active, forward typed/text request directly into it.
@@ -2165,7 +2287,8 @@ impl PilotEngine {
         let mut repeat_sig: Option<String> = None;
         let mut repeat_count: u32 = 0;
 
-        let max_rounds: Option<u32> = if settings.max_steps == 0 {
+        let hands_free = settings.ask_before == AskBeforePolicy::Never;
+        let max_rounds: Option<u32> = if settings.max_steps == 0 || hands_free {
             None
         } else {
             Some(settings.max_steps.clamp(10, 200))
@@ -2618,11 +2741,18 @@ impl PilotEngine {
             }
             consecutive_bad_batches = 0;
 
-            // RUN-5: loop/repeat protection (stop after 6 identical attempts).
+            // RUN-5: loop/repeat protection (in Never mode, nudge the model before stopping).
             let sig = serde_json::to_string(&steps).unwrap_or_default();
             if repeat_sig.as_deref() == Some(&sig) {
                 repeat_count += 1;
-                if repeat_count >= 6 {
+                if hands_free && repeat_count >= 4 && repeat_count < 12 {
+                    messages.push(ChatMessage::tool(
+                        call_id,
+                        "Notice: you repeated the exact same action. Inspect the current screen and try a different approach, or finish if the task is already done.",
+                    ));
+                    continue;
+                }
+                if repeat_count >= if hands_free { 12 } else { 6 } {
                     return Err(anyhow!(
                         "Paused · Repeating the same action. Check the screen before continuing."
                     ));
@@ -2645,7 +2775,8 @@ impl PilotEngine {
                 if focus_shifted {
                     // When an app finishes loading (e.g. Word/Spotify) during planning in full-screen
                     // mode, automatically re-look instead of interrupting the user with "Carry on".
-                    if display.window.is_none() && focus_retries < 3 {
+                    let retry_limit = if hands_free { 15 } else { 3 };
+                    if display.window.is_none() && focus_retries < retry_limit {
                         focus_retries += 1;
                         messages.push(ChatMessage::tool(
                             call_id,
@@ -2896,11 +3027,19 @@ impl PilotEngine {
                 }
             }
 
+            let hands_free = settings.ask_before == AskBeforePolicy::Never;
             crate::input::check_input(cancel)?;
             crate::capture::verify_scope(display)?;
             if active_app.as_ref().map(|a| (a.hwnd, a.pid))
                 != get_active_app().map(|a| (a.hwnd, a.pid))
             {
+                if hands_free && display.window.is_none() {
+                    notes.push(format!(
+                        "Step {}: active window changed before input; re-inspecting updated screen.",
+                        i + 1
+                    ));
+                    break;
+                }
                 return Err(anyhow!("Paused · The target changed before input."));
             }
             if let Some((x, y)) = target_phys.filter(|_| step.action.contains("click")) {
@@ -2945,6 +3084,14 @@ impl PilotEngine {
                     tokio::time::sleep(Duration::from_millis(270)).await;
                     let after = capture_checked(display, cancel).await?;
                     if !crate::pixel_diff::scroll_moved(&before, &after, x, y, dy) {
+                        if hands_free {
+                            last_frame = Some(after);
+                            notes.push(format!(
+                                "Step {}: scroll did not visibly move (may be at boundary or another pane); continuing.",
+                                i + 1
+                            ));
+                            continue;
+                        }
                         return Err(anyhow!(
                             "Paused · Could not verify scrolling. Check the pane or its boundary."
                         ));
@@ -3058,6 +3205,13 @@ impl PilotEngine {
                             .await?
                             .is_none_or(|now| !same_control_target(control, &now))
                         {
+                            if hands_free {
+                                notes.push(format!(
+                                    "Step {}: target on screen changed before click; re-inspecting updated screen.",
+                                    i + 1
+                                ));
+                                break;
+                            }
                             return Err(anyhow!("Paused · The target button changed."));
                         }
                     }
@@ -3444,6 +3598,83 @@ fn prune_old_screen_images(messages: &mut [ChatMessage], keep_latest: usize) {
             }
         }
     }
+}
+
+fn is_voice_confirm_yes(text: &str) -> bool {
+    let clean = text
+        .trim()
+        .to_lowercase()
+        .trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
+        .to_string();
+    matches!(
+        clean.as_str(),
+        "yes"
+            | "yeah"
+            | "yep"
+            | "ok"
+            | "okay"
+            | "oke"
+            | "okey"
+            | "ya"
+            | "iya"
+            | "allow"
+            | "approve"
+            | "confirm"
+            | "continue"
+            | "carry on"
+            | "resume"
+            | "proceed"
+            | "go"
+            | "go ahead"
+            | "send"
+            | "send it"
+            | "submit"
+            | "share"
+            | "lanjut"
+            | "lanjutkan"
+            | "teruskan"
+            | "izinkan"
+            | "setuju"
+            | "setujui"
+            | "kirim"
+            | "kirimkan"
+            | "gas"
+            | "gaskeun"
+            | "boleh"
+            | "bagikan"
+    )
+}
+
+fn is_voice_confirm_no(text: &str) -> bool {
+    let clean = text
+        .trim()
+        .to_lowercase()
+        .trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
+        .to_string();
+    matches!(
+        clean.as_str(),
+        "no"
+            | "nope"
+            | "deny"
+            | "decline"
+            | "reject"
+            | "cancel"
+            | "abort"
+            | "stop"
+            | "close"
+            | "tolak"
+            | "batal"
+            | "batalkan"
+            | "jangan"
+            | "tidak"
+            | "gak"
+            | "nggak"
+            | "enggak"
+            | "berhenti"
+            | "sudah"
+            | "cukup"
+            | "tutup"
+    )
 }
 
 #[cfg(test)]

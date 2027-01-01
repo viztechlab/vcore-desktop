@@ -280,16 +280,45 @@ export function PilotTasks({ review, draft, epoch, onClose, onSent }: {
       <p className="text-amber-500">{check ? 'Share this frame with Pilot vision and return observations to Chat.' : 'This image will be saved in the target conversation when you send.'}</p>
     </>}
   </div>;
-  const answer = async (allow: boolean) => {
+  const answer = async (allow: boolean, captured?: string) => {
     if (!check || busy) return;
     setBusy(true);
     try {
-      await pilotSystem({ op: 'answer', id: check.id, image: allow ? image : '' });
+      await pilotSystem({ op: 'answer', id: check.id, image: allow ? (captured ?? image) : '' });
       setCheck(null);
       setImage('');
       onClose();
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
+  useEffect(() => {
+    if (!check) return;
+    const onVoice = (ev: Event) => {
+      const raw = String((ev as CustomEvent<string>).detail || '').trim().toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+      if (!raw || busy) return;
+      const yes = ['yes', 'yeah', 'ok', 'okay', 'oke', 'ya', 'iya', 'share', 'bagikan', 'allow', 'izinkan', 'kirim', 'send', 'lanjut', 'gas', 'confirm', 'approve'];
+      const no = ['no', 'nope', 'decline', 'deny', 'cancel', 'tolak', 'batal', 'jangan', 'tidak', 'stop', 'close', 'tutup'];
+      if (yes.includes(raw)) {
+        setBusy(true);
+        const submitCheck = image
+          ? pilotSystem({ op: 'answer', id: check.id, image })
+          : pilotSystem<string>({ op: 'preview' }).then((url) =>
+              pilotSystem({ op: 'answer', id: check.id, image: url }),
+            );
+        void submitCheck
+          .then(() => { setCheck(null); setImage(''); onClose(); })
+          .catch((e) => setError(String(e)))
+          .finally(() => setBusy(false));
+      } else if (no.includes(raw)) {
+        setBusy(true);
+        void pilotSystem({ op: 'answer', id: check.id, image: '' })
+          .then(() => { setCheck(null); setImage(''); onClose(); })
+          .catch((e) => setError(String(e)))
+          .finally(() => setBusy(false));
+      }
+    };
+    window.addEventListener('pilot-voice-transcript', onVoice);
+    return () => window.removeEventListener('pilot-voice-transcript', onVoice);
+  }, [check, busy, image, onClose]);
   useEffect(() => {
     if (!proposal) return;
     if (pilotWindows.isNativeAvailable()) void pilotWindows.focusBar();

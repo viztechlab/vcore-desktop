@@ -115,6 +115,10 @@ fn default_tailscale_mode() -> String {
     "funnel".to_string()
 }
 
+fn default_tunnel_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedPairing {
@@ -122,6 +126,8 @@ struct PersistedPairing {
     port: u16,
     #[serde(default)]
     https_enabled: bool,
+    #[serde(default = "default_tunnel_enabled")]
+    tunnel_enabled: bool,
     tunnel_mode: TunnelMode,
     custom_url: String,
     cloudflare_domain: String,
@@ -149,6 +155,7 @@ impl Default for PersistedPairing {
             enabled: false,
             port: vcore_core::AppConfig::default_pairing_port(),
             https_enabled: false,
+            tunnel_enabled: true,
             tunnel_mode: TunnelMode::Lan,
             custom_url: String::new(),
             cloudflare_domain: String::new(),
@@ -769,6 +776,14 @@ async fn start_runtime(state: &AppState) -> Result<(), String> {
         inner.gateway_handle = gateway_handle;
         inner.tunnel_status = "running".into();
         inner.tunnel_error = None;
+    }
+
+    if !cfg_snap.tunnel_enabled && mode != TunnelMode::Lan {
+        let mut inner = state.pairing.lock().await;
+        inner.active_tunnel_url = None;
+        inner.tunnel_status = "disabled".into();
+        inner.tunnel_error = None;
+        return Ok(());
     }
 
     match mode {
@@ -1504,6 +1519,19 @@ pub async fn init_on_startup(state: &AppState) {
     }
 }
 
+pub(crate) async fn public_base_url(state: &AppState) -> Option<String> {
+    let guard = state.pairing.lock().await;
+    if let Some(url) = guard.active_tunnel_url.clone() {
+        return Some(url);
+    }
+    if guard.cfg.enabled {
+        let lan_ip = detect_lan_ip()?;
+        let scheme = if guard.cfg.https_enabled { "https" } else { "http" };
+        return Some(format!("{scheme}://{lan_ip}:{}", guard.cfg.port));
+    }
+    None
+}
+
 fn build_status_json(inner: &PairingInner, data_dir: &std::path::Path) -> Value {
     let lan_ip = detect_lan_ip();
     let scheme = if inner.cfg.https_enabled { "https" } else { "http" };
@@ -1566,6 +1594,7 @@ fn build_status_json(inner: &PairingInner, data_dir: &std::path::Path) -> Value 
         "certFingerprint": cert_meta.as_ref().map(|m| m.fingerprint.clone()),
         "certValidUntil": cert_meta.as_ref().map(|m| m.not_after.clone()),
         "certSans": cert_meta.as_ref().map(|m| m.sans.clone()).unwrap_or_default(),
+        "tunnelEnabled": inner.cfg.tunnel_enabled,
         "tunnelMode": inner.cfg.tunnel_mode,
         "customUrl": inner.cfg.custom_url,
         "cloudflareDomain": inner.cfg.cloudflare_domain,
@@ -1619,6 +1648,7 @@ struct UpdatePairingReq {
     enabled: Option<bool>,
     port: Option<u16>,
     https_enabled: Option<bool>,
+    tunnel_enabled: Option<bool>,
     tunnel_mode: Option<TunnelMode>,
     custom_url: Option<String>,
     cloudflare_domain: Option<String>,
@@ -1650,6 +1680,9 @@ async fn update_config(
         }
         if let Some(https) = req.https_enabled {
             guard.cfg.https_enabled = https;
+        }
+        if let Some(ten) = req.tunnel_enabled {
+            guard.cfg.tunnel_enabled = ten;
         }
         if let Some(m) = req.tunnel_mode {
             guard.cfg.tunnel_mode = m;
@@ -2532,6 +2565,7 @@ async fn pairing_auth_middleware(
     if path == "/pair"
         || path == "/api/pairing/redeem"
         || crate::artifacts::is_ticketed_preview_path(path)
+        || crate::mcp_connector::is_public_mcp_path(path)
     {
         return next.run(request).await;
     }

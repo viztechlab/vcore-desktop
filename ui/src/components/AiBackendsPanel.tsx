@@ -420,6 +420,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
     }
   });
   const [expandedCard, setExpandedCard] = useState<string | null>(null);
+  const [collapsedDetailGroups, setCollapsedDetailGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!serverOnline) return;
@@ -983,9 +984,16 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
           <button
             className="h-8 px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5"
             style={{ background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)' }}
-            onClick={() => startNew('opencode_local')}
+            onClick={() => {
+              if (viewMode === 'grouped' && !draft) {
+                setEditingGroup(null);
+                setGroupModalOpen(true);
+              } else {
+                startNew('opencode_local');
+              }
+            }}
           >
-            <Plus size={13} /> Add Backend
+            <Plus size={13} /> {viewMode === 'grouped' && !draft ? 'Add Provider' : 'Add AI Backend'}
           </button>
         </div>
       </div>
@@ -1972,18 +1980,20 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <button
-              type="button"
-              className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)]"
-              style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-elevated)' }}
-              onClick={() => {
-                setEditingGroup(null);
-                setGroupModalOpen(true);
-              }}
-            >
-              <Layers size={13} />
-              <span>New Group (Bulk)</span>
-            </button>
+            {viewMode === 'detailed' && (
+              <button
+                type="button"
+                className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)]"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-elevated)' }}
+                onClick={() => {
+                  setEditingGroup(null);
+                  setGroupModalOpen(true);
+                }}
+              >
+                <Layers size={13} />
+                <span>New Group (Bulk)</span>
+              </button>
+            )}
           </div>
 
           {viewMode === 'grouped' ? (
@@ -1997,7 +2007,10 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                 {!search.trim() && (
                   <button
                     type="button"
-                    onClick={() => startNew('opencode_local')}
+                    onClick={() => {
+                      setEditingGroup(null);
+                      setGroupModalOpen(true);
+                    }}
                     className="group flex min-h-[152px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-4 text-center transition-colors hover:bg-[var(--bg-hover)]"
                     style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
                   >
@@ -2008,9 +2021,9 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                       <Plus size={18} />
                     </span>
                     <span className="text-[12.5px] font-medium" style={{ color: 'var(--text)' }}>
-                      Add AI backend
+                      Add Provider
                     </span>
-                    <span className="text-[10.5px]">Connect a provider or custom endpoint</span>
+                    <span className="text-[10.5px]">Create a provider group with multiple models</span>
                   </button>
                 )}
 
@@ -2285,6 +2298,9 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                 groupedCards.map((card) => {
                   const defaultProvider = card.providers.find((p) => p.isDefault);
                   const host = providerHost(card.baseUrl);
+                  const isCollapsed = Boolean(collapsedDetailGroups[card.key]);
+                  const toggleDetailGroup = () =>
+                    setCollapsedDetailGroups((prev) => ({ ...prev, [card.key]: !prev[card.key] }));
                   return (
                     <section
                       key={card.key}
@@ -2292,41 +2308,53 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                       style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}
                     >
                       <div
-                        className="flex flex-wrap items-center gap-2.5 border-b px-3 py-2.5"
+                        className={`flex flex-wrap items-center gap-2.5 px-3 py-2.5 ${isCollapsed ? '' : 'border-b'}`}
                         style={{ borderColor: 'var(--border-muted)', background: 'var(--bg-elevated)' }}
                       >
-                        <ProviderMark providerType={card.providerType} size={30} muted={!card.isActive} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                            <span
-                              className="truncate text-[13px] font-semibold"
-                              style={{ color: card.isActive ? 'var(--text)' : 'var(--text-muted)' }}
-                              title={card.name}
-                            >
-                              {card.name}
-                            </span>
-                            {defaultProvider && <CardPill tone="accent">Default</CardPill>}
-                            {!card.isActive && <CardPill tone="neutral">Inactive</CardPill>}
-                            <AuthStatusPill
-                              providerType={card.providerType}
-                              hasApiKey={card.hasApiKey}
-                              hasOAuth={card.hasOAuth}
-                              oauthAccount={card.oauthAccount}
-                              authMode={card.authMode}
-                            />
-                            {card.kind === 'group' && <CardPill tone="info">Group</CardPill>}
-                          </div>
-                          <div
-                            className="truncate font-mono text-[10.5px]"
+                        <button
+                          type="button"
+                          aria-expanded={!isCollapsed}
+                          onClick={toggleDetailGroup}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          <ChevronDown
+                            size={14}
+                            className={`shrink-0 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
                             style={{ color: 'var(--text-muted)' }}
-                            title={card.baseUrl || card.providerType}
-                          >
-                            {providerTypeLabel(card.providerType)}
-                            {host ? ` · ${host}` : ''}
-                            {` · ${card.providers.length} model${card.providers.length === 1 ? '' : 's'}`}
-                            {card.apiType ? ` · ${card.apiType}` : ''}
+                          />
+                          <ProviderMark providerType={card.providerType} size={30} muted={!card.isActive} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <span
+                                className="truncate text-[13px] font-semibold"
+                                style={{ color: card.isActive ? 'var(--text)' : 'var(--text-muted)' }}
+                                title={card.name}
+                              >
+                                {card.name}
+                              </span>
+                              {defaultProvider && <CardPill tone="accent">Default</CardPill>}
+                              {!card.isActive && <CardPill tone="neutral">Inactive</CardPill>}
+                              <AuthStatusPill
+                                providerType={card.providerType}
+                                hasApiKey={card.hasApiKey}
+                                hasOAuth={card.hasOAuth}
+                                oauthAccount={card.oauthAccount}
+                                authMode={card.authMode}
+                              />
+                              {card.kind === 'group' && <CardPill tone="info">Group</CardPill>}
+                            </div>
+                            <div
+                              className="truncate font-mono text-[10.5px]"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={card.baseUrl || card.providerType}
+                            >
+                              {providerTypeLabel(card.providerType)}
+                              {host ? ` · ${host}` : ''}
+                              {` · ${card.providers.length} model${card.providers.length === 1 ? '' : 's'}`}
+                              {card.apiType ? ` · ${card.apiType}` : ''}
+                            </div>
                           </div>
-                        </div>
+                        </button>
                         <div className="flex shrink-0 items-center gap-1">
                           {card.kind === 'group' && card.group ? (
                             <>
@@ -2364,7 +2392,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                         </div>
                       </div>
 
-                      {card.providers.length === 0 ? (
+                      {!isCollapsed && (card.providers.length === 0 ? (
                         <p className="px-3 py-3 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           No models in this provider yet.
                         </p>
@@ -2493,7 +2521,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                             );
                           })}
                         </div>
-                      )}
+                      ))}
                     </section>
                   );
                 })

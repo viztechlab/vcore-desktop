@@ -61,6 +61,9 @@ pub struct PilotSettings {
     /// Approval policy (`matters` | `all` | `never`).
     #[serde(default)]
     pub ask_before: AskBeforePolicy,
+    /// Allow confirming/continuing/sending/denying Pilot prompts by voice without clicking.
+    #[serde(default = "default_true")]
+    pub voice_confirmations: bool,
     /// Pinned display ID (`None` = follow active window / pointer display).
     #[serde(default)]
     pub pinned_display_id: Option<String>,
@@ -114,6 +117,7 @@ impl Default for PilotSettings {
             listen_on_open: false,
             voice_language: default_lang(),
             ask_before: AskBeforePolicy::Matters,
+            voice_confirmations: true,
             pinned_display_id: None,
             one_window_only: false,
             share_button_names: false,

@@ -23,6 +23,7 @@ import { getApiBase, req } from '../lib/api';
 import { isTauriDesktop, nativeBrowser, tauriBridge } from '../lib/tauri';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
 import { Combobox } from './ui/Combobox';
+import { McpConnectorSection } from './McpConnectorSection';
 import { Switch } from './ui/Switch';
 
 type TunnelMode =
@@ -62,6 +63,7 @@ interface PairingStatusDto {
   enabled: boolean;
   port: number;
   httpsEnabled?: boolean;
+  tunnelEnabled?: boolean;
   certFingerprint?: string | null;
   certValidUntil?: string | null;
   certSans?: string[];
@@ -502,32 +504,60 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
         className="rounded-xl border p-4 space-y-3"
         style={{ borderColor: 'var(--border)', background: 'var(--bg-subtle)' }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <div className="font-semibold text-[13px]">Connection &amp; Tunnel</div>
             <div style={{ color: 'var(--text-muted)' }}>
               Choose Local LAN, Cloudflare, Microsoft Dev Tunnels, Tailscale, ngrok, or a custom URL.
             </div>
           </div>
-          {enabled && (
-            <span
-              className="px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0"
-              style={{
-                borderColor: status?.tunnelError ? 'var(--error)' : 'var(--border-strong)',
-                color: status?.tunnelError ? 'var(--error)' : 'var(--success)',
-                background: 'var(--bg)',
-              }}
-            >
-              {status?.tunnelError
-                ? 'Tunnel error'
-                : status?.tunnelStatus === 'starting'
-                  ? 'Starting tunnel...'
-                  : status?.tunnelUrl
-                    ? 'Tunnel online'
-                    : 'LAN active'}
-            </span>
-          )}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {enabled && (
+              <span
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0"
+                style={{
+                  borderColor: status?.tunnelError
+                    ? 'var(--error)'
+                    : status?.tunnelStatus === 'disabled'
+                      ? 'var(--border)'
+                      : 'var(--border-strong)',
+                  color: status?.tunnelError
+                    ? 'var(--error)'
+                    : status?.tunnelStatus === 'disabled'
+                      ? 'var(--text-muted)'
+                      : 'var(--success)',
+                  background: 'var(--bg)',
+                }}
+              >
+                {status?.tunnelError
+                  ? 'Tunnel error'
+                  : status?.tunnelStatus === 'disabled'
+                    ? 'Tunnel paused'
+                    : status?.tunnelStatus === 'starting'
+                      ? 'Starting tunnel...'
+                      : status?.tunnelUrl
+                        ? 'Tunnel online'
+                        : 'LAN active'}
+              </span>
+            )}
+            {mode !== 'lan' && (
+              <Switch
+                checked={status?.tunnelEnabled ?? true}
+                disabled={!serverOnline || busy}
+                ariaLabel="Enable tunnel"
+                onCheckedChange={(checked) => void saveConfig({ tunnelEnabled: checked })}
+              />
+            )}
+          </div>
         </div>
+        {mode !== 'lan' && status?.tunnelEnabled === false && (
+          <div
+            className="px-3 py-2 rounded-lg border text-[11px]"
+            style={{ borderColor: 'var(--border)', background: 'var(--bg)', color: 'var(--text-muted)' }}
+          >
+            Tunnel is paused. Your sign-in session, domain, and credentials are preserved - flip the switch back on anytime to reconnect without signing in again.
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_110px] gap-2.5">
           <div>
@@ -1248,6 +1278,13 @@ export function PairingSettings({ serverOnline }: { serverOnline: boolean }) {
           </div>
         )}
       </div>
+
+      {/* Remote MCP Connector */}
+      <McpConnectorSection
+        serverOnline={serverOnline}
+        tunnelUrl={status?.tunnelUrl ?? null}
+        tunnelEnabled={!!status?.enabled}
+      />
 
       {/* Paired Devices */}
       <div

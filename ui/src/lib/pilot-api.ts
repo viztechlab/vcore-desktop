@@ -14,6 +14,7 @@ export interface PilotSettingsDto {
   listenOnOpen: boolean;
   voiceLanguage: string;
   askBefore: AskBeforePolicy;
+  voiceConfirmations?: boolean;
   pinnedDisplayId: string | null;
   oneWindowOnly: boolean;
   shareButtonNames: boolean;

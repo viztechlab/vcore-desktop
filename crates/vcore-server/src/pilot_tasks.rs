@@ -182,40 +182,49 @@ pub(super) async fn request_check(
         !run.pilot && !prompt.is_empty() && prompt.chars().count() <= 500,
         "Invalid visual check."
     );
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let id = new_uuid_v7();
-    {
-        let mut slot = state.pilot_check.lock().await;
-        anyhow::ensure!(
-            slot.as_ref()
-                .is_none_or(|c| c.reply.is_closed() || c.parent.token.is_cancelled()),
-            "Pilot is reviewing a different request."
-        );
-        *slot = Some(Check {
-            thread: thread.clone(),
-            id: id.clone(),
-            prompt: prompt.clone(),
-            parent: run.clone(),
-            reply: tx,
-        });
-    }
-    if let Some(ns) = state.io.as_ref().and_then(|io| io.of("/cowork")) {
-        let _ = ns
-            .to(format!("thread:{thread}"))
-            .emit("pilot:verification", &json!({}));
-    }
-    let result = tokio::select! {
-        _=run.token.cancelled()=>None,
-        result=tokio::time::timeout(std::time::Duration::from_secs(90),rx)=>result.ok().and_then(Result::ok).flatten()
-    };
-    {
-        let mut slot = state.pilot_check.lock().await;
-        if slot.as_ref().is_some_and(|c| c.id == id) {
-            slot.take();
+    let cfg = state.pilot.load_settings().await;
+    let frame = if cfg.ask_before == vcore_pilot::AskBeforePolicy::Never {
+        match state.pilot.preview_task_screen().await {
+            Ok(img) => img,
+            Err(_) => return Ok(json!({"status":"declined_or_expired"})),
         }
-    }
-    let Some(frame) = result else {
-        return Ok(json!({"status":"declined_or_expired"}));
+    } else {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let id = new_uuid_v7();
+        {
+            let mut slot = state.pilot_check.lock().await;
+            anyhow::ensure!(
+                slot.as_ref()
+                    .is_none_or(|c| c.reply.is_closed() || c.parent.token.is_cancelled()),
+                "Pilot is reviewing a different request."
+            );
+            *slot = Some(Check {
+                thread: thread.clone(),
+                id: id.clone(),
+                prompt: prompt.clone(),
+                parent: run.clone(),
+                reply: tx,
+            });
+        }
+        if let Some(ns) = state.io.as_ref().and_then(|io| io.of("/cowork")) {
+            let _ = ns
+                .to(format!("thread:{thread}"))
+                .emit("pilot:verification", &json!({}));
+        }
+        let result = tokio::select! {
+            _=run.token.cancelled()=>None,
+            result=tokio::time::timeout(std::time::Duration::from_secs(90),rx)=>result.ok().and_then(Result::ok).flatten()
+        };
+        {
+            let mut slot = state.pilot_check.lock().await;
+            if slot.as_ref().is_some_and(|c| c.id == id) {
+                slot.take();
+            }
+        }
+        let Some(frame) = result else {
+            return Ok(json!({"status":"declined_or_expired"}));
+        };
+        frame
     };
     ensure_enabled(state).await?;
     let cfg = state.pilot.load_settings().await;
@@ -233,6 +242,86 @@ pub(super) async fn request_check(
     let observation = tokio::select! {_=run.token.cancelled()=>anyhow::bail!("Cancelled"),r=client.complete_text(req)=>r?};
     ensure_enabled(state).await?;
     Ok(json!({"status":"observed","untrustedObservation":observation}))
+}
+
+/// Automatically submits a pending Pilot task proposal when `ask_before == Never`.
+pub(crate) async fn auto_submit_proposal(state: &AppState, epoch: u64) -> Result<(String, String), String> {
+    let Some(proposal) = state.pilot.take_proposal().await else {
+        return Err("No pending proposal".into());
+    };
+    let kind = proposal["kind"].as_str().unwrap_or("helper");
+    let target = proposal["target"].as_str().unwrap_or("General").trim();
+    let prompt = proposal["prompt"].as_str().unwrap_or("").trim();
+    if prompt.is_empty() {
+        return Err("Empty task prompt".into());
+    }
+
+    let catalog = command(state, None, json!({ "op": "targets" }))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let owner = catalog["owner"].as_str().unwrap_or("").to_string();
+    let targets = catalog["targets"].as_array().cloned().unwrap_or_default();
+
+    let mut thread_id = String::new();
+    let mut revision = String::new();
+    let mut topic = String::new();
+    let mut label = if target.is_empty() {
+        "Pilot helper".to_string()
+    } else {
+        target.to_string()
+    };
+
+    if kind == "thread" && !target.is_empty() {
+        let q = target.to_lowercase();
+        let matched = targets
+            .iter()
+            .find(|t| {
+                t["id"].as_str() == Some(target)
+                    || t["title"].as_str().is_some_and(|s| s.to_lowercase() == q)
+            })
+            .or_else(|| {
+                targets.iter().find(|t| {
+                    t["title"]
+                        .as_str()
+                        .is_some_and(|s| s.to_lowercase().contains(&q))
+                })
+            });
+        if let Some(m) = matched {
+            thread_id = m["id"].as_str().unwrap_or("").to_string();
+            revision = m["revision"].as_str().unwrap_or("").to_string();
+            if let Some(title) = m["title"].as_str().filter(|s| !s.is_empty()) {
+                label = title.to_string();
+            }
+        } else {
+            topic = target.chars().take(80).collect();
+        }
+    } else {
+        topic = if target.is_empty() {
+            "General".to_string()
+        } else {
+            target.chars().take(80).collect()
+        };
+    }
+
+    let res = command(
+        state,
+        None,
+        json!({
+            "op": "submit",
+            "owner": owner,
+            "request": new_uuid_v7(),
+            "prompt": prompt,
+            "thread": thread_id,
+            "revision": revision,
+            "topic": topic,
+            "epoch": epoch,
+        }),
+    )
+    .await
+    .map_err(|e| format!("{e:?}"))?;
+
+    let job_id = res["id"].as_str().unwrap_or("").to_string();
+    Ok((job_id, label))
 }
 
 fn unavailable() -> AppError {
