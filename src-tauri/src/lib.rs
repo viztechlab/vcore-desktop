@@ -773,6 +773,10 @@ pub fn run() {
             let shown_fallback = shown_once.clone();
             let mut builder = WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .background_color(tauri::webview::Color(15, 17, 23, 255))
+                .on_new_window(|url, _features| {
+                    let _ = browser::open_external_url(url.as_str());
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .on_page_load(move |window, payload| {
                     if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
                         && !shown_on_load.swap(true, Ordering::AcqRel)

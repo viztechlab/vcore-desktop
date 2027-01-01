@@ -191,15 +191,38 @@ pub async fn native_browser_devtools(
     Ok(())
 }
 
-#[tauri::command]
-pub fn native_browser_open_external(webview: tauri::Webview, url: String) -> Result<(), String> {
-    if webview.label() != "main" {
-        return Err("Only the main window can open external links".into());
+const ALLOWED_MAILTO_KEYS: &[&str] = &["to", "cc", "bcc", "subject", "body"];
+
+/// OpenCode `is_safe_os_external_url` policy: strictly credential-free
+/// `http:`/`https:` URLs with a host, or RFC 6068 allow-listed `mailto:` URLs.
+fn parse_safe_external_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x1f || b == 0x7f) {
+        return Err("Invalid external URL".into());
     }
-    let parsed: Url = url.parse().map_err(|e| format!("invalid url: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("Only http/https URLs can be opened externally".into());
+    let parsed: Url = trimmed.parse().map_err(|e| format!("invalid url: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {
+            if parsed.host_str().is_none() || !parsed.username().is_empty() || parsed.password().is_some() {
+                return Err("Only credential-free http/https URLs can be opened externally".into());
+            }
+            Ok(parsed)
+        }
+        "mailto" => {
+            for (key, _) in parsed.query_pairs() {
+                let lower = key.to_ascii_lowercase();
+                if !ALLOWED_MAILTO_KEYS.contains(&lower.as_str()) {
+                    return Err("Disallowed mailto query parameter".into());
+                }
+            }
+            Ok(parsed)
+        }
+        _ => Err("Only http/https/mailto URLs can be opened externally".into()),
     }
+}
+
+pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
+    let parsed = parse_safe_external_url(url)?;
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -256,6 +279,14 @@ pub fn native_browser_open_external(webview: tauri::Webview, url: String) -> Res
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn native_browser_open_external(webview: tauri::Webview, url: String) -> Result<(), String> {
+    if webview.label() != "main" {
+        return Err("Only the main window can open external links".into());
+    }
+    open_external_url(&url)
 }
 
 #[tauri::command]

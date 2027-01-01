@@ -1,5 +1,6 @@
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { sortedCopy } from '../lib/array-order';
+import { openExternalUrl } from '../lib/external-links';
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -450,7 +451,12 @@ export function TerminalPanel({
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon());
+    term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        event.preventDefault();
+        openExternalUrl(uri);
+      }),
+    );
     setSelection('');
     setStatus('Connecting');
     setSearch(null);

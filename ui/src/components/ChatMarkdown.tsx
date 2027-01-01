@@ -10,6 +10,7 @@ import { CommandIcon } from './CommandIcon';
 import { Check, Copy, Download, FileText, Hash, WrapText } from 'lucide-react';
 import { getApiBase } from '../lib/api';
 import { interceptDownloadClick, saveBlobDownload } from '../lib/downloads';
+import { isSafeExternalUrl, openExternalUrl } from '../lib/external-links';
 import { toggleCodeBlockLineWrap, toggleTableCellWrap, useMarkdownBlockPrefs } from '../lib/markdownBlockPrefs';
 import type { LightboxImage } from './ImageLightbox';
 
@@ -819,8 +820,26 @@ function buildMarkdownComponents({
             </a>
           );
         }
+        if (rawHref.startsWith('#')) {
+          return (
+            <a href={rawHref} className="underline text-[var(--accent)]">
+              {children}
+            </a>
+          );
+        }
+        const safeExternal = isSafeExternalUrl(resolved);
         return (
-          <a href={resolved} target="_blank" rel="noreferrer" className="underline text-[var(--accent)]">
+          <a
+            href={resolved}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="external-link underline text-[var(--accent)]"
+            onClick={(event) => {
+              if (!safeExternal) return;
+              event.preventDefault();
+              openExternalUrl(resolved);
+            }}
+          >
             {children}
           </a>
         );

@@ -7,8 +7,10 @@ import { GlobalContextMenu } from './components/GlobalContextMenu';
 
 import { readBrowserPopoutPayload } from './lib/preview-popout';
 import { applyPreferencesToDocument, readPreferences } from './lib/preferences';
+import { installExternalLinkInterceptor } from './lib/external-links';
 
 applyPreferencesToDocument(readPreferences());
+installExternalLinkInterceptor();
 const popoutPayload = window.__VCORE_PREVIEW_POPOUT__ ?? readBrowserPopoutPayload();
 const pilotWindow = window.__VCORE_PILOT_WINDOW__;
 if (pilotWindow) {
