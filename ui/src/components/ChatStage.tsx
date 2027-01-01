@@ -558,6 +558,11 @@ const TaskMessageCardRow = memo(function TaskMessageCardRow({
   );
 });
 
+/** Own-message text taller than ~6 lines collapses with a fade until clicked. */
+const MINE_COLLAPSE_LINES = 6;
+const MINE_COLLAPSE_LINE_PX = 22;
+const MINE_TEXT_COLLAPSE_PX = MINE_COLLAPSE_LINES * MINE_COLLAPSE_LINE_PX;
+
 const MessageRow = memo(function MessageRow({
   m,
   threadId,
@@ -647,6 +652,9 @@ const MessageRow = memo(function MessageRow({
 }) {
   const [copied, setCopied] = useState(false);
   const [compactOpen, setCompactOpen] = useState(false);
+  const [mineExpanded, setMineExpanded] = useState(false);
+  const [mineTall, setMineTall] = useState(false);
+  const mineBodyRef = useRef<HTMLDivElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(m.content ?? '');
   const [editSaving, setEditSaving] = useState(false);
@@ -717,10 +725,57 @@ const MessageRow = memo(function MessageRow({
         : undefined;
 
   const content = m.content ?? '';
+  // Own user messages whose TEXT renders taller than the clamp start collapsed
+  // (Antigravity style). Images live outside the bubble and no longer take part
+  // in the height measurement; the fade hints that more text follows.
+  const mineCollapsible = isMine && !isDeleted && mineTall;
+  const mineCollapsed = mineCollapsible && !mineExpanded && !editing;
   // Streaming assistant replies are revealed through the adaptive drip pacer
   // (OpenCode `line_reveal` parity). Completed messages render `content` as-is.
   const paced = usePacedContent(content, Boolean(isAssistant && streaming));
   const displayContent = paced.text;
+
+  const mineAssets: { id: string; label: string }[] = [];
+  if (displayContent) {
+    // Room file chips come from the full arrived text; the parsed body uses the
+    // paced (Markdown-safe) prefix and never shows a half team-file token.
+    content.replace(/\[Team file: ([\da-f-]{36})\|([^\]\n]+)\]/gi, (_, id, label) => {
+      mineAssets.push({ id, label });
+      return '';
+    });
+  }
+  const pacedForParse = displayContent
+    .replace(/\[Team file: ([\da-f-]{36})\|([^\]\n]+)\]/gi, '')
+    .replace(/\[Team file:[^\]]*$/i, '');
+  const parsed = displayContent
+    ? parseMessageAttachments(pacedForParse)
+    : { text: '', images: [], files: [] };
+  const fileTeam = assetTeam || threadId;
+
+  // Reset the collapse state when the message text changes (e.g. after edit).
+  const mineKey = `${m.id}|${content}`;
+  const [minePrevKey, setMinePrevKey] = useState(mineKey);
+  if (minePrevKey !== mineKey) {
+    setMinePrevKey(mineKey);
+    setMineTall(false);
+    setMineExpanded(false);
+  }
+  useLayoutEffect(() => {
+    if (!isMine || isDeleted || mineTall) return;
+    const el = mineBodyRef.current;
+    if (!el) return;
+    const check = () => {
+      // Measure the unclamped text block; once tall enough it collapses.
+      if (el.getBoundingClientRect().height > MINE_TEXT_COLLAPSE_PX) setMineTall(true);
+    };
+    check();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(check);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, [isMine, isDeleted, mineTall, parsed.text]);
 
   const handleCopy = () => {
     if (!content) return;
@@ -737,6 +792,18 @@ const MessageRow = memo(function MessageRow({
   const inSelect = selectMode && canSelect;
   const forwarded = m.forwardedFrom ?? null;
   const forwardCount = forwarded?.forwardCount ?? 1;
+  // Image-only message (no text, files or other bubble content): hide the
+  // text bubble entirely and show just the pictures.
+  const imageOnlyMessage =
+    parsed.images.length > 0 &&
+    !parsed.text.trim() &&
+    parsed.files.length === 0 &&
+    mineAssets.length === 0 &&
+    !forwarded &&
+    !m.replyToId &&
+    !isDeleted &&
+    !editing &&
+    !(isAssistant && (tools.length > 0 || thinking));
   const isTempId = m.id.startsWith('u-');
   const canEdit =
     Boolean(onEdit) &&
@@ -968,6 +1035,37 @@ const MessageRow = memo(function MessageRow({
           />
         ) : null}
 
+        {/* Attached images sit outside the bubble (Antigravity style) so the
+            text-only bubble can collapse without hiding the pictures. */}
+        {!editing && parsed.images.length > 0 && (
+          <div className={`flex flex-wrap gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}>
+            {parsed.images.map((img) => (
+              <button
+                key={`${img.src}::${img.alt}`}
+                type="button"
+                onClick={() => onOpenImage?.(img)}
+                onContextMenu={
+                  onImageContextMenu ? (event) => onImageContextMenu(event, img) : undefined
+                }
+                className="group relative rounded-xl overflow-hidden cursor-zoom-in transition-transform hover:scale-[1.01]"
+                title={`Click to view ${img.alt}`}
+              >
+                <img
+                  src={img.src}
+                  alt={img.alt}
+                  className="max-w-[260px] max-h-[220px] object-cover block"
+                />
+                {/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(img.alt ?? '') && (
+                  <span className="pointer-events-none absolute left-1.5 bottom-1.5 max-w-[220px] truncate rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-mono text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                    {img.alt}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!imageOnlyMessage && (
         <div
           onTouchStart={(e) => {
             if (!canOpenActions || !onOpenMobileMenu) return;
@@ -1000,13 +1098,23 @@ const MessageRow = memo(function MessageRow({
               openMobileSheet();
             }
           }}
+          onClick={(e) => {
+            // Antigravity behavior: once expanded the message stays open until
+            // the view remounts (refresh or navigating away and back).
+            if (!mineCollapsed) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('a,button,input,textarea,img')) return;
+            // Do not expand while the user is selecting/copying text.
+            if (window.getSelection()?.toString()) return;
+            setMineExpanded(true);
+          }}
           className={`vc-msg-text px-3 py-2 rounded-[6px] text-[13px] transition-shadow duration-300 max-w-full ${
             isMine
               ? 'bg-[var(--accent-soft)] rounded-tr-sm'
               : isUser
                 ? 'bg-[var(--bg-subtle)] border border-[var(--border)] rounded-tl-sm'
                 : 'w-full bg-transparent rounded-tl-sm'
-          } ${failed ? 'border border-red-500/40' : ''}`}
+          } ${failed ? 'border border-red-500/40' : ''} ${mineCollapsed ? 'cursor-pointer' : ''}`}
           style={
             highlighted
               ? { boxShadow: '0 0 0 2px var(--accent), 0 0 0 4px var(--accent-soft)' }
@@ -1155,96 +1263,71 @@ const MessageRow = memo(function MessageRow({
                 </span>
               </div>
             </div>
-          ) : displayContent ? (() => {
-            const assets:{id:string,label:string}[]=[]
-            // Room file chips come from the full arrived text; the parsed body uses
-            // the paced (Markdown-safe) prefix and never shows a half team-file token.
-            content.replace(/\[Team file: ([\da-f-]{36})\|([^\]\n]+)\]/gi,(_,id,label)=>{assets.push({id,label});return ''});
-            const pacedForParse = displayContent
-              .replace(/\[Team file: ([\da-f-]{36})\|([^\]\n]+)\]/gi, '')
-              .replace(/\[Team file:[^\]]*$/i, '');
-            const parsed = parseMessageAttachments(pacedForParse);
-            const fileTeam = assetTeam || threadId;
-            return (
-              <div className="space-y-2">
-                {fileTeam&&assets.map(a=><TeamFile key={a.id} team={fileTeam} {...a}/>)}
-                {parsed.images.length > 0 && (
-                  <div className={`flex flex-wrap gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}>
-                    {parsed.images.map((img) => (
-                      <button
-                        key={`${img.src}::${img.alt}`}
-                        type="button"
-                        onClick={() => onOpenImage?.(img)}
-                        onContextMenu={
-                          onImageContextMenu ? (event) => onImageContextMenu(event, img) : undefined
+          ) : displayContent ? (
+            <div className="space-y-2">
+              {fileTeam && mineAssets.map((a) => <TeamFile key={a.id} team={fileTeam} {...a} />)}
+              {parsed.files.length > 0 && (
+                <div className={`flex flex-wrap gap-1.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
+                  {parsed.files.map((f) => (
+                    <button
+                      key={`${f.path ?? ''}::${f.label}`}
+                      type="button"
+                      disabled={!f.path || !onOpenFile}
+                      onClick={() => f.path && onOpenFile?.(f.path)}
+                      {...(f.path && onFileContextMenu
+                        ? {
+                            onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onFileContextMenu(event, f.path as string);
+                            },
+                          }
+                        : {})}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono disabled:cursor-default hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border)', background: 'var(--bg)', color: 'var(--text-muted)' }}
+                      title={f.path || f.label}
+                    >
+                      <FileText size={12} className="shrink-0" />
+                      <span className="truncate max-w-[220px]">{f.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {parsed.text && (
+                <div
+                  ref={mineBodyRef}
+                  className={`min-w-0 ${paced.ink && content.length > 100 ? 'vcore-stream-ink' : ''}`}
+                  style={
+                    mineCollapsed
+                      ? {
+                          display: '-webkit-box',
+                          WebkitLineClamp: MINE_COLLAPSE_LINES,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                          // Fade the clamped text out instead of a text button.
+                          WebkitMaskImage: 'linear-gradient(to bottom, #000 78%, rgba(0,0,0,0.25) 100%)',
+                          maskImage: 'linear-gradient(to bottom, #000 78%, rgba(0,0,0,0.25) 100%)',
                         }
-                        className="group relative rounded-xl overflow-hidden border cursor-zoom-in transition-transform hover:scale-[1.01]"
-                        style={{ borderColor: 'var(--border-strong)', background: 'var(--bg)' }}
-                        title={`Click to view ${img.alt}`}
-                      >
-                        <img
-                          src={img.src}
-                          alt={img.alt}
-                          className="max-w-[260px] max-h-[220px] object-cover block"
-                        />
-                        {/* Filename badge: hidden until hover/focus so it never
-                            covers the picture (the `@pasted-image-N.png` chip in
-                            the bubble text already names it). */}
-                        {/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(img.alt ?? '') && (
-                          <span className="pointer-events-none absolute left-1.5 bottom-1.5 max-w-[220px] truncate rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-mono text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                            {img.alt}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {parsed.files.length > 0 && (
-                  <div className={`flex flex-wrap gap-1.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
-                    {parsed.files.map((f) => (
-                      <button
-                        key={`${f.path ?? ''}::${f.label}`}
-                        type="button"
-                        disabled={!f.path || !onOpenFile}
-                        onClick={() => f.path && onOpenFile?.(f.path)}
-                        {...(f.path && onFileContextMenu
-                          ? {
-                              onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onFileContextMenu(event, f.path as string);
-                              },
-                            }
-                          : {})}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono disabled:cursor-default hover:bg-[var(--bg-hover)]"
-                        style={{ borderColor: 'var(--border)', background: 'var(--bg)', color: 'var(--text-muted)' }}
-                        title={f.path || f.label}
-                      >
-                        <FileText size={12} className="shrink-0" />
-                        <span className="truncate max-w-[220px]">{f.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {parsed.text && (
-                  <div className={`min-w-0 ${paced.ink && content.length > 100 ? 'vcore-stream-ink' : ''}`}>
-                    <Markdown
-                      content={parsed.text}
-                      mentions={mentionNames}
-                      channels={channelNames}
-                      onOpenChannel={onOpenChannelByName}
-                      onOpenFile={onOpenFile}
-                      onFileContextMenu={onFileContextMenu}
-                      onOpenImage={onOpenImage}
-                      onImageContextMenu={onImageContextMenu}
-                      rawBase={rawBase}
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })() : null}
+                      : undefined
+                  }
+                >
+                  <Markdown
+                    content={parsed.text}
+                    mentions={mentionNames}
+                    channels={channelNames}
+                    onOpenChannel={onOpenChannelByName}
+                    onOpenFile={onOpenFile}
+                    onFileContextMenu={onFileContextMenu}
+                    onOpenImage={onOpenImage}
+                    onImageContextMenu={onImageContextMenu}
+                    rawBase={rawBase}
+                  />
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
+        )}
 
         {!isMobile && !streaming && !selectMode && (content || tools.length > 0 || forwarded || isDeleted) ? (
           <div className={`flex items-center gap-1 mt-1 ${isMine ? 'flex-row-reverse' : ''}`}>
