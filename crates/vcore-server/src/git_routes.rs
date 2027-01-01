@@ -54,6 +54,14 @@ pub struct MergeReq {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeleteBranchReq {
+    pub name: String,
+    /// Force delete (`git branch -D`) unmerged branches.
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemoteReq {
     pub name: Option<String>,
     pub url: Option<String>,
@@ -113,6 +121,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/ai-cowork/threads/:id/sc/branches", get(sc_branches))
         .route("/api/ai-cowork/threads/:id/sc/branch/create", post(sc_branch_create))
         .route("/api/ai-cowork/threads/:id/sc/branch/switch", post(sc_branch_switch))
+        .route("/api/ai-cowork/threads/:id/sc/branch/delete", post(sc_branch_delete))
         .route("/api/ai-cowork/threads/:id/sc/merge", post(sc_merge))
         .route("/api/ai-cowork/threads/:id/sc/remote/set", post(sc_remote_set))
         .route("/api/ai-cowork/threads/:id/sc/remote/remove", post(sc_remote_remove))
@@ -391,6 +400,48 @@ async fn sc_branch_switch(
     }
     let root = resolve_thread_workspace_root(&state, &thread_id).await?;
     let st = vcore_git::switch_branch(&root, &req.name)
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?;
+    Ok(Json(st))
+}
+
+async fn sc_branch_delete(
+    State(state): State<AppState>,
+    Path(thread_id): Path<String>,
+    Json(req): Json<DeleteBranchReq>,
+) -> Result<Json<vcore_git::GitStatus>, AppError> {
+    if let Some((ws, root)) = remote_git::remote_target(&state, &thread_id).await? {
+        return Ok(Json(
+            remote_git::branch_delete(&state, &ws, &root, &req.name, req.force.unwrap_or(false))
+                .await?,
+        ));
+    }
+    let root = resolve_thread_workspace_root(&state, &thread_id).await?;
+    // git refuses to delete a branch that a linked worktree has checked out.
+    // Isolated Git workspace chats live under data/worktrees/<threadId>; remove
+    // that checkout first (the branch delete is already confirmed as forced).
+    if let Some(wt) = vcore_git::worktree_for_branch(&root, &req.name)
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?
+    {
+        let base = state.config.read().await.data_dir.join("worktrees");
+        let canon_wt = std::fs::canonicalize(&wt).unwrap_or_else(|_| wt.clone());
+        let canon_base = std::fs::canonicalize(&base).unwrap_or(base);
+        if !canon_wt.starts_with(&canon_base) {
+            return Err(bad(format!(
+                "Branch \"{}\" is checked out in the worktree at {}. Remove that worktree first.",
+                req.name,
+                wt.display()
+            )));
+        }
+        vcore_git::remove_worktree(&root, &wt)
+            .await
+            .map_err(|e| AppError::bad_request(e.to_string()))?;
+    }
+    vcore_git::delete_branch(&root, &req.name, req.force.unwrap_or(false))
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?;
+    let st = vcore_git::status(&root)
         .await
         .map_err(|e| AppError::bad_request(e.to_string()))?;
     Ok(Json(st))

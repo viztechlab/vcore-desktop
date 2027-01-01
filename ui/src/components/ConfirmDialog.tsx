@@ -98,7 +98,7 @@ export function ConfirmDialog({
             className="h-7 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-40"
             style={
               variant === 'danger'
-                ? { background: 'var(--error)', color: '#fff', border: 'none' }
+                ? { background: 'var(--danger-solid)', color: '#fff', border: 'none' }
                 : { background: 'var(--btn-primary-bg)', color: 'var(--btn-primary-fg)', border: 'none' }
             }
           >

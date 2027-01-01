@@ -763,6 +763,29 @@ pub(crate) async fn branch_switch(
     status(state, ws, root).await
 }
 
+pub(crate) async fn branch_delete(
+    state: &AppState,
+    ws: &RemoteWorkspaceDto,
+    root: &str,
+    name: &str,
+    force: bool,
+) -> Result<GitStatus, AppError> {
+    if ws.transport == "ssh" {
+        let val = ssh_sc(
+            state,
+            ws,
+            root,
+            "",
+            json!({ "op": "branch-delete", "name": name, "force": force }),
+        )
+        .await?;
+        return serde_json::from_value(val).map_err(bad);
+    }
+    Err(bad(
+        "Deleting a branch needs an updated vcore-workspace agent on that machine.",
+    ))
+}
+
 pub(crate) async fn merge(
     state: &AppState,
     ws: &RemoteWorkspaceDto,

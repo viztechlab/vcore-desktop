@@ -419,6 +419,45 @@ pub async fn merge_ref(root: &Path, target: &str) -> Result<String> {
     run_git(root, &["merge", t]).await
 }
 
+/// Path of the linked worktree that currently has `branch` checked out, if any.
+pub async fn worktree_for_branch(root: &Path, branch: &str) -> Result<Option<std::path::PathBuf>> {
+    let raw = run_git(root, &["worktree", "list", "--porcelain"]).await?;
+    let wanted = format!("branch refs/heads/{branch}");
+    let mut current: Option<std::path::PathBuf> = None;
+    let mut found = None;
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            current = Some(std::path::PathBuf::from(rest.trim()));
+        } else if line.trim() == wanted {
+            found = current.clone();
+        } else if line.trim().is_empty() {
+            current = None;
+        }
+    }
+    Ok(found)
+}
+
+/// `git worktree remove --force` - discards uncommitted files in that checkout.
+pub async fn remove_worktree(root: &Path, path: &Path) -> Result<()> {
+    let p = path.to_str().ok_or_else(|| anyhow!("Invalid worktree path"))?;
+    run_git(root, &["worktree", "remove", "--force", "--", p]).await?;
+    Ok(())
+}
+
+pub async fn delete_branch(root: &Path, name: &str, force: bool) -> Result<()> {
+    let b = name.trim();
+    if b.is_empty() || b.starts_with('-') || b.contains("..") || b.contains(' ') {
+        return Err(anyhow!("invalid branch name"));
+    }
+    let current = run_git(root, &["branch", "--show-current"]).await.unwrap_or_default();
+    if current.trim() == b {
+        return Err(anyhow!("Cannot delete the current branch. Switch to another branch first."));
+    }
+    let flag = if force { "-D" } else { "-d" };
+    run_git(root, &["branch", flag, b]).await?;
+    Ok(())
+}
+
 pub async fn commit_diff(root: &Path, hash: &str, rel_path: &str) -> Result<GitDiff> {
     if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 4 {
         return Err(anyhow!("invalid commit hash"));

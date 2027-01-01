@@ -346,6 +346,15 @@ elif op == "sc":
             raise ValueError("Invalid branch name")
         git_ok(["checkout", name])
         result = sc_status_obj()
+    elif sc_op == "branch-delete":
+        name = str(opts.get("name") or "").strip()
+        if not name or name.startswith("-") or ".." in name or " " in name:
+            raise ValueError("Invalid branch name")
+        _, cur, _ = run_git(["branch", "--show-current"])
+        if cur.strip() == name:
+            raise ValueError("Cannot delete the current branch.")
+        git_ok(["branch", "-D", name])
+        result = sc_status_obj()
     elif sc_op == "merge":
         target = str(opts.get("target") or "").strip()
         if not target or target.startswith("-"):

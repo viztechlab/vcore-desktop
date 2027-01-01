@@ -160,6 +160,10 @@ export function GitPanel({
   const [gitModalTab, setGitModalTab] = useState<'connect' | 'clone' | 'credentials' | null>(null);
   const [discardTarget, setDiscardTarget] = useState<{ paths: string[]; label: string } | null>(null);
   const [removeRepoOpen, setRemoveRepoOpen] = useState(false);
+  const [deleteBranchTarget, setDeleteBranchTarget] = useState<string | null>(null);
+  const [mergeTarget, setMergeTarget] = useState<string | null>(null);
+  const [deletingBranch, setDeletingBranch] = useState<string | null>(null);
+  const [mergingBranch, setMergingBranch] = useState<string | null>(null);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const refreshSeq = useRef(0);
@@ -548,6 +552,42 @@ export function GitPanel({
     }
   }
 
+  async function deleteBranch(name: string): Promise<void> {
+    if (!threadId || deletingBranch) return;
+    setDeletingBranch(name);
+    setError(null);
+    setNotice(null);
+    try {
+      await vcoreApi.scDeleteBranch(threadId, name, true);
+      setRecentBranches(getRecentBranches(threadId).filter((b) => b !== name));
+      setDeleteBranchTarget(null);
+      flashNotice(`Deleted branch ${name}`);
+      await refresh(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to delete branch.');
+    } finally {
+      setDeletingBranch(null);
+    }
+  }
+
+  async function mergeBranch(target: string): Promise<void> {
+    if (!threadId || mergingBranch) return;
+    setMergingBranch(target);
+    setError(null);
+    setNotice(null);
+    try {
+      await vcoreApi.scMerge(threadId, target);
+      setMergeTarget(null);
+      flashNotice(`Merged ${target}`);
+      await refresh(false);
+    } catch (e) {
+      setMergeTarget(null);
+      setError(e instanceof Error ? e.message : 'Merge failed');
+    } finally {
+      setMergingBranch(null);
+    }
+  }
+
   async function handleToggleCommit(hash: string): Promise<void> {
     if (!threadId) return;
     if (expandedHash === hash) {
@@ -793,18 +833,36 @@ export function GitPanel({
           )}
         </button>
         {!branch.isRemote && !current && (
-          <button
-            type="button"
-            title={`Merge ${branch.name} into current branch`}
-            className="p-1 rounded bg-transparent border-0 hover:bg-[var(--bg-hover)] shrink-0"
-            style={{ color: 'var(--text-muted)' }}
-            onClick={() => {
-              setBranchMenuOpen(false);
-              void runAction(() => vcoreApi.scMerge(threadId!, branch.name), `Merged ${branch.name}`);
-            }}
-          >
-            <GitMerge size={11} />
-          </button>
+          <>
+            <button
+              type="button"
+              title={`Merge ${branch.name} into current branch`}
+              aria-label={`Merge ${branch.name} into current branch`}
+              disabled={mergingBranch !== null}
+              className="p-1 rounded bg-transparent border-0 hover:bg-[var(--bg-hover)] shrink-0 disabled:opacity-40"
+              style={{ color: 'var(--text-muted)' }}
+              onClick={() => {
+                setBranchMenuOpen(false);
+                setMergeTarget(branch.name);
+              }}
+            >
+              {mergingBranch === branch.name ? <Loader2 size={11} className="animate-spin" /> : <GitMerge size={11} />}
+            </button>
+            <button
+              type="button"
+              title={`Delete branch ${branch.name}`}
+              aria-label={`Delete branch ${branch.name}`}
+              disabled={deletingBranch !== null}
+              className="p-1 rounded bg-transparent border-0 hover:bg-[var(--bg-hover)] shrink-0 disabled:opacity-40"
+              style={{ color: 'var(--text-muted)' }}
+              onClick={() => {
+                setBranchMenuOpen(false);
+                setDeleteBranchTarget(branch.name);
+              }}
+            >
+              <Trash2 size={11} />
+            </button>
+          </>
         )}
       </div>
     );
@@ -1809,6 +1867,49 @@ export function GitPanel({
             setRemoveRepoOpen(false);
             await runAction(() => vcoreApi.scRemoveRepo(threadId!), 'Repository removed');
           }}
+        />
+      )}
+
+      {deleteBranchTarget && (
+        <ConfirmDialog
+          title={`Delete branch ${deleteBranchTarget}?`}
+          message={
+            <div className="space-y-1.5">
+              <div>
+                This deletes the local branch <span className="font-semibold text-[var(--text)]">{deleteBranchTarget}</span>.
+              </div>
+              <div className="opacity-80">
+                Commits on this branch that were never merged or pushed will not be reachable from any branch.
+              </div>
+              <div className="opacity-80">
+                If the branch is checked out in an isolated Git workspace, that worktree checkout is removed too.
+              </div>
+            </div>
+          }
+          confirmText="Delete branch"
+          variant="danger"
+          onNo={() => setDeleteBranchTarget(null)}
+          onYes={() => deleteBranch(deleteBranchTarget)}
+        />
+      )}
+
+      {mergeTarget && (
+        <ConfirmDialog
+          title={`Merge ${mergeTarget}?`}
+          message={
+            <div className="space-y-1.5">
+              <div>
+                Merge <span className="font-semibold text-[var(--text)]">{mergeTarget}</span> into the current branch
+                <span className="font-semibold text-[var(--text)]"> {status?.branch ?? ''}</span>?
+              </div>
+              <div className="opacity-80">
+                This creates a merge commit (or fast-forwards when possible). Conflicts will leave the repository needing resolution.
+              </div>
+            </div>
+          }
+          confirmText="Merge"
+          onNo={() => setMergeTarget(null)}
+          onYes={() => mergeBranch(mergeTarget)}
         />
       )}
     </div>

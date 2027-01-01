@@ -1620,6 +1620,8 @@ export const vcoreApi = {
     req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/branch/create`, { method: 'POST', body: JSON.stringify({ name, checkout }) }),
   scSwitchBranch: (threadId: string, name: string) =>
     req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/branch/switch`, { method: 'POST', body: JSON.stringify({ name }) }),
+  scDeleteBranch: (threadId: string, name: string, force = false) =>
+    req<GitStatus>(`/api/ai-cowork/threads/${threadId}/sc/branch/delete`, { method: 'POST', body: JSON.stringify({ name, force }) }),
   scMerge: (threadId: string, target: string) =>
     req<{ ok: boolean; output: string }>(`/api/ai-cowork/threads/${threadId}/sc/merge`, { method: 'POST', body: JSON.stringify({ target }) }),
   scRemoteSet: (threadId: string, url: string, name = 'origin') =>
