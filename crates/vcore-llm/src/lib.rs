@@ -1,6 +1,7 @@
 pub mod acp_client;
 pub mod antigravity;
 pub mod cli_agents;
+pub mod cli_sessions;
 pub mod client;
 pub mod media;
 pub mod profiles;

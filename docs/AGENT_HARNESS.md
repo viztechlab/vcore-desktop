@@ -119,6 +119,12 @@ The same Native, VCORE MCP and Hybrid modes are available for other local coding
 
 For remote workspaces, non-Antigravity CLI agents run locally in VCORE MCP or Hybrid mode using `vcore_remote` tools, so no remote CLI installation is required. Group default execution modes (`mcp`, `native`, `hybrid`) apply to all built-in CLI agent groups.
 
+### CLI session resume, ACP pooling and cache efficiency
+
+- **Watermark session resume (`cli-sessions.json`)**: Antigravity Native (`--conversation`), Claude Code (`--resume`), Codex CLI (`codex exec resume`), and Gemini CLI (`--resume`) persist their session ID alongside a message-count and fingerprint watermark. Consecutive turns send only the newest user message to keep upstream prompt caches warm. Switching to another provider mid-thread and returning sends only the missed delta turns instead of replaying from turn 1. Switching models within the same CLI passes the new model on resume.
+- **Persistent ACP session pool**: VCORE MCP and Hybrid turns for Antigravity and all ACP-native CLIs reuse a warm pooled ACP process keyed by `(thread, provider, mode, workspace, writable)` with a 10-minute idle auto-reaper. Each turn binds its per-turn MCP bridge behind a loopback proxy that returns `403 Forbidden` between turns. Changing models mid-thread invokes `session/set_model` on the live session without respawning or replaying history.
+- **Bounded cold replay**: Whenever a cold start is required (after idle sleep, mode switch, workspace change, or history fork), replay is capped at 48,000 characters with old tool outputs trimmed while always preserving the latest user prompt verbatim.
+
 ## Regression checks
 
 Run from the repository root in PowerShell.

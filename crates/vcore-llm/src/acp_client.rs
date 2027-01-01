@@ -1,23 +1,33 @@
-//! Generic Agent Client Protocol (ACP) JSON-RPC stdio client for built-in CLI
-//! agents (Copilot CLI, Gemini CLI, OpenCode ACP, Cursor CLI, Kiro CLI, Qwen
-//! Code, Cline CLI, and Codex ACP adapter).
+//! Generic Agent Client Protocol (ACP) JSON-RPC stdio client with a persistent
+//! session pool, idle auto-reaper, per-turn loopback MCP proxy, live model
+//! switching (`session/set_model`), and watermark-based delta prompting.
 //!
-//! Supports both native HTTP MCP (`type: "http"`) and an automatic ephemeral
-//! stdio-to-HTTP MCP shim when an ACP agent only advertises `stdio` MCP.
+//! Supports all ACP-capable built-in CLI agents (Antigravity, Copilot CLI,
+//! Gemini CLI, OpenCode ACP, Cursor CLI, Kiro CLI, Qwen Code, Cline CLI, and
+//! Codex ACP adapter), including an automatic ephemeral stdio-to-HTTP MCP shim
+//! when an agent only advertises `stdio` MCP.
 
 use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{ChildStdin, ChildStdout, Command};
-use tokio::sync::{mpsc, Notify};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::TcpListener;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::{mpsc, Mutex, Notify, RwLock};
 
-use crate::types::{LlmEvent, LlmRequest, UsageStats};
+use crate::cli_agents::EphemeralDir;
+use crate::cli_sessions::{
+    build_prompt_plan, message_fingerprint, SessionRecord, DEFAULT_MAX_REPLAY_CHARS,
+};
+use crate::types::{ChatMessage, LlmEvent, LlmRequest, UsageStats};
+
+const IDLE_REAPER_SECS: u64 = 600; // Auto-close idle ACP processes after 10 min
+const MAX_POOLED_SESSIONS: usize = 16;
 
 type ConfirmFn = Box<
     dyn Fn(Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
@@ -38,21 +48,214 @@ pub struct AcpLaunchSpec {
     pub supports_set_model: bool,
 }
 
-struct AcpSession {
-    display_name: &'static str,
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// ============================================================================
+// Per-Turn Loopback HTTP MCP Proxy
+// ============================================================================
+
+struct TurnProxy {
+    url: String,
+    auth: String,
+    target: Arc<RwLock<Option<(String, String)>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TurnProxy {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct TurnSlotGuard {
+    target: Arc<RwLock<Option<(String, String)>>>,
+}
+
+impl Drop for TurnSlotGuard {
+    fn drop(&mut self) {
+        let target = self.target.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                *target.write().await = None;
+            });
+        }
+    }
+}
+
+impl TurnProxy {
+    async fn start() -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let seq = PROXY_SEQ.fetch_add(1, Ordering::Relaxed);
+        let auth = format!("Bearer vcore-acp-proxy-{}-{seq}-{}", std::process::id(), now_epoch_secs());
+        let expected_auth = auth.clone();
+        let target: Arc<RwLock<Option<(String, String)>>> = Arc::new(RwLock::new(None));
+        let target_bg = target.clone();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .build()?;
+
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let expected = expected_auth.clone();
+                let target = target_bg.clone();
+                let client = client.clone();
+                tokio::spawn(async move {
+                    let _ = handle_proxy_conn(&mut stream, &expected, &target, &client).await;
+                });
+            }
+        });
+
+        Ok(Self {
+            url: format!("http://{addr}/mcp"),
+            auth,
+            target,
+            task,
+        })
+    }
+
+    async fn bind_turn(&self, url: String, auth: String) -> TurnSlotGuard {
+        *self.target.write().await = Some((url, auth));
+        TurnSlotGuard {
+            target: self.target.clone(),
+        }
+    }
+}
+
+static PROXY_SEQ: AtomicU64 = AtomicU64::new(0);
+
+async fn handle_proxy_conn(
+    stream: &mut tokio::net::TcpStream,
+    expected_auth: &str,
+    target: &Arc<RwLock<Option<(String, String)>>>,
+    client: &reqwest::Client,
+) -> Result<()> {
+    let mut header_buf = Vec::with_capacity(1024);
+    let mut byte = [0u8; 1];
+    while header_buf.len() < 16_384 {
+        let n = stream.read(&mut byte).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        header_buf.push(byte[0]);
+        if header_buf.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let header_str = String::from_utf8_lossy(&header_buf);
+    let mut content_length = 0usize;
+    let mut auth_ok = false;
+    let mut has_origin = false;
+    for line in header_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if key == "content-length" {
+                content_length = val.parse().unwrap_or(0);
+            } else if key == "authorization" {
+                auth_ok = val == expected_auth;
+            } else if key == "origin" {
+                has_origin = true;
+            }
+        }
+    }
+    if content_length > 16 * 1024 * 1024 {
+        write_http_response(stream, 413, b"").await?;
+        return Ok(());
+    }
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        stream.read_exact(&mut body).await?;
+    }
+
+    if !auth_ok || has_origin {
+        write_http_response(stream, 403, b"").await?;
+        return Ok(());
+    }
+
+    let current = target.read().await.clone();
+    let Some((dest_url, dest_auth)) = current else {
+        write_http_response(stream, 403, b"").await?;
+        return Ok(());
+    };
+
+    let resp = client
+        .post(&dest_url)
+        .header("content-type", "application/json")
+        .header("authorization", dest_auth)
+        .body(body)
+        .send()
+        .await?;
+    let status = resp.status().as_u16();
+    let resp_bytes = resp.bytes().await.unwrap_or_default();
+    write_http_response(stream, status, &resp_bytes).await?;
+    Ok(())
+}
+
+async fn write_http_response(
+    stream: &mut tokio::net::TcpStream,
+    status: u16,
+    body: &[u8],
+) -> Result<()> {
+    let reason = match status {
+        200 => "OK",
+        202 => "Accepted",
+        403 => "Forbidden",
+        413 => "Payload Too Large",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(body).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+// ============================================================================
+// Persistent ACP Session & Pool
+// ============================================================================
+
+struct TurnCallbacks {
+    tx: mpsc::Sender<LlmEvent>,
     confirm: ConfirmFn,
+    counter: Arc<AtomicU64>,
+    answered: bool,
+    assistant_text: String,
+    calls: HashMap<String, Option<u64>>,
+}
+
+struct LiveAcpSession {
+    display_name: &'static str,
     server: &'static str,
     hybrid: bool,
     remote: bool,
+    supports_set_model: bool,
+    _child: Child,
+    _shim_dir: EphemeralDir,
+    proxy: TurnProxy,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
-    tx: mpsc::Sender<LlmEvent>,
-    answered: bool,
-    calls: HashMap<String, Option<u64>>,
-    counter: Arc<AtomicU64>,
+    session_id: String,
+    next_rpc_id: u64,
+    current_model: String,
+    synced_msg_count: usize,
+    last_msg_fingerprint: String,
+    last_used: AtomicU64,
+    in_flight: AtomicBool,
 }
 
-impl AcpSession {
+impl LiveAcpSession {
     async fn send(&mut self, frame: Value) -> Result<()> {
         let mut bytes = serde_json::to_vec(&frame)?;
         bytes.push(b'\n');
@@ -61,7 +264,14 @@ impl AcpSession {
         Ok(())
     }
 
-    async fn request(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
+    async fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        mut cb: Option<&mut TurnCallbacks>,
+    ) -> Result<Value> {
+        let id = self.next_rpc_id;
+        self.next_rpc_id += 1;
         self.send(json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -77,18 +287,21 @@ impl AcpSession {
             let params = &frame["params"];
             match frame["method"].as_str() {
                 Some("session/update") => {
+                    let Some(cb) = cb.as_deref_mut() else {
+                        continue;
+                    };
                     let update = &params["update"];
                     let kind = update["sessionUpdate"].as_str().unwrap_or_default();
                     if matches!(kind, "tool_call" | "tool_call_update") {
                         if let Some(call_id) = update["toolCallId"].as_str() {
-                            if self.calls.len() < 512 || self.calls.contains_key(call_id) {
+                            if cb.calls.len() < 512 || cb.calls.contains_key(call_id) {
                                 let index =
-                                    *self.calls.entry(call_id.to_string()).or_insert_with(|| {
+                                    *cb.calls.entry(call_id.to_string()).or_insert_with(|| {
                                         (!is_workspace_tool(
                                             &json!({ "toolCall": update }),
                                             self.server,
                                         ))
-                                        .then(|| self.counter.fetch_add(1, Ordering::Relaxed) + 1)
+                                        .then(|| cb.counter.fetch_add(1, Ordering::Relaxed) + 1)
                                     });
                                 if let Some(index) = index {
                                     let status = update["status"].as_str().unwrap_or_default();
@@ -104,10 +317,12 @@ impl AcpSession {
                                         }
                                     });
                                     if status == "failed" {
-                                        step["tool_info"]["error"] =
-                                            json!(format!("Native {} action failed", self.display_name));
+                                        step["tool_info"]["error"] = json!(format!(
+                                            "Native {} action failed",
+                                            self.display_name
+                                        ));
                                     }
-                                    self.tx.send(LlmEvent::HarnessStep { step }).await?;
+                                    cb.tx.send(LlmEvent::HarnessStep { step }).await?;
                                 }
                             }
                         }
@@ -116,7 +331,7 @@ impl AcpSession {
                         if let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
                         {
                             if !text.is_empty() {
-                                self.tx
+                                cb.tx
                                     .send(LlmEvent::ThinkingDelta { delta: text.into() })
                                     .await?;
                             }
@@ -125,8 +340,9 @@ impl AcpSession {
                     if kind == "agent_message_chunk" {
                         if let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
                         {
-                            self.answered |= !text.trim().is_empty();
-                            self.tx
+                            cb.answered |= !text.trim().is_empty();
+                            cb.assistant_text.push_str(text);
+                            cb.tx
                                 .send(LlmEvent::TextDelta { delta: text.into() })
                                 .await?;
                         }
@@ -135,11 +351,16 @@ impl AcpSession {
                 Some("session/request_permission") => {
                     let outcome = if is_workspace_tool(params, self.server) {
                         allow_once(params)
-                    } else if self.hybrid
-                        && native_tool_allowed(params, self.remote)
-                        && (self.confirm)(params["toolCall"].clone()).await
-                    {
-                        allow_once(params)
+                    } else if self.hybrid && native_tool_allowed(params, self.remote) {
+                        if let Some(cb) = cb.as_deref_mut() {
+                            if (cb.confirm)(params["toolCall"].clone()).await {
+                                allow_once(params)
+                            } else {
+                                json!({ "outcome": "cancelled" })
+                            }
+                        } else {
+                            json!({ "outcome": "cancelled" })
+                        }
                     } else {
                         json!({ "outcome": "cancelled" })
                     };
@@ -175,7 +396,239 @@ impl AcpSession {
             self.display_name
         ))
     }
+
+    async fn spawn(
+        spec: &AcpLaunchSpec,
+        root: &Path,
+        turn_url: String,
+        turn_auth: String,
+        ready: Arc<Notify>,
+        remote: bool,
+        hybrid: bool,
+        requested_model: &str,
+    ) -> Result<Self> {
+        let proxy = TurnProxy::start().await?;
+        let _guard = proxy.bind_turn(turn_url, turn_auth).await;
+
+        let mut cmd = Command::new(&spec.binary);
+        cmd.args(&spec.args)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "Failed to start {} ACP process ({})",
+                spec.display_name,
+                spec.binary.display()
+            )
+        })?;
+
+        let server = if remote { "vcore_remote" } else { "vcore_local" };
+        let shim_dir = EphemeralDir::new("vcore-acp-shim")?;
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap()).lines();
+
+        let mut session = Self {
+            display_name: spec.display_name,
+            server,
+            hybrid,
+            remote,
+            supports_set_model: spec.supports_set_model,
+            _child: child,
+            _shim_dir: shim_dir,
+            proxy,
+            input,
+            output,
+            session_id: String::new(),
+            next_rpc_id: 1,
+            current_model: String::new(),
+            synced_msg_count: 0,
+            last_msg_fingerprint: String::new(),
+            last_used: AtomicU64::new(now_epoch_secs()),
+            in_flight: AtomicBool::new(false),
+        };
+
+        let init_res = tokio::time::timeout(Duration::from_secs(45), async {
+            let capabilities = session
+                .request(
+                    "initialize",
+                    json!({
+                        "protocolVersion": 1,
+                        "clientCapabilities": {},
+                        "clientInfo": {
+                            "name": "VCORE Desktop",
+                            "version": env!("CARGO_PKG_VERSION")
+                        }
+                    }),
+                    None,
+                )
+                .await?;
+
+            let supports_http = capabilities
+                .pointer("/agentCapabilities/mcpCapabilities/http")
+                == Some(&Value::Bool(true));
+            let mcp_entry = build_mcp_server_entry(
+                server,
+                &session.proxy.url,
+                &session.proxy.auth,
+                supports_http,
+                spec.headers_as_object,
+                session._shim_dir.path(),
+            )?;
+
+            let created = session
+                .request(
+                    "session/new",
+                    json!({
+                        "cwd": root,
+                        "mcpServers": [mcp_entry]
+                    }),
+                    None,
+                )
+                .await?;
+            let sid = created["sessionId"]
+                .as_str()
+                .context("No ACP session ID returned")?
+                .to_string();
+            session.session_id = sid;
+            session.current_model = created
+                .pointer("/models/currentModelId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+
+            // Wait briefly for tools/list so MCP is confirmed ready before prompting.
+            let _ = tokio::time::timeout(Duration::from_secs(15), ready.notified()).await;
+
+            if session.supports_set_model
+                && !matches!(requested_model, "" | "auto" | "default")
+                && session.current_model != requested_model
+            {
+                if session
+                    .request(
+                        "session/set_model",
+                        json!({ "sessionId": session.session_id, "modelId": requested_model }),
+                        None,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    session.current_model = requested_model.to_string();
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await
+        .with_context(|| {
+            format!(
+                "Local {} could not connect to the workspace MCP tools. Verify local sign-in and CLI version.",
+                spec.display_name
+            )
+        })?;
+        init_res?;
+
+        Ok(session)
+    }
+
+    fn watermark(&self) -> Option<SessionRecord> {
+        if self.synced_msg_count == 0 || self.last_msg_fingerprint.is_empty() {
+            return None;
+        }
+        Some(SessionRecord {
+            session_id: self.session_id.clone(),
+            synced_msg_count: self.synced_msg_count,
+            last_msg_fingerprint: self.last_msg_fingerprint.clone(),
+            last_model: self.current_model.clone(),
+            updated_at: self.last_used.load(Ordering::Relaxed),
+        })
+    }
+
+    fn record_turn(&mut self, msg_count: usize, assistant_text: &str) {
+        let msg = ChatMessage::assistant(assistant_text.trim(), None, None);
+        self.synced_msg_count = msg_count + 1;
+        self.last_msg_fingerprint = message_fingerprint(&msg);
+        self.last_used.store(now_epoch_secs(), Ordering::Relaxed);
+    }
 }
+
+type PoolMap = Mutex<HashMap<String, Arc<Mutex<LiveAcpSession>>>>;
+
+fn acp_pool() -> &'static PoolMap {
+    static POOL: OnceLock<PoolMap> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ensure_reaper() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let now = now_epoch_secs();
+            let mut pool = acp_pool().lock().await;
+            let mut stale = Vec::new();
+            for (k, sess) in pool.iter() {
+                if let Ok(guard) = sess.try_lock() {
+                    let idle = now.saturating_sub(guard.last_used.load(Ordering::Relaxed));
+                    if !guard.in_flight.load(Ordering::Relaxed) && idle >= IDLE_REAPER_SECS {
+                        stale.push(k.clone());
+                    }
+                }
+            }
+            for k in stale {
+                pool.remove(&k);
+            }
+        }
+    });
+}
+
+fn make_pool_key(
+    thread_id: &str,
+    provider_type: &str,
+    remote: bool,
+    hybrid: bool,
+    root: &Path,
+    writable: bool,
+) -> String {
+    let mode = match (remote, hybrid) {
+        (true, true) => "remote-hybrid",
+        (true, false) => "remote-mcp",
+        (false, true) => "local-hybrid",
+        (false, false) => "local-mcp",
+    };
+    let scope = if remote {
+        "remote"
+    } else {
+        root.to_str().unwrap_or("local")
+    };
+    format!(
+        "{}|{}|{}|{}|{}",
+        thread_id.trim(),
+        provider_type.trim(),
+        mode,
+        scope,
+        if writable { "rw" } else { "ro" }
+    )
+}
+
+async fn evict_pool_key(key: &str) {
+    let mut pool = acp_pool().lock().await;
+    pool.remove(key);
+}
+
+// ============================================================================
+// Helper Functions
+// ============================================================================
 
 pub(crate) fn is_workspace_tool(params: &Value, server: &str) -> bool {
     let tool = &params["toolCall"];
@@ -257,9 +710,6 @@ fn find_in_path(names: &[&str]) -> Option<PathBuf> {
     None
 }
 
-/// Builds an ACP `mcpServers` entry, choosing native HTTP MCP when the agent
-/// advertises `mcpCapabilities.http == true`, or falling back to an ephemeral
-/// stdio-to-HTTP shim script in `scratch_dir` when only `stdio` is supported.
 pub(crate) fn build_mcp_server_entry(
     server: &str,
     url: &str,
@@ -282,7 +732,11 @@ pub(crate) fn build_mcp_server_entry(
         }));
     }
 
-    if let Some(node) = find_in_path(if cfg!(windows) { &["node.exe", "node"] } else { &["node"] }) {
+    if let Some(node) = find_in_path(if cfg!(windows) {
+        &["node.exe", "node"]
+    } else {
+        &["node"]
+    }) {
         let script = scratch_dir.join("vcore-mcp-stdio.cjs");
         std::fs::write(&script, NODE_STDIO_SHIM)?;
         return Ok(json!({
@@ -356,10 +810,24 @@ fn extract_acp_usage(reply: &Value) -> Option<UsageStats> {
     })
 }
 
+fn cold_instructions(display_name: &str, remote: bool, hybrid: bool) -> String {
+    match (remote, hybrid) {
+        (true, true) => format!(
+            "Use vcore_remote MCP for all project files, Git and commands. Native {display_name} tools may assist with web fetches and planning. Never use local files or shell for remote work."
+        ),
+        (false, true) => format!(
+            "You may use native {display_name} tools and vcore_local MCP together in this local workspace. Prefer MCP for changes and commands. Never bypass a denied action."
+        ),
+        (true, false) => "Use only vcore_remote MCP tools for project work. Never substitute local tools, shell or files.".into(),
+        (false, false) => "Use only vcore_local MCP tools for project work. Your current directory is scratch space. Never substitute native tools, shell or files.".into(),
+    }
+}
+
+/// Streams a VCORE MCP or Hybrid turn over ACP, reusing a warm pooled ACP
+/// process when the thread/provider/mode/workspace/writable key matches.
 pub async fn stream_acp_workspace_mcp<Fut: std::future::Future<Output = bool> + Send + 'static>(
     spec: AcpLaunchSpec,
     req: LlmRequest,
-    prompt_body: String,
     tx: mpsc::Sender<LlmEvent>,
     root: &Path,
     url: String,
@@ -370,167 +838,223 @@ pub async fn stream_acp_workspace_mcp<Fut: std::future::Future<Output = bool> + 
     counter: Arc<AtomicU64>,
     confirm: impl Fn(Value) -> Fut + Send + Sync + 'static,
 ) -> Result<()> {
-    let mut cmd = Command::new(&spec.binary);
-    cmd.args(&spec.args)
-        .current_dir(root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
-
-    let mut child = cmd.spawn().with_context(|| {
-        format!(
-            "Failed to start {} ACP process ({})",
-            spec.display_name,
-            spec.binary.display()
+    let requested_model = if spec.provider_type == "antigravity" {
+        crate::antigravity::apply_thinking_level_suffix(
+            req.model_id.trim(),
+            req.thinking_level.as_deref(),
         )
-    })?;
-
-    let server = if remote {
-        "vcore_remote"
     } else {
-        "vcore_local"
-    };
-    let shim_dir = crate::cli_agents::EphemeralDir::new("vcore-acp-shim")?;
-
-    let mut client = AcpSession {
-        display_name: spec.display_name,
-        hybrid,
-        remote,
-        server,
-        confirm: Box::new(move |v| Box::pin(confirm(v))),
-        input: child.stdin.take().unwrap(),
-        output: BufReader::new(child.stdout.take().unwrap()).lines(),
-        tx,
-        answered: false,
-        calls: HashMap::new(),
-        counter,
+        req.model_id.trim().to_string()
     };
 
-    let session_id = tokio::time::timeout(Duration::from_secs(45), async {
-        let capabilities = client
-            .request(
-                1,
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {
-                        "name": "VCORE Desktop",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
-                }),
-            )
-            .await?;
-
-        let supports_http =
-            capabilities.pointer("/agentCapabilities/mcpCapabilities/http") == Some(&Value::Bool(true));
-        let mcp_entry = build_mcp_server_entry(
-            server,
-            &url,
-            &auth,
-            supports_http,
-            spec.headers_as_object,
-            shim_dir.path(),
-        )?;
-
-        let session = client
-            .request(
-                2,
-                "session/new",
-                json!({
-                    "cwd": root,
-                    "mcpServers": [mcp_entry]
-                }),
-            )
-            .await?;
-        let sid = session["sessionId"]
-            .as_str()
-            .context("No ACP session ID returned")?
-            .to_string();
-
-        // Wait briefly for tools/list so MCP is confirmed ready before prompting.
-        let _ = tokio::time::timeout(Duration::from_secs(15), ready.notified()).await;
-
-        let model = req.model_id.trim();
-        if spec.supports_set_model
-            && !matches!(model, "" | "auto" | "default")
-            && session
-                .pointer("/models/currentModelId")
-                .and_then(Value::as_str)
-                != Some(model)
-        {
-            // Best-effort: some ACP agents reject or ignore dynamic model switching.
-            let _ = client
-                .request(
-                    3,
-                    "session/set_model",
-                    json!({ "sessionId": sid, "modelId": model }),
-                )
-                .await;
-        }
-        Ok::<String, anyhow::Error>(sid)
-    })
-    .await
-    .with_context(|| {
-        format!(
-            "Local {} could not connect to the workspace MCP tools. Verify local sign-in and CLI version.",
-            spec.display_name
-        )
-    })??;
-
+    // Empty messages is a connection check (never cache in the session pool).
     if req.messages.is_empty() {
+        let _ = LiveAcpSession::spawn(
+            &spec,
+            root,
+            url,
+            auth,
+            ready,
+            remote,
+            hybrid,
+            &requested_model,
+        )
+        .await?;
         return Ok(());
     }
 
-    let instructions = match (remote, hybrid) {
-        (true, true) => format!(
-            "Use vcore_remote MCP for all project files, Git and commands. Native {} tools may assist with web fetches and planning. Never use local files or shell for remote work.",
-            spec.display_name
-        ),
-        (false, true) => format!(
-            "You may use native {} tools and vcore_local MCP together in this local workspace. Prefer MCP for changes and commands. Never bypass a denied action.",
-            spec.display_name
-        ),
-        (true, false) => "Use only vcore_remote MCP tools for project work. Never substitute local tools, shell or files.".into(),
-        (false, false) => "Use only vcore_local MCP tools for project work. Your current directory is scratch space. Never substitute native tools, shell or files.".into(),
+    ensure_reaper();
+    let writable = req
+        .custom_headers
+        .as_ref()
+        .and_then(|h| h.get("x-vcore-permission-mode"))
+        .map(|m| m != "deny-readonly")
+        .unwrap_or(true);
+    let thread_id = req.prompt_cache_key.as_deref().unwrap_or("");
+    let pool_key = if thread_id.is_empty() {
+        None
+    } else {
+        Some(make_pool_key(
+            thread_id,
+            spec.provider_type,
+            remote,
+            hybrid,
+            root,
+            writable,
+        ))
     };
-    let prompt = format!(
-        "{instructions} Use relative paths for MCP. Report unavailable or denied tools. Conversation follows.\n\n{prompt_body}"
-    );
+
+    // Try acquiring an existing warm session from the pool.
+    let mut existing: Option<Arc<Mutex<LiveAcpSession>>> = if let Some(ref key) = pool_key {
+        acp_pool().lock().await.get(key).cloned()
+    } else {
+        None
+    };
+
+    // If a warm session exists, verify its watermark still matches history; if
+    // history diverged (edited/forked), evict and start fresh.
+    let mut reused = false;
+    let session_arc = if let Some(arc) = existing.take() {
+        let usable = {
+            let guard = arc.lock().await;
+            let wm = guard.watermark();
+            build_prompt_plan(&req, wm.as_ref(), false, DEFAULT_MAX_REPLAY_CHARS).is_delta
+        };
+        if usable {
+            reused = true;
+            arc
+        } else {
+            if let Some(ref key) = pool_key {
+                evict_pool_key(key).await;
+            }
+            let fresh = LiveAcpSession::spawn(
+                &spec,
+                root,
+                url.clone(),
+                auth.clone(),
+                ready.clone(),
+                remote,
+                hybrid,
+                &requested_model,
+            )
+            .await?;
+            Arc::new(Mutex::new(fresh))
+        }
+    } else {
+        let fresh = LiveAcpSession::spawn(
+            &spec,
+            root,
+            url.clone(),
+            auth.clone(),
+            ready.clone(),
+            remote,
+            hybrid,
+            &requested_model,
+        )
+        .await?;
+        Arc::new(Mutex::new(fresh))
+    };
+
+    if !reused {
+        if let Some(ref key) = pool_key {
+            let mut pool = acp_pool().lock().await;
+            if pool.len() >= MAX_POOLED_SESSIONS {
+                // Evict the oldest idle entry to bound background processes.
+                let mut oldest: Option<(String, u64)> = None;
+                for (k, s) in pool.iter() {
+                    if let Ok(g) = s.try_lock() {
+                        if !g.in_flight.load(Ordering::Relaxed) {
+                            let ts = g.last_used.load(Ordering::Relaxed);
+                            if oldest.as_ref().is_none_or(|(_, ots)| ts < *ots) {
+                                oldest = Some((k.clone(), ts));
+                            }
+                        }
+                    }
+                }
+                if let Some((evict_k, _)) = oldest {
+                    pool.remove(&evict_k);
+                }
+            }
+            pool.insert(key.clone(), session_arc.clone());
+        }
+    }
+
+    let mut session = session_arc.lock().await;
+    session.in_flight.store(true, Ordering::Relaxed);
+    let _turn_slot = session.proxy.bind_turn(url, auth).await;
+
+    // Live mid-thread model switching on warm ACP session.
+    if reused
+        && session.supports_set_model
+        && !matches!(requested_model.as_str(), "" | "auto" | "default")
+        && session.current_model != requested_model
+    {
+        let sid = session.session_id.clone();
+        if session
+            .request(
+                "session/set_model",
+                json!({ "sessionId": sid, "modelId": requested_model }),
+                None,
+            )
+            .await
+            .is_ok()
+        {
+            session.current_model = requested_model.clone();
+        }
+    }
+
+    let wm = session.watermark();
+    let plan = build_prompt_plan(&req, wm.as_ref(), false, DEFAULT_MAX_REPLAY_CHARS);
+    let prompt = if plan.is_delta {
+        plan.prompt
+    } else {
+        let instructions = cold_instructions(spec.display_name, remote, hybrid);
+        format!(
+            "{instructions} Use relative paths for MCP. Report unavailable or denied tools. Conversation follows.\n\n{}",
+            plan.prompt
+        )
+    };
+
+    let mut callbacks = TurnCallbacks {
+        tx: tx.clone(),
+        confirm: Box::new(move |v| Box::pin(confirm(v))),
+        counter,
+        answered: false,
+        assistant_text: String::new(),
+        calls: HashMap::new(),
+    };
 
     let timeout_ms = req.timeout_ms.filter(|ms| *ms > 0).unwrap_or(1_800_000);
-    let reply = tokio::time::timeout(
+    let sid = session.session_id.clone();
+    let reply_res = tokio::time::timeout(
         Duration::from_millis(timeout_ms),
-        client.request(
-            4,
+        session.request(
             "session/prompt",
             json!({
-                "sessionId": session_id,
+                "sessionId": sid,
                 "prompt": [{ "type": "text", "text": prompt }]
             }),
+            Some(&mut callbacks),
         ),
     )
-    .await
-    .with_context(|| format!("{} VCORE MCP turn timed out", spec.display_name))??;
+    .await;
+
+    session.in_flight.store(false, Ordering::Relaxed);
+    session.last_used.store(now_epoch_secs(), Ordering::Relaxed);
+
+    let reply = match reply_res {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            drop(session);
+            if let Some(ref key) = pool_key {
+                evict_pool_key(key).await;
+            }
+            return Err(e);
+        }
+        Err(_) => {
+            drop(session);
+            if let Some(ref key) = pool_key {
+                evict_pool_key(key).await;
+            }
+            return Err(anyhow!("{} VCORE MCP turn timed out", spec.display_name));
+        }
+    };
 
     ensure!(
-        client.answered,
+        callbacks.answered,
         "Local {} ended without an answer. Check MCP permissions and local sign-in.",
         spec.display_name
     );
 
+    session.record_turn(req.messages.len(), &callbacks.assistant_text);
+
     if let Some(usage) = extract_acp_usage(&reply) {
-        client.tx.send(LlmEvent::Usage { usage }).await?;
+        tx.send(LlmEvent::Usage { usage }).await?;
     }
-    client
-        .tx
-        .send(LlmEvent::Done {
-            finish_reason: "stop".into(),
-        })
-        .await?;
+    tx.send(LlmEvent::Done {
+        finish_reason: "stop".into(),
+    })
+    .await?;
     Ok(())
 }
 
@@ -582,5 +1106,56 @@ mod tests {
 
         params["toolCall"]["kind"] = json!("fetch");
         assert!(native_tool_allowed(&params, true));
+    }
+
+    #[test]
+    fn pool_key_isolates_thread_provider_mode_workspace_and_writability() {
+        let p = Path::new("/repo");
+        let a = make_pool_key("t1", "antigravity", false, false, p, true);
+        let b = make_pool_key("t1", "antigravity", false, true, p, true);
+        let c = make_pool_key("t1", "antigravity", false, false, p, false);
+        let d = make_pool_key("t1", "copilot_cli", false, false, p, true);
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, d);
+    }
+
+    #[tokio::test]
+    async fn turn_proxy_blocks_between_turns_and_forwards_when_bound() {
+        let proxy = TurnProxy::start().await.unwrap();
+        let client = reqwest::Client::new();
+        // Unbound turn -> 403 Forbidden.
+        let r = client
+            .post(&proxy.url)
+            .header("authorization", &proxy.auth)
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 403);
+
+        // Bind a mock turn backend and verify forwarding.
+        let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b_addr = backend.local_addr().unwrap();
+        let b_task = tokio::spawn(async move {
+            let (mut s, _) = backend.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+            let _ = write_http_response(&mut s, 200, br#"{"ok":true}"#).await;
+        });
+        let guard = proxy
+            .bind_turn(format!("http://{b_addr}/mcp"), "Bearer turn-secret".into())
+            .await;
+        let r = client
+            .post(&proxy.url)
+            .header("authorization", &proxy.auth)
+            .body(r#"{"method":"ping"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert_eq!(r.text().await.unwrap(), r#"{"ok":true}"#);
+        drop(guard);
+        b_task.await.unwrap();
     }
 }

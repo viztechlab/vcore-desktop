@@ -6,7 +6,8 @@ import { VirtualChatRow } from './VirtualChatRow';
 import { DisplayCache, usePerformance } from '../lib/performance-mode';
 import { ModelPicker, type ModelPickerProps } from './ModelPicker';
 import { EmojiPickerButton } from './EmojiPickerButton';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { providerTypeLabel } from '../lib/providerCatalog';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -1445,6 +1446,64 @@ export function ChatStage(props: Props) {
   const [dismissedChannelToken, setDismissedChannelToken] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [modelPickerOpenSignal, setModelPickerOpenSignal] = useState(0);
+  const [dismissedModelSwitchKey, setDismissedModelSwitchKey] = useState<string | null>(null);
+  const modelSwitchNotice = useMemo(() => {
+    if (props.plain || props.isDirect || props.isStreaming || !props.messages.length) return null;
+    const selected = props.providers.find((p) => p.id === props.selectedProviderId);
+    if (!selected) return null;
+    let lastAssistant: MessageDto | undefined;
+    for (let i = props.messages.length - 1; i >= 0; i -= 1) {
+      const m = props.messages[i];
+      if (m.senderType === 'assistant' && !m.deletedAt && (m.metadataJson?.model || m.metadataJson?.provider)) {
+        lastAssistant = m;
+        break;
+      }
+    }
+    if (!lastAssistant) return null;
+    const prevModel = (lastAssistant.metadataJson?.model || '').trim();
+    const prevProvider = (lastAssistant.metadataJson?.provider || '').trim();
+    const modelChanged = Boolean(prevModel && selected.modelId && prevModel !== selected.modelId);
+    const providerChanged = Boolean(prevProvider && selected.providerType && prevProvider !== selected.providerType);
+    if (!modelChanged && !providerChanged) return null;
+    const key = `${props.threadId ?? ''}|${lastAssistant.id}|${selected.id}`;
+    if (dismissedModelSwitchKey === key) return null;
+    const label = selected.modelDisplayName || selected.name || selected.modelId;
+    const providerLabel = providerTypeLabel(selected.providerType);
+    const isLong = providerChanged || props.messages.length >= 8;
+    return { key, label, providerLabel, providerChanged, isLong };
+  }, [
+    props.plain,
+    props.isDirect,
+    props.isStreaming,
+    props.messages,
+    props.providers,
+    props.selectedProviderId,
+    props.threadId,
+    dismissedModelSwitchKey,
+  ]);
+  const modelSwitchDividerByMsgId = useMemo(() => {
+    const map = new Map<string, string>();
+    if (props.plain || props.isDirect) return map;
+    const labelByModel = new Map<string, string>();
+    for (const p of props.providers) {
+      if (p.modelId) labelByModel.set(p.modelId, p.modelDisplayName || p.name || p.modelId);
+    }
+    let prevModel = '';
+    let prevProvider = '';
+    for (const m of props.messages) {
+      if (m.senderType !== 'assistant' || m.deletedAt) continue;
+      const model = (m.metadataJson?.model || '').trim();
+      const provider = (m.metadataJson?.provider || '').trim();
+      if (!model && !provider) continue;
+      if ((prevModel && model && model !== prevModel) || (prevProvider && provider && provider !== prevProvider)) {
+        const display = labelByModel.get(model) || model || providerTypeLabel(provider);
+        map.set(m.id, `Switched to ${display}`);
+      }
+      if (model) prevModel = model;
+      if (provider) prevProvider = provider;
+    }
+    return map;
+  }, [props.plain, props.isDirect, props.messages, props.providers]);
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [voiceModeOpen, setVoiceModeOpen] = useState(false);
   useRealtimeWork(recordingAudio || voiceModeOpen);
@@ -3176,10 +3235,21 @@ export function ChatStage(props: Props) {
                   />
                 );
               }
+              const switchDivider = modelSwitchDividerByMsgId.get(m.id);
               return (
-                <MessageRow
-                  key={m.id}
-                  m={m}
+                <Fragment key={m.id}>
+                  {switchDivider && (
+                    <div
+                      className="my-2 flex items-center gap-2 text-[11px] select-none"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span className="h-px flex-1" style={{ background: 'var(--border-muted)' }} />
+                      <span className="truncate">{switchDivider}</span>
+                      <span className="h-px flex-1" style={{ background: 'var(--border-muted)' }} />
+                    </div>
+                  )}
+                  <MessageRow
+                    m={m}
                   hideInlineTools={item.hideInlineTools}
                   isDirect={props.isDirect}
                   isSpace={props.isSpace}
@@ -3218,6 +3288,7 @@ export function ChatStage(props: Props) {
                   isMobile={isMobile}
                   onOpenMobileMenu={setMobileActionMenu}
                 />
+                </Fragment>
               );
               };
               if (!performancePrefs.virtual || turnFeed.length < 80 || m.status === 'streaming' || m.senderType === 'system' || isCompactionMarker(m)) return renderMessage();
@@ -3761,6 +3832,52 @@ export function ChatStage(props: Props) {
             }
           }}
         >
+          {!noAi && modelSwitchNotice && (
+            <div
+              className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+              style={{
+                background: modelSwitchNotice.isLong
+                  ? 'rgba(245, 158, 11, 0.08)'
+                  : 'var(--bg-subtle)',
+                borderColor: modelSwitchNotice.isLong
+                  ? 'rgba(245, 158, 11, 0.28)'
+                  : 'var(--border-muted)',
+              }}
+            >
+              <span
+                className="min-w-0 flex-1 truncate"
+                style={{ color: modelSwitchNotice.isLong ? 'var(--text)' : 'var(--text-muted)' }}
+              >
+                Switched to <strong className="font-medium">{modelSwitchNotice.label}</strong>
+                {modelSwitchNotice.providerChanged ? ` (${modelSwitchNotice.providerLabel})` : ''}
+                {' - '}
+                {modelSwitchNotice.providerChanged
+                  ? 'Prompt cache starts cold on the next turn.'
+                  : 'Prompt cache resets on the next turn.'}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {modelSwitchNotice.isLong && props.onStartNewChatWithAssistant && (
+                  <button
+                    type="button"
+                    className="px-2 py-0.5 rounded border text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border-muted)', color: 'var(--text)' }}
+                    onClick={() => props.onStartNewChatWithAssistant?.(props.selectedAssistant)}
+                  >
+                    New chat
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss model switch notice"
+                  className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  onClick={() => setDismissedModelSwitchKey(modelSwitchNotice.key)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {!noAi && props.execMode === 'plan' && (
             <div
               className="px-3 py-1.5 border-b flex items-center justify-between text-xs"

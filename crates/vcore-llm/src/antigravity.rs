@@ -1133,7 +1133,7 @@ fn parse_agy_models_json(val: &Value) -> Vec<DiscoveredModel> {
     out
 }
 
-fn apply_thinking_level_suffix(model_id: &str, thinking_level: Option<&str>) -> String {
+pub(crate) fn apply_thinking_level_suffix(model_id: &str, thinking_level: Option<&str>) -> String {
     let lower = model_id.to_ascii_lowercase();
     if lower == "orchestrator"
         || lower.ends_with("-low")
@@ -1471,11 +1471,19 @@ pub struct AgyStream {
     key: Option<String>,
     pub saw_output: bool,
     pub finished: bool,
+    pub last_conv_id: Option<String>,
+    pub assistant_text: String,
 }
 
 impl AgyStream {
     fn new(key: Option<String>) -> Self {
-        Self { key, saw_output: false, finished: false }
+        Self {
+            key,
+            saw_output: false,
+            finished: false,
+            last_conv_id: None,
+            assistant_text: String::new(),
+        }
     }
 
     pub fn remote(req: &LlmRequest, scope: &str) -> Result<(Self, Vec<String>, String)> {
@@ -1500,8 +1508,11 @@ impl AgyStream {
         if let Some(error) = stream_error(&val) {return Err(anyhow!(error));}
         self.finished |= val["result"].is_object();
         let (conv_id, text) = extract_stream_json_delta(&val, self.saw_output);
-        if let (Some(key), Some(cid)) = (self.key.as_deref(), conv_id.as_deref()) {
-            set_cached_session(key, cid);
+        if let Some(cid) = conv_id.as_deref() {
+            self.last_conv_id = Some(cid.to_string());
+            if let Some(key) = self.key.as_deref() {
+                set_cached_session(key, cid);
+            }
         }
         if let Some(step) = val.get("step_update") {
             if step["step_index"].is_u64() && (step["step_type"]=="tool" || step["subagent_info"].is_object()
@@ -1516,6 +1527,7 @@ impl AgyStream {
             tx.send(LlmEvent::ThinkingDelta { delta:thought }).await?;
         } else if let Some(delta) = text.filter(|s|!s.is_empty()) {
             self.saw_output |= !delta.trim().is_empty();
+            self.assistant_text.push_str(&delta);
             tx.send(LlmEvent::TextDelta { delta }).await?;
         }
         Ok(())
@@ -1538,10 +1550,49 @@ pub async fn stream_antigravity_cli(
     };
 
     let thread_key = req.prompt_cache_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let cached_conv = thread_key.and_then(get_cached_session);
+    let explicit_cwd = req
+        .custom_headers
+        .as_ref()
+        .and_then(|h| h.get("x-vcore-cwd"))
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| p.is_absolute() && p.is_dir());
+    let resolved_cwd = explicit_cwd.or_else(|| extract_workspace_cwd(&req.system_prompt));
+    let scope_str = resolved_cwd
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let watermark_key = thread_key.map(|tk| {
+        crate::cli_sessions::make_session_key(tk, "antigravity", "native", &scope_str)
+    });
+    let existing_rec = watermark_key
+        .as_deref()
+        .and_then(crate::cli_sessions::get_session);
+    let plan = crate::cli_sessions::build_prompt_plan(
+        &req,
+        existing_rec.as_ref(),
+        false,
+        crate::cli_sessions::DEFAULT_MAX_REPLAY_CHARS,
+    );
+    let cached_conv = plan
+        .resuming_session_id
+        .clone()
+        .or_else(|| {
+            // Backward-compatible fallback for threads created before watermark tracking.
+            if existing_rec.is_none() {
+                thread_key.and_then(get_cached_session)
+            } else {
+                None
+            }
+        });
     let resuming = cached_conv.is_some();
 
-    let raw_prompt = format_messages_for_cli(&req, resuming);
+    let raw_prompt = if plan.is_delta {
+        plan.prompt
+    } else if resuming {
+        format_messages_for_cli(&req, true)
+    } else {
+        plan.prompt
+    };
     let prompt = materialize_inline_attachments(&raw_prompt, thread_key);
     if prompt.trim().is_empty() {
         let _ = tx
@@ -1555,15 +1606,7 @@ pub async fn stream_antigravity_cli(
     let mut cmd = Command::new(&agy_path);
     configure_turn(&mut cmd, &req, cached_conv.as_deref());
 
-    // Prefer explicit `x-vcore-cwd` from the agent runner, falling back to system prompt extraction.
-    let explicit_cwd = req
-        .custom_headers
-        .as_ref()
-        .and_then(|h| h.get("x-vcore-cwd"))
-        .map(|s| PathBuf::from(s.trim()))
-        .filter(|p| p.is_absolute() && p.is_dir());
-
-    if let Some(cwd) = explicit_cwd.or_else(|| extract_workspace_cwd(&req.system_prompt)) {
+    if let Some(cwd) = resolved_cwd {
         cmd.current_dir(cwd);
     }
 
@@ -1620,6 +1663,9 @@ pub async fn stream_antigravity_cli(
             if let Some(key) = thread_key {
                 clear_cached_session(key);
             }
+            if let Some(wk) = watermark_key.as_deref() {
+                crate::cli_sessions::clear_session(wk);
+            }
         }
         let detail = if let Some(error) = cli_error {
             error
@@ -1639,6 +1685,12 @@ pub async fn stream_antigravity_cli(
         return Err(anyhow!("Antigravity CLI returned no assistant text. Check the CLI version and sign-in status."));
     }
 
+    if let (Some(wk), Some(cid)) = (
+        watermark_key.as_deref(),
+        stream.last_conv_id.as_deref().or(cached_conv.as_deref()),
+    ) {
+        crate::cli_sessions::record_completed_turn(wk, cid, &req, &stream.assistant_text);
+    }
     let _ = tx
         .send(LlmEvent::Done {
             finish_reason: "stop".to_string(),

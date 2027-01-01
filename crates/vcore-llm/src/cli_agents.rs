@@ -22,6 +22,10 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, Notify};
 
 use crate::acp_client::{stream_acp_workspace_mcp, AcpLaunchSpec};
+use crate::cli_sessions::{
+    build_prompt_plan, clear_session, format_bounded_replay, get_session, make_session_key,
+    record_completed_turn, DEFAULT_MAX_REPLAY_CHARS,
+};
 use crate::types::{DiscoveredModel, LlmEvent, LlmRequest, UsageStats};
 
 static EPHEMERAL_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -520,6 +524,37 @@ async fn stream_claude_code(
         cmd.args(["--model", model]);
     }
 
+    let mode_tag = match mcp {
+        Some((_, _, _, true, true, _)) => "remote-hybrid",
+        Some((_, _, _, true, false, _)) => "remote-mcp",
+        Some((_, _, _, false, true, _)) => "local-hybrid",
+        Some((_, _, _, false, false, _)) => "local-mcp",
+        None => "native",
+    };
+    let thread_key = req
+        .prompt_cache_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let session_key = thread_key.map(|tk| {
+        make_session_key(
+            tk,
+            "claude_code",
+            mode_tag,
+            &cwd.to_string_lossy(),
+        )
+    });
+    let existing_rec = session_key.as_deref().and_then(get_session);
+    let plan = build_prompt_plan(
+        &req,
+        existing_rec.as_ref(),
+        mcp.is_none(),
+        DEFAULT_MAX_REPLAY_CHARS,
+    );
+    if let Some(ref sid) = plan.resuming_session_id {
+        cmd.args(["--resume", sid]);
+    }
+
     let _mcp_tempdir;
     let prompt_text = if let Some((server, url, auth, remote, hybrid, _)) = mcp {
         let dir = EphemeralDir::new("vcore-claude-mcp")?;
@@ -550,16 +585,20 @@ async fn stream_claude_code(
         }
         _mcp_tempdir = Some(dir);
 
-        let instructions = match (remote, hybrid) {
-            (true, true) => "Use vcore_remote MCP tools for all project files, Git and commands. Native web and planning tools may assist. Never use local files or shell for remote work.",
-            (false, true) => "You may use native Claude Code tools and vcore_local MCP tools together in this workspace. Prefer MCP for project changes and commands.",
-            (true, false) => "Use only vcore_remote MCP tools for project work. Never substitute local files or shell.",
-            (false, false) => "Use only vcore_local MCP tools for project work. Your current directory is scratch space.",
-        };
-        format!(
-            "{instructions} Use relative paths for MCP. Report unavailable or denied tools.\n\n{}",
-            format_messages_for_cli_prompt(&req, false)
-        )
+        if plan.is_delta {
+            plan.prompt
+        } else {
+            let instructions = match (remote, hybrid) {
+                (true, true) => "Use vcore_remote MCP tools for all project files, Git and commands. Native web and planning tools may assist. Never use local files or shell for remote work.",
+                (false, true) => "You may use native Claude Code tools and vcore_local MCP tools together in this workspace. Prefer MCP for project changes and commands.",
+                (true, false) => "Use only vcore_remote MCP tools for project work. Never substitute local files or shell.",
+                (false, false) => "Use only vcore_local MCP tools for project work. Your current directory is scratch space.",
+            };
+            format!(
+                "{instructions} Use relative paths for MCP. Report unavailable or denied tools.\n\n{}",
+                plan.prompt
+            )
+        }
     } else {
         _mcp_tempdir = None;
         let perm = permission_mode_from_request(&req);
@@ -568,7 +607,7 @@ async fn stream_claude_code(
         } else if perm == "deny-readonly" {
             cmd.args(["--permission-mode", "plan"]);
         }
-        format_messages_for_cli_prompt(&req, true)
+        plan.prompt
     };
 
     let mut child = cmd.spawn().context("Failed to start Claude Code CLI (`claude`)")?;
@@ -607,6 +646,8 @@ async fn stream_claude_code(
         .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
     let mut lines = BufReader::new(stdout).lines();
     let mut saw_text = false;
+    let mut assistant_text = String::new();
+    let mut captured_session_id: Option<String> = plan.resuming_session_id.clone();
     let mut tool_index: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     let mut final_usage: Option<UsageStats> = None;
 
@@ -620,10 +661,14 @@ async fn stream_claude_code(
             let Ok(ev) = serde_json::from_str::<Value>(trimmed) else {
                 continue;
             };
+            if let Some(sid) = ev["session_id"].as_str().filter(|s| !s.is_empty()) {
+                captured_session_id = Some(sid.to_string());
+            }
             parse_claude_stream_event(
                 &ev,
                 &tx,
                 &mut saw_text,
+                &mut assistant_text,
                 &mut tool_index,
                 &step_counter,
                 &mut final_usage,
@@ -634,11 +679,23 @@ async fn stream_claude_code(
     })
     .await
     .context("Claude Code CLI turn timed out")?;
-    read_res?;
+    if let Err(err) = read_res {
+        if plan.resuming_session_id.is_some() {
+            if let Some(sk) = session_key.as_deref() {
+                clear_session(sk);
+            }
+        }
+        return Err(err);
+    }
 
     let status = child.wait().await?;
     let err_text = stderr_task.await.unwrap_or_default();
     if !status.success() && !saw_text {
+        if plan.resuming_session_id.is_some() {
+            if let Some(sk) = session_key.as_deref() {
+                clear_session(sk);
+            }
+        }
         let detail = err_text.trim();
         return Err(anyhow!(
             "Claude Code CLI exited with status {}{}",
@@ -654,6 +711,9 @@ async fn stream_claude_code(
         saw_text,
         "Claude Code CLI finished without returning a response. Verify `claude` login status."
     );
+    if let (Some(sk), Some(sid)) = (session_key.as_deref(), captured_session_id.as_deref()) {
+        record_completed_turn(sk, sid, &req, &assistant_text);
+    }
     if let Some(usage) = final_usage {
         let _ = tx.send(LlmEvent::Usage { usage }).await;
     }
@@ -669,6 +729,7 @@ pub(crate) async fn parse_claude_stream_event(
     ev: &Value,
     tx: &mpsc::Sender<LlmEvent>,
     saw_text: &mut bool,
+    assistant_text: &mut String,
     tool_index: &mut std::collections::HashMap<String, u64>,
     counter: &AtomicU64,
     final_usage: &mut Option<UsageStats>,
@@ -682,6 +743,7 @@ pub(crate) async fn parse_claude_stream_event(
                     if let Some(t) = delta["text"].as_str() {
                         if !t.is_empty() {
                             *saw_text = true;
+                            assistant_text.push_str(t);
                             tx.send(LlmEvent::TextDelta { delta: t.into() }).await?;
                         }
                     }
@@ -703,6 +765,7 @@ pub(crate) async fn parse_claude_stream_event(
                                 if let Some(t) = b["text"].as_str() {
                                     if !t.is_empty() {
                                         *saw_text = true;
+                                        assistant_text.push_str(t);
                                         tx.send(LlmEvent::TextDelta { delta: t.into() }).await?;
                                     }
                                 }
@@ -772,6 +835,7 @@ pub(crate) async fn parse_claude_stream_event(
                 if let Some(text) = ev["result"].as_str() {
                     if !text.trim().is_empty() {
                         *saw_text = true;
+                        assistant_text.push_str(text);
                         tx.send(LlmEvent::TextDelta { delta: text.into() }).await?;
                     }
                 }
@@ -807,9 +871,36 @@ async fn stream_codex_exec(
 ) -> Result<()> {
     let exe = resolve_cli_binary("codex_cli")
         .context("OpenAI Codex CLI (`codex`) is not installed. Install it and run `codex login` first.")?;
+    let mode_tag = match mcp {
+        Some((_, _, _, true, true, _)) => "remote-hybrid",
+        Some((_, _, _, true, false, _)) => "remote-mcp",
+        Some((_, _, _, false, true, _)) => "local-hybrid",
+        Some((_, _, _, false, false, _)) => "local-mcp",
+        None => "native",
+    };
+    let thread_key = req
+        .prompt_cache_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let session_key = thread_key.map(|tk| {
+        make_session_key(tk, "codex_cli", mode_tag, &cwd.to_string_lossy())
+    });
+    let existing_rec = session_key.as_deref().and_then(get_session);
+    let plan = build_prompt_plan(
+        &req,
+        existing_rec.as_ref(),
+        mcp.is_none(),
+        DEFAULT_MAX_REPLAY_CHARS,
+    );
+
     let mut cmd = Command::new(&exe);
-    cmd.args(["exec", "--json", "--skip-git-repo-check"])
-        .current_dir(cwd)
+    if let Some(ref tid) = plan.resuming_session_id {
+        cmd.args(["exec", "resume", tid, "--json", "--skip-git-repo-check"]);
+    } else {
+        cmd.args(["exec", "--json", "--skip-git-repo-check"]);
+    }
+    cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -836,16 +927,17 @@ async fn stream_codex_exec(
         if !hybrid || remote {
             cmd.args(["--sandbox", "read-only"]);
         }
-        let instructions = match (remote, hybrid) {
-            (true, true) => "Use vcore_remote MCP tools for all project files, Git and commands. Never use local files or shell for remote work.",
-            (false, true) => "You may use native Codex tools and vcore_local MCP tools together in this workspace. Prefer MCP for changes and commands.",
-            (true, false) => "Use only vcore_remote MCP tools for project work. Never substitute local files or shell.",
-            (false, false) => "Use only vcore_local MCP tools for project work. Your current directory is scratch space.",
-        };
-        format!(
-            "{instructions} Use relative paths for MCP.\n\n{}",
-            format_messages_for_cli_prompt(&req, false)
-        )
+        if plan.is_delta {
+            plan.prompt
+        } else {
+            let instructions = match (remote, hybrid) {
+                (true, true) => "Use vcore_remote MCP tools for all project files, Git and commands. Never use local files or shell for remote work.",
+                (false, true) => "You may use native Codex tools and vcore_local MCP tools together in this workspace. Prefer MCP for changes and commands.",
+                (true, false) => "Use only vcore_remote MCP tools for project work. Never substitute local files or shell.",
+                (false, false) => "Use only vcore_local MCP tools for project work. Your current directory is scratch space.",
+            };
+            format!("{instructions} Use relative paths for MCP.\n\n{}", plan.prompt)
+        }
     } else {
         let perm = permission_mode_from_request(&req);
         if perm == "allow" {
@@ -853,7 +945,7 @@ async fn stream_codex_exec(
         } else if perm == "deny-readonly" {
             cmd.args(["--sandbox", "read-only"]);
         }
-        format_messages_for_cli_prompt(&req, true)
+        plan.prompt
     };
     cmd.arg("-");
 
@@ -884,6 +976,8 @@ async fn stream_codex_exec(
         .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
     let mut lines = BufReader::new(stdout).lines();
     let mut saw_text = false;
+    let mut assistant_text = String::new();
+    let mut captured_thread_id: Option<String> = plan.resuming_session_id.clone();
     let mut item_index: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     let mut final_usage: Option<UsageStats> = None;
 
@@ -897,10 +991,14 @@ async fn stream_codex_exec(
             let Ok(ev) = serde_json::from_str::<Value>(trimmed) else {
                 continue;
             };
+            if let Some(tid) = ev["thread_id"].as_str().filter(|s| !s.is_empty()) {
+                captured_thread_id = Some(tid.to_string());
+            }
             parse_codex_stream_event(
                 &ev,
                 &tx,
                 &mut saw_text,
+                &mut assistant_text,
                 &mut item_index,
                 &counter,
                 &mut final_usage,
@@ -911,11 +1009,23 @@ async fn stream_codex_exec(
     })
     .await
     .context("OpenAI Codex CLI turn timed out")?;
-    read_res?;
+    if let Err(err) = read_res {
+        if plan.resuming_session_id.is_some() {
+            if let Some(sk) = session_key.as_deref() {
+                clear_session(sk);
+            }
+        }
+        return Err(err);
+    }
 
     let status = child.wait().await?;
     let err_text = stderr_task.await.unwrap_or_default();
     if !status.success() && !saw_text {
+        if plan.resuming_session_id.is_some() {
+            if let Some(sk) = session_key.as_deref() {
+                clear_session(sk);
+            }
+        }
         let detail = err_text.trim();
         return Err(anyhow!(
             "OpenAI Codex CLI exited with status {}{}",
@@ -931,6 +1041,9 @@ async fn stream_codex_exec(
         saw_text,
         "OpenAI Codex CLI finished without returning a response. Verify `codex login` status."
     );
+    if let (Some(sk), Some(tid)) = (session_key.as_deref(), captured_thread_id.as_deref()) {
+        record_completed_turn(sk, tid, &req, &assistant_text);
+    }
     if let Some(usage) = final_usage {
         let _ = tx.send(LlmEvent::Usage { usage }).await;
     }
@@ -946,6 +1059,7 @@ pub(crate) async fn parse_codex_stream_event(
     ev: &Value,
     tx: &mpsc::Sender<LlmEvent>,
     saw_text: &mut bool,
+    assistant_text: &mut String,
     item_index: &mut std::collections::HashMap<String, u64>,
     counter: &AtomicU64,
     final_usage: &mut Option<UsageStats>,
@@ -961,6 +1075,7 @@ pub(crate) async fn parse_codex_stream_event(
                         if let Some(text) = item["text"].as_str() {
                             if !text.is_empty() {
                                 *saw_text = true;
+                                assistant_text.push_str(text);
                                 tx.send(LlmEvent::TextDelta { delta: text.into() }).await?;
                             }
                         }
@@ -1067,7 +1182,26 @@ async fn stream_generic_headless_cli(
     let model = req.model_id.trim();
     let has_model = !matches!(model, "" | "default" | "auto");
     let perm = permission_mode_from_request(&req);
-    let prompt_text = format_messages_for_cli_prompt(&req, true);
+    let supports_resume = desc.provider_type == "gemini_cli";
+    let thread_key = req
+        .prompt_cache_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let session_key = if supports_resume {
+        thread_key.map(|tk| {
+            make_session_key(tk, desc.provider_type, "native", &cwd.to_string_lossy())
+        })
+    } else {
+        None
+    };
+    let existing_rec = session_key.as_deref().and_then(get_session);
+    let plan = build_prompt_plan(&req, existing_rec.as_ref(), true, DEFAULT_MAX_REPLAY_CHARS);
+    let prompt_text = if supports_resume {
+        plan.prompt.clone()
+    } else {
+        format_bounded_replay(&req.system_prompt, &req.messages, true, DEFAULT_MAX_REPLAY_CHARS)
+    };
 
     let mut cmd = Command::new(&exe);
     cmd.current_dir(&cwd)
@@ -1081,6 +1215,11 @@ async fn stream_generic_headless_cli(
     match desc.provider_type {
         "gemini_cli" | "qwen_code" => {
             cmd.args(["-p", "", "--output-format", "stream-json"]);
+            if let Some(ref sid) = plan.resuming_session_id {
+                if desc.provider_type == "gemini_cli" {
+                    cmd.args(["--resume", sid]);
+                }
+            }
             if has_model {
                 cmd.args(["-m", model]);
             }
@@ -1156,6 +1295,8 @@ async fn stream_generic_headless_cli(
     let counter = AtomicU64::new(0);
     let mut lines = BufReader::new(stdout).lines();
     let mut saw_text = false;
+    let mut assistant_text = String::new();
+    let mut captured_session_id: Option<String> = plan.resuming_session_id.clone();
     let mut final_usage: Option<UsageStats> = None;
 
     let timeout_ms = req.timeout_ms.filter(|ms| *ms > 0).unwrap_or(1_800_000);
@@ -1166,11 +1307,19 @@ async fn stream_generic_headless_cli(
                 continue;
             }
             if let Ok(ev) = serde_json::from_str::<Value>(trimmed) {
+                if let Some(sid) = ev["session_id"]
+                    .as_str()
+                    .or_else(|| ev["sessionId"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    captured_session_id = Some(sid.to_string());
+                }
                 parse_generic_cli_event(
                     desc.display_name,
                     &ev,
                     &tx,
                     &mut saw_text,
+                    &mut assistant_text,
                     &counter,
                     &mut final_usage,
                 )
@@ -1178,6 +1327,8 @@ async fn stream_generic_headless_cli(
             } else {
                 // Plain text fallback (e.g., `kiro-cli chat --no-interactive`).
                 saw_text = true;
+                assistant_text.push_str(&line);
+                assistant_text.push('\n');
                 tx.send(LlmEvent::TextDelta {
                     delta: format!("{line}\n"),
                 })
@@ -1188,11 +1339,23 @@ async fn stream_generic_headless_cli(
     })
     .await
     .with_context(|| format!("{} turn timed out", desc.display_name))?;
-    read_res?;
+    if let Err(err) = read_res {
+        if plan.resuming_session_id.is_some() {
+            if let Some(sk) = session_key.as_deref() {
+                clear_session(sk);
+            }
+        }
+        return Err(err);
+    }
 
     let status = child.wait().await?;
     let err_text = stderr_task.await.unwrap_or_default();
     if !status.success() && !saw_text {
+        if plan.resuming_session_id.is_some() {
+            if let Some(sk) = session_key.as_deref() {
+                clear_session(sk);
+            }
+        }
         let detail = err_text.trim();
         return Err(anyhow!(
             "{} exited with status {}{}",
@@ -1210,6 +1373,9 @@ async fn stream_generic_headless_cli(
         "{} finished without returning a response. Verify local sign-in.",
         desc.display_name
     );
+    if let (Some(sk), Some(sid)) = (session_key.as_deref(), captured_session_id.as_deref()) {
+        record_completed_turn(sk, sid, &req, &assistant_text);
+    }
     if let Some(usage) = final_usage {
         let _ = tx.send(LlmEvent::Usage { usage }).await;
     }
@@ -1226,6 +1392,7 @@ async fn parse_generic_cli_event(
     ev: &Value,
     tx: &mpsc::Sender<LlmEvent>,
     saw_text: &mut bool,
+    assistant_text: &mut String,
     counter: &AtomicU64,
     final_usage: &mut Option<UsageStats>,
 ) -> Result<()> {
@@ -1287,6 +1454,7 @@ async fn parse_generic_cli_event(
 
     if let Some(t) = text.filter(|s| !s.is_empty()) {
         *saw_text = true;
+        assistant_text.push_str(t);
         tx.send(LlmEvent::TextDelta { delta: t.into() }).await?;
     }
 
@@ -1353,13 +1521,6 @@ pub async fn stream_cli_agent_mcp<Fut: std::future::Future<Output = bool> + Send
     confirm: impl Fn(Value) -> Fut + Send + Sync + 'static,
 ) -> Result<()> {
     let provider = req.provider_type.as_str();
-    if provider == "antigravity" {
-        return crate::antigravity::stream_workspace_mcp(
-            req, tx, root, url, auth, ready, remote, hybrid, counter, confirm,
-        )
-        .await;
-    }
-
     let server = if remote {
         "vcore_remote"
     } else {
@@ -1373,9 +1534,9 @@ pub async fn stream_cli_agent_mcp<Fut: std::future::Future<Output = bool> + Send
 
     if provider == "codex_cli" {
         // Prefer the official `codex-acp` adapter when installed for full ACP
-        // permission gating, otherwise use `codex exec` with ephemeral `-c` MCP config.
+        // permission gating and persistent session pooling, otherwise use `codex exec`
+        // with ephemeral `-c` MCP config and `exec resume`.
         if let Some(acp_bin) = find_executable_on_path(&["codex-acp"]) {
-            let prompt_body = format_messages_for_cli_prompt(&req, false);
             let spec = AcpLaunchSpec {
                 provider_type: "codex_cli",
                 display_name: "OpenAI Codex CLI",
@@ -1385,18 +1546,7 @@ pub async fn stream_cli_agent_mcp<Fut: std::future::Future<Output = bool> + Send
                 supports_set_model: true,
             };
             return stream_acp_workspace_mcp(
-                spec,
-                req,
-                prompt_body,
-                tx,
-                root,
-                url,
-                auth,
-                ready,
-                remote,
-                hybrid,
-                counter,
-                confirm,
+                spec, req, tx, root, url, auth, ready, remote, hybrid, counter, confirm,
             )
             .await;
         }
@@ -1415,7 +1565,6 @@ pub async fn stream_cli_agent_mcp<Fut: std::future::Future<Output = bool> + Send
             desc.display_name, desc.install_hint
         )
     })?;
-    let prompt_body = format_messages_for_cli_prompt(&req, false);
     let spec = AcpLaunchSpec {
         provider_type: desc.provider_type,
         display_name: desc.display_name,
@@ -1425,18 +1574,7 @@ pub async fn stream_cli_agent_mcp<Fut: std::future::Future<Output = bool> + Send
         supports_set_model: desc.acp_supports_set_model,
     };
     stream_acp_workspace_mcp(
-        spec,
-        req,
-        prompt_body,
-        tx,
-        root,
-        url,
-        auth,
-        ready,
-        remote,
-        hybrid,
-        counter,
-        confirm,
+        spec, req, tx, root, url, auth, ready, remote, hybrid, counter, confirm,
     )
     .await
 }
@@ -1460,6 +1598,7 @@ mod tests {
     async fn claude_stream_parser_handles_deltas_tools_and_usage() {
         let (tx, mut rx) = mpsc::channel(16);
         let mut saw_text = false;
+        let mut assistant_text = String::new();
         let mut tool_index = std::collections::HashMap::new();
         let counter = AtomicU64::new(0);
         let mut usage = None;
@@ -1470,11 +1609,12 @@ mod tests {
             json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false}]}}),
             json!({"type":"result","is_error":false,"result":"hi ","usage":{"input_tokens":10,"output_tokens":5}}),
         ] {
-            parse_claude_stream_event(&ev, &tx, &mut saw_text, &mut tool_index, &counter, &mut usage)
+            parse_claude_stream_event(&ev, &tx, &mut saw_text, &mut assistant_text, &mut tool_index, &counter, &mut usage)
                 .await
                 .unwrap();
         }
         assert!(saw_text);
+        assert_eq!(assistant_text, "hi ");
         assert_eq!(usage.unwrap().output_tokens, 5);
         let mut saw_delta = false;
         let mut steps = 0;
@@ -1493,6 +1633,7 @@ mod tests {
     async fn codex_stream_parser_handles_messages_tools_and_usage() {
         let (tx, mut rx) = mpsc::channel(16);
         let mut saw_text = false;
+        let mut assistant_text = String::new();
         let mut item_index = std::collections::HashMap::new();
         let counter = AtomicU64::new(0);
         let mut usage = None;
@@ -1503,11 +1644,12 @@ mod tests {
             json!({"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"All clean"}}),
             json!({"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4,"cached_input_tokens":10}}),
         ] {
-            parse_codex_stream_event(&ev, &tx, &mut saw_text, &mut item_index, &counter, &mut usage)
+            parse_codex_stream_event(&ev, &tx, &mut saw_text, &mut assistant_text, &mut item_index, &counter, &mut usage)
                 .await
                 .unwrap();
         }
         assert!(saw_text);
+        assert_eq!(assistant_text, "All clean");
         let u = usage.unwrap();
         assert_eq!((u.input_tokens, u.output_tokens, u.cached_read_tokens), (20, 4, 10));
         let mut steps = 0;
