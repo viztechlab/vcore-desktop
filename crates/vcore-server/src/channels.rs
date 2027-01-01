@@ -834,7 +834,7 @@ pub(crate) async fn local_action(s: &AppState, id: &str, a: &Value) -> Result<Va
 /// messages themselves. Callers gate this - `host_action` allows the owner only.
 pub(crate) async fn clear_channel(db: &sqlx::SqlitePool, team: &str) -> Result<i64> {
     sqlx::query(
-        "DELETE FROM channel_feed WHERE message IN (SELECT id FROM cowork_messages WHERE thread_id=?)",
+        "DELETE FROM channel_feed WHERE message IN (SELECT id FROM cowork_transcript WHERE thread_id=?)",
     )
     .bind(team)
     .execute(db)
@@ -862,12 +862,12 @@ async fn messages(
     cursor: i64,
     pending: bool,
 ) -> Result<Vec<Value>> {
-    let rows:Vec<(i64,String,String,String,String,String,Option<String>,bool)>=sqlx::query_as("SELECT f.seq,id,sender_type,sender_name,substr(content,1,120000),created_at,reply_to_id,EXISTS(SELECT 1 FROM channel_receipts r WHERE r.message=m.id) FROM cowork_messages m JOIN channel_feed f ON f.message=m.id WHERE thread_id=? AND sender_type IN ('assistant','user') AND deleted_at IS NULL AND status='sent' AND content!='' AND f.seq>? AND (?=0 OR NOT EXISTS (SELECT 1 FROM channel_receipts WHERE message=m.id)) ORDER BY f.seq LIMIT 30")
+    let rows:Vec<(i64,String,String,String,String,String,Option<String>,bool)>=sqlx::query_as("SELECT f.seq,id,sender_type,sender_name,substr(content,1,120000),created_at,reply_to_id,EXISTS(SELECT 1 FROM channel_receipts r WHERE r.message=m.id) FROM cowork_transcript m JOIN channel_feed f ON f.message=m.id WHERE thread_id=? AND sender_type IN ('assistant','user') AND deleted_at IS NULL AND status='sent' AND content!='' AND f.seq>? AND (?=0 OR NOT EXISTS (SELECT 1 FROM channel_receipts WHERE message=m.id)) ORDER BY f.seq LIMIT 30")
         .bind(id).bind(cursor).bind(pending).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(seq,id,kind,name,text,at,reply,incoming)|json!({"incoming":incoming,"seq":seq,"id":id,"kind":kind,"name":name,"text":text,"at":at,"reply":reply})).collect())
 }
 async fn receipt(tx: &mut sqlx::SqliteConnection, team: &str, id: &str) -> Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO channel_receipts(team,message) SELECT thread_id,id FROM cowork_messages WHERE thread_id=? AND id=?").bind(team).bind(id).execute(tx).await?;
+    sqlx::query("INSERT OR IGNORE INTO channel_receipts(team,message) SELECT thread_id,id FROM cowork_transcript WHERE thread_id=? AND id=?").bind(team).bind(id).execute(tx).await?;
     Ok(())
 }
 pub(super) async fn insert(
@@ -896,7 +896,7 @@ pub(super) async fn insert(
     } else {
         val(m, "at")?.into()
     };
-    let row=sqlx::query("INSERT OR IGNORE INTO cowork_messages(id,thread_id,sender_type,sender_name,content,status,metadata_json,created_at,reply_to_id) VALUES(?,?,?,?,?,'sent','{\"teamPeer\":true}',?,(SELECT id FROM cowork_messages WHERE id=? AND thread_id=?))")
+    let row=sqlx::query("INSERT OR IGNORE INTO cowork_messages(id,thread_id,sender_type,sender_name,content,status,metadata_json,created_at,reply_to_id) VALUES(?,?,?,?,?,'sent','{\"teamPeer\":true}',?,(SELECT id FROM cowork_transcript WHERE id=? AND thread_id=?))")
         .bind(id).bind(team).bind(kind).bind(name).bind(text).bind(&at).bind(m["reply"].as_str()).bind(team).execute(&mut *tx).await?;
     if row.rows_affected() > 0 {
         if member.is_some() {
@@ -1073,7 +1073,7 @@ async fn host_action(
             // `empty` tells a joined guest the channel has no messages at all
             // (the owner ran `/clear`), so it drops its stale local copy.
             let empty: bool = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL",
+                "SELECT COUNT(*) FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL",
             )
             .bind(team)
             .fetch_one(db)

@@ -186,7 +186,7 @@ pub(crate) async fn report(
         return Err(crate::AppError::forbidden("Administrator required"));
     }
     let db = state.db.pool();
-    let (messages,content,tools,meta):(i64,i64,i64,i64)=sqlx::query_as("SELECT COUNT(*),coalesce(sum(length(CAST(content AS BLOB))),0),coalesce(sum(length(CAST(tool_calls_json AS BLOB))),0),coalesce(sum(length(CAST(metadata_json AS BLOB))),0) FROM cowork_messages").fetch_one(db).await?;
+    let (messages,content,tools,meta):(i64,i64,i64,i64)=sqlx::query_as("SELECT COUNT(*),coalesce(sum(length(CAST(content AS BLOB))),0),coalesce(sum(length(CAST(tool_calls_json AS BLOB))),0),coalesce(sum(length(CAST(metadata_json AS BLOB))),0) FROM cowork_transcript").fetch_one(db).await?;
     let (assets,music,attachments):(i64,i64,i64)=sqlx::query_as("SELECT count(*),coalesce(sum(bytes) FILTER(WHERE music=1),0),coalesce(sum(bytes) FILTER(WHERE music=0),0) FROM channel_assets WHERE complete=1").fetch_one(db).await?;
     let (runs,tokens,priced,usd):(i64,i64,i64,f64)=sqlx::query_as(
         "SELECT count(*),coalesce(sum(tokens),0),count(usd),coalesce(sum(usd),0.0) FROM cowork_run_totals"

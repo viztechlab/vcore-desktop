@@ -242,7 +242,7 @@ async fn forward_messages(
             String,
         )> = sqlx::query_as(
             "SELECT thread_id, sender_type, sender_name, content, forwarded_from_json, created_at \
-             FROM cowork_messages WHERE id = ? AND deleted_at IS NULL",
+             FROM cowork_transcript WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(mid)
         .fetch_optional(state.db.pool())
@@ -400,7 +400,7 @@ async fn fork_thread(
         "SELECT id, sender_type, sender_id, sender_name, content, content_type, \
                 attachments_json, tool_calls_json, metadata_json, usage_json, reply_to_id, \
                 forwarded_from_json, created_at, edited_at \
-         FROM cowork_messages \
+         FROM cowork_transcript \
          WHERE thread_id = ? AND deleted_at IS NULL \
          ORDER BY created_at ASC, rowid ASC",
     )
@@ -586,8 +586,8 @@ async fn remote_checkpoint(state:&AppState, thread:&str, message:&str, redo:Opti
     let error=|e:anyhow::Error|AppError::bad_request(e.to_string());
     let Some(target)=vcore_remote::workspace::binding(&state.db,thread).await.map_err(error)? else{return Ok(None)};
     let rows:Vec<String>=sqlx::query_scalar(
-        "SELECT c.changes FROM cowork_remote_changes c JOIN cowork_messages m ON m.id=c.message
-        JOIN cowork_messages start ON start.id=? AND start.thread_id=m.thread_id
+        "SELECT c.changes FROM cowork_remote_changes c JOIN cowork_transcript m ON m.id=c.message
+        JOIN cowork_transcript start ON start.id=? AND start.thread_id=m.thread_id
         WHERE m.thread_id=? AND m.deleted_at IS ? AND c.remote=? AND c.folder=?
         AND (m.created_at>start.created_at OR (m.created_at=start.created_at AND m.rowid>=start.rowid))
         ORDER BY c.seq")
@@ -672,7 +672,7 @@ async fn undo_message(
 
     let target: Option<(i64, String, String, String, String)> = sqlx::query_as(
         "SELECT rowid, sender_type, sender_name, content, created_at \
-         FROM cowork_messages WHERE id = ? AND thread_id = ? AND deleted_at IS NULL",
+         FROM cowork_transcript WHERE id = ? AND thread_id = ? AND deleted_at IS NULL",
     )
     .bind(&message_id)
     .bind(&thread_id)
@@ -683,7 +683,7 @@ async fn undo_message(
     };
 
     let doomed: Vec<(String,)> = sqlx::query_as(
-        "SELECT id FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL \
+        "SELECT id FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL \
          AND (created_at > ? OR (created_at = ? AND rowid >= ?))",
     )
     .bind(&thread_id)
@@ -755,7 +755,7 @@ async fn undo_message(
     });
 
     let last_at: (Option<String>,) = sqlx::query_as(
-        "SELECT MAX(created_at) FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL",
+        "SELECT MAX(created_at) FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL",
     )
     .bind(&thread_id)
     .fetch_one(state.db.pool())
@@ -873,7 +873,7 @@ async fn redo_message(
         obj.remove("pendingUndo");
     }
     let last_at: (Option<String>,) = sqlx::query_as(
-        "SELECT MAX(created_at) FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL",
+        "SELECT MAX(created_at) FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL",
     )
     .bind(&thread_id)
     .fetch_one(state.db.pool())
@@ -967,7 +967,7 @@ async fn edit_message(
         "SELECT id, thread_id, sender_type, sender_id, sender_name, content, content_type, status, \
                 metadata_json, tool_calls_json, usage_json, reply_to_id, forwarded_from_json, \
                 edited_at, deleted_at, created_at \
-         FROM cowork_messages WHERE id = ? AND thread_id = ?",
+         FROM cowork_transcript WHERE id = ? AND thread_id = ?",
     )
     .bind(&message_id)
     .bind(&thread_id)
@@ -1106,7 +1106,7 @@ async fn apply_delete_messages(
 
         for mid in &ids {
             let exists: Option<(String, Option<String>)> = sqlx::query_as(
-                "SELECT id, deleted_at FROM cowork_messages WHERE id = ? AND thread_id = ?",
+                "SELECT id, deleted_at FROM cowork_transcript WHERE id = ? AND thread_id = ?",
             )
             .bind(mid)
             .bind(thread_id)
@@ -1143,7 +1143,7 @@ async fn apply_delete_messages(
 
         if !is_shared && !removed_ids.is_empty() {
             let last_at: (Option<String>,) = sqlx::query_as(
-                "SELECT MAX(created_at) FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL",
+                "SELECT MAX(created_at) FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL",
             )
             .bind(thread_id)
             .fetch_one(state.db.pool())
@@ -1179,7 +1179,7 @@ async fn apply_delete_messages(
         let row: Option<(String, Option<String>, Option<String>, Option<String>, String)> =
             sqlx::query_as(
                 "SELECT sender_type, sender_id, metadata_json, deleted_at, created_at \
-                 FROM cowork_messages WHERE id = ? AND thread_id = ?",
+                 FROM cowork_transcript WHERE id = ? AND thread_id = ?",
             )
             .bind(mid)
             .bind(thread_id)
@@ -1478,7 +1478,7 @@ mod tests {
         assert_eq!(del_res["ok"], true);
 
         let scrubbed: (String, String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT content, content_type, attachments_json, metadata_json, deleted_at FROM cowork_messages WHERE id = 'm-dm'",
+            "SELECT content, content_type, attachments_json, metadata_json, deleted_at FROM cowork_transcript WHERE id = 'm-dm'",
         )
         .fetch_one(pool)
         .await

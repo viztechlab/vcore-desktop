@@ -43,3 +43,29 @@ During the additional minimized test the receiving peer's counters rose from 103
 - Inspect storage reports logical byte counts and reusable SQLite pages. Duplicate chunks, indexes, WAL and filesystem overhead make physical usage different. Run totals use the latest cumulative snapshot per thread and run. Missing prices are unknown.
 - New agent writes compact repeated tool fields and selectively compress large values. API reads and replay expand them. Existing uncompressed history remains valid. Preserve both formats in future readers and exports.
 - Run node --experimental-strip-types ui/scripts/transcript-cache.test.mjs for simulated sync at 100, 1000 and 10000 messages. This checks payload counts, not rendering latency. The migration_and_backup_roundtrip test accepts VCORE_STORAGE_TEST_COPY pointing to a disposable database copy only. Never point it at a live profile.
+
+## Normalized message parts and history measurements
+
+Migration 52 keeps foreign keys and writes on cowork_messages. Read logical rows from cowork_transcript, including for forks, replay, exports, search indexing and crash repair. Reading body columns on the physical header returns placeholders. Ordered text, tool, attachment and reasoning data live in cowork_message_parts. Metadata unrelated to reasoning stays on the header. Never write the parts directly. Header triggers own replacement, FTS and revision tracking. Keep the explicit rowid in the view for same-time ordering.
+
+The chat uses a bounded latest-message window. The server checks one extra revision for older history, then looks up only missing rows by primary key. The window grows as users scroll. A fully expanded chat still exchanges all revision pairs on refresh. Reopening an expanded chat in the same app session preserves its window.
+
+### Reproduction
+
+Build vcore-server and ui/dist, install the UI test dependencies and use the bundled OpenCode 2.7.0 executable. Run from the repository root with Python and Chrome. Set VCORE_BENCH_EXE to test another server build. The harness creates disposable profiles, seeds SQLite directly and starts loopback servers. Fixtures are user messages of roughly 500 ASCII characters. No inference, remote tools or model billing are involved.
+
+- Run python scripts/benchmark-history.py for HTTP request through JSON decoding and layout on a shared page. Three warm-ups precede 20 samples. Both endpoints return the newest 20 or 100 rows. Validate order and content indices on every request.
+- Set VCORE_NATIVE_UI=1 for a separate run to load each app's own web UI. Each size uses a fresh browser. Discard one warm-up then measure five reloads until the latest message text appears in the chat DOM or OpenCode canvas accessibility tree. This includes UI initialization. It excludes server cold start, pairing and native window creation.
+- Set only VCORE_HISTORY_SMOKE=1 to exercise the production VCORE UI against a disposable 1000-message thread. Verify the initial requests stay bounded and Load all works during history expansion.
+
+### Local comparison after the primary-key lookup change
+
+Windows, headless Chrome, VCORE debug server with production UI, bundled OpenCode 2.7.0. All entries are medians in milliseconds from one run with no compilation in progress. The two layout columns use a shared renderer. Reload uses each product's own web app.
+
+| Messages | VCORE 20 | OpenCode 20 | VCORE 100 | OpenCode 100 | VCORE reload | OpenCode reload |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 6.7 | 7.0 | 13.1 | 10.0 | 227 | 1513 |
+| 1000 | 7.0 | 7.3 | 13.5 | 9.1 | 228 | 1494 |
+| 10000 | 6.6 | 6.4 | 14.0 | 9.5 | 228 | 1457 |
+
+At 10000 messages the 20-row layout p95 was 8.0 ms for VCORE and 7.9 ms for OpenCode. VCORE returned 17466 bytes versus 12106 bytes. At 100 rows the responses were 87146 and 59546 bytes. Reload timings depend on the browser, DOM versus canvas accessibility updates and each app's initialization. They do not establish general performance parity. Repeat on release binaries and with tool-heavy sessions before drawing conclusions about other workloads.

@@ -1029,10 +1029,10 @@ async fn list_threads(
         r#"
         SELECT t.id, t.type, t.title, t.workspace_type, t.workspace_key, t.settings_json,
                t.last_message_at, t.created_at,
-               (SELECT m.sender_name FROM cowork_messages m
+               (SELECT m.sender_name FROM cowork_transcript m
                  WHERE m.thread_id = t.id AND m.deleted_at IS NULL
                  ORDER BY m.created_at DESC LIMIT 1) AS last_sender,
-               (SELECT m.content FROM cowork_messages m
+               (SELECT m.content FROM cowork_transcript m
                  WHERE m.thread_id = t.id AND m.deleted_at IS NULL
                  ORDER BY m.created_at DESC LIMIT 1) AS last_preview,
                t.owner_id
@@ -1169,8 +1169,8 @@ async fn create_thread(
             sqlx::query_as(
                 r#"
                 SELECT t.id, t.settings_json, t.created_at, t.last_message_at,
-                       (SELECT m.sender_name FROM cowork_messages m WHERE m.thread_id = t.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1),
-                       (SELECT m.content FROM cowork_messages m WHERE m.thread_id = t.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1)
+                       (SELECT m.sender_name FROM cowork_transcript m WHERE m.thread_id = t.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1),
+                       (SELECT m.content FROM cowork_transcript m WHERE m.thread_id = t.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1)
                 FROM cowork_threads t
                 JOIN cowork_thread_participants p1 ON p1.thread_id = t.id AND p1.user_id = ?
                 JOIN cowork_thread_participants p2 ON p2.thread_id = t.id AND p2.user_id = ?
@@ -1495,8 +1495,8 @@ async fn update_thread(
         return Err(AppError::bad_request("Thread not found"));
     };
     let last_msg: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, (SELECT sender_name FROM cowork_messages m WHERE m.thread_id = cowork_threads.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1), \
-                (SELECT content FROM cowork_messages m WHERE m.thread_id = cowork_threads.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1) \
+        "SELECT id, (SELECT sender_name FROM cowork_transcript m WHERE m.thread_id = cowork_threads.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1), \
+                (SELECT content FROM cowork_transcript m WHERE m.thread_id = cowork_threads.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 1) \
          FROM cowork_threads WHERE id = ?",
     )
     .bind(&id)
@@ -1774,7 +1774,7 @@ async fn message_search(State(state):State<AppState>, headers:axum::http::Header
     if terms.is_empty(){return Ok(Json(vec![]));}
     let ids=sqlx::query_scalar("SELECT DISTINCT t.id FROM cowork_message_search f
         JOIN cowork_message_revisions r ON r.revision=f.rowid
-        JOIN cowork_messages m ON m.id=r.message JOIN cowork_threads t ON t.id=m.thread_id
+        JOIN cowork_transcript m ON m.id=r.message JOIN cowork_threads t ON t.id=m.thread_id
         LEFT JOIN cowork_message_hidden h ON h.message_id=m.id AND h.user_id=?
         WHERE cowork_message_search MATCH ? AND t.owner_id=? AND t.type='ai'
         AND h.message_id IS NULL AND m.deleted_at IS NULL LIMIT 500")
@@ -1786,7 +1786,16 @@ async fn message_search(State(state):State<AppState>, headers:axum::http::Header
 struct MessageSync {
     #[serde(default)]
     known: std::collections::HashSet<i64>,
+    window: Option<u32>,
     limit: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct MessagePage {
+    order: Vec<(String, i64)>,
+    rows: Vec<MessageDto>,
+    more: bool,
+    older: bool,
 }
 
 async fn sync_messages(
@@ -1794,17 +1803,21 @@ async fn sync_messages(
     headers: axum::http::HeaderMap,
     Path(thread_id): Path<String>,
     Json(request): Json<MessageSync>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Json<MessagePage>, AppError> {
     let viewer = resolve_request_user(&state, &headers).await?.id;
     let mut db = state.db.pool().begin().await?;
-    let order: Vec<(String,i64)> = sqlx::query_as(
+    let window = request.window.map(|n| i64::from(n.max(1)));
+    let mut order: Vec<(String,i64)> = sqlx::query_as(
         "SELECT m.id, r.revision FROM cowork_messages m
          JOIN cowork_message_revisions r ON m.id=r.message
          LEFT JOIN cowork_message_hidden h ON h.message_id=m.id AND h.user_id=?
          WHERE m.thread_id=? AND h.message_id IS NULL
            AND (m.deleted_at IS NULL OR m.deleted_at NOT LIKE 'undo:%')
-         ORDER BY m.created_at,m.rowid"
-    ).bind(&viewer).bind(&thread_id).fetch_all(&mut *db).await?;
+         ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?"
+    ).bind(&viewer).bind(&thread_id).bind(window.map_or(-1, |n| n+1)).fetch_all(&mut *db).await?;
+    let older = window.is_some_and(|n| order.len() > n as usize);
+    if older { order.pop(); }
+    order.reverse();
     let mut missing = order.iter().rev().filter(|(_,v)| !request.known.contains(v));
     let ids:Vec<_> = missing.by_ref().take(request.limit.unwrap_or(200).clamp(1,500))
         .map(|(id,_)|id).collect();
@@ -1819,10 +1832,31 @@ async fn sync_messages(
         let page:std::collections::HashSet<_> = ids.into_iter().collect();
         order.iter().filter(|(id,_)|page.contains(id)).cloned().collect()
     } else {order};
-    Ok(Json(json!({"order":manifest,"rows":rows,"more":more})))
+    Ok(Json(MessagePage { order: manifest, rows, more, older }))
 }
 
 async fn message_rows(db:&mut sqlx::SqliteConnection,viewer_id:&str,thread_id:&str,ids:Option<String>)->Result<Vec<MessageDto>,AppError>{
+    // Drive a delta from its small ID set. An optional OR predicate would
+    // scan every message in a long thread even for a one-row refresh.
+    let source = if ids.is_some() {
+        "json_each(?3) AS requested CROSS JOIN cowork_transcript m ON m.id=requested.value"
+    } else {
+        "cowork_transcript m"
+    };
+    let sql = format!(r#"
+            SELECT m.id, m.thread_id, m.sender_type, m.sender_id, m.sender_name, m.content, m.content_type, m.status, m.metadata_json, m.tool_calls_json, m.usage_json, m.reply_to_id, m.forwarded_from_json, m.edited_at, m.deleted_at, m.created_at
+            FROM {source}
+            LEFT JOIN cowork_message_hidden h
+              ON h.message_id = m.id AND h.user_id = ?1
+            WHERE m.thread_id = ?2
+              AND h.message_id IS NULL
+              AND (m.deleted_at IS NULL OR m.deleted_at NOT LIKE 'undo:%')
+            ORDER BY m.created_at ASC, m.rowid ASC
+            "#);
+    let mut query = sqlx::query_as(&sql).bind(viewer_id).bind(thread_id);
+    if let Some(ids) = ids {
+        query = query.bind(ids);
+    }
     let rows: Vec<(
         String,
         String,
@@ -1841,23 +1875,7 @@ async fn message_rows(db:&mut sqlx::SqliteConnection,viewer_id:&str,thread_id:&s
         Option<String>,
         String,
     )> =
-        sqlx::query_as(
-            r#"
-            SELECT m.id, m.thread_id, m.sender_type, m.sender_id, m.sender_name, m.content, m.content_type, m.status, m.metadata_json, m.tool_calls_json, m.usage_json, m.reply_to_id, m.forwarded_from_json, m.edited_at, m.deleted_at, m.created_at
-            FROM cowork_messages m
-            LEFT JOIN cowork_message_hidden h
-              ON h.message_id = m.id AND h.user_id = ?
-            WHERE m.thread_id = ?
-              AND h.message_id IS NULL
-              AND (m.deleted_at IS NULL OR m.deleted_at NOT LIKE 'undo:%')
-              AND (? IS NULL OR m.id IN (SELECT value FROM json_each(?)))
-            ORDER BY m.created_at ASC, m.rowid ASC
-            "#,
-        )
-        .bind(&viewer_id)
-        .bind(&thread_id)
-        .bind(&ids)
-        .bind(&ids)
+        query
         .fetch_all(db)
         .await?;
 
@@ -1956,7 +1974,7 @@ async fn post_message(
         .map(str::to_string);
     if let Some(target) = reply_to_id.as_deref() {
         let exists: Option<(String,)> = sqlx::query_as(
-            "SELECT id FROM cowork_messages WHERE id = ? AND thread_id = ? AND deleted_at IS NULL",
+            "SELECT id FROM cowork_transcript WHERE id = ? AND thread_id = ? AND deleted_at IS NULL",
         )
         .bind(target)
         .bind(&thread_id)
@@ -2106,7 +2124,7 @@ async fn set_team_task_status(state: &AppState, thread_id: &str, task_id: &str, 
     .execute(state.db.pool())
     .await;
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id,metadata_json FROM cowork_messages \
+        "SELECT id,metadata_json FROM cowork_transcript \
          WHERE thread_id=? AND json_extract(metadata_json,'$.task.id')=?",
     )
     .bind(thread_id)
@@ -2160,7 +2178,7 @@ async fn decorate_team_completion_report(
     subject: &str,
 ) {
     let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, sender_name, metadata_json FROM cowork_messages \
+        "SELECT id, sender_name, metadata_json FROM cowork_transcript \
          WHERE thread_id=? AND sender_type='assistant' AND sender_id=? AND deleted_at IS NULL \
            AND trim(coalesce(content,'')) != '' \
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -2269,7 +2287,7 @@ async fn ask_side_question(
     if !thread_id.is_empty() && thread_id != "_global" {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT sender_type, coalesce(sender_name, sender_type), coalesce(content, '') \
-             FROM cowork_messages \
+             FROM cowork_transcript \
              WHERE thread_id = ? AND deleted_at IS NULL AND trim(coalesce(content, '')) != '' \
              ORDER BY created_at DESC, rowid DESC LIMIT 12",
         )
@@ -2480,7 +2498,7 @@ fn maybe_spawn_auto_title(
             return;
         }
         let user_msg_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM cowork_messages WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL",
+            "SELECT COUNT(*) FROM cowork_transcript WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL",
         )
         .bind(&thread_id)
         .fetch_one(state.db.pool())
@@ -2493,7 +2511,7 @@ fn maybe_spawn_auto_title(
             Some(p) => p,
             None => {
                 let first_content: Option<(String,)> = sqlx::query_as(
-                    "SELECT content FROM cowork_messages WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
+                    "SELECT content FROM cowork_transcript WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
                      ORDER BY created_at ASC, rowid ASC LIMIT 1",
                 )
                 .bind(&thread_id)
@@ -2701,7 +2719,7 @@ async fn start_run_inner(
     if !recovering && !is_wake && !remote && !linked {
     if let Ok(Some(pre_oid)) = vcore_git::checkpoint_snapshot(&workspace_root, "pre-run").await {
         let last_user_id: Option<(String,)> = sqlx::query_as(
-            "SELECT id FROM cowork_messages WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
+            "SELECT id FROM cowork_transcript WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
              ORDER BY created_at DESC, rowid DESC LIMIT 1",
         )
         .bind(&thread_id)
@@ -2767,7 +2785,7 @@ async fn start_run_inner(
     let prompt_candidate: Option<String> = match req.prompt.as_deref() {
         Some(p) => Some(p.to_string()),
         None => sqlx::query_scalar::<_, String>(
-            "SELECT content FROM cowork_messages WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
+            "SELECT content FROM cowork_transcript WHERE thread_id = ? AND sender_type = 'user' AND deleted_at IS NULL \
              ORDER BY created_at DESC, rowid DESC LIMIT 1",
         )
         .bind(&thread_id)
@@ -3276,7 +3294,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
         if index + 1 >= speakers.len() && !cancel.is_cancelled() {
             if let Some(ref obj) = goal_objective {
                 let (last_reply, wait, stop): (String, Option<String>, Option<String>) = sqlx::query_as(
-                    "SELECT coalesce(content, ''), json_extract(metadata_json, '$.waitState'), json_extract(metadata_json, '$.harness.stop') FROM cowork_messages \
+                    "SELECT coalesce(content, ''), json_extract(metadata_json, '$.waitState'), json_extract(metadata_json, '$.harness.stop') FROM cowork_transcript \
                      WHERE thread_id = ? AND sender_type = 'assistant' AND deleted_at IS NULL \
                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 )
@@ -3476,7 +3494,7 @@ async fn stop_agent(
         tracing::warn!("Unable to clear background inbox: {err}");
     }
     let _ = sqlx::query("UPDATE cowork_messages SET metadata_json=json_remove(metadata_json,'$.waitState','$.waitSessionId')
-        WHERE id=(SELECT id FROM cowork_messages WHERE thread_id=? AND sender_type='assistant' ORDER BY rowid DESC LIMIT 1)
+        WHERE id=(SELECT id FROM cowork_transcript WHERE thread_id=? AND sender_type='assistant' ORDER BY rowid DESC LIMIT 1)
         AND json_extract(metadata_json,'$.waitState')='background'")
         .bind(&thread_id).execute(state.db.pool()).await;
     let had_run = if let Some(tok) = state.active_runs.lock().await.remove(&thread_id) {
@@ -3492,7 +3510,7 @@ async fn stop_agent(
     // thread stuck on "Working..." forever.
     if had_run {
         let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT id, tool_calls_json FROM cowork_messages \
+            "SELECT id, tool_calls_json FROM cowork_transcript \
              WHERE thread_id = ? AND status = 'streaming'",
         )
         .bind(&thread_id)
@@ -4508,7 +4526,7 @@ mod tests {
                 message_id, usage, ..
             } = event
             {
-                let stored: (String,) = sqlx::query_as("SELECT usage_json FROM cowork_messages WHERE id=?")
+                let stored: (String,) = sqlx::query_as("SELECT usage_json FROM cowork_transcript WHERE id=?")
                     .bind(message_id)
                     .fetch_one(db.pool())
                     .await

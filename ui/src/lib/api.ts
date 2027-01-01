@@ -1268,18 +1268,22 @@ export const vcoreApi = {
     req<ThreadDto>(`/api/ai-cowork/threads/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteThread: (id: string) =>
     req<{ ok: boolean }>(`/api/ai-cowork/threads/${id}`, { method: 'DELETE' }),
-  listMessages: async (threadId:string, preview?:(rows:MessageDto[])=>void) => {
+  listMessages: async (threadId:string, preview?:(rows:MessageDto[])=>void, window?:number, onOlder?:(older:boolean)=>void) => {
     const root='/api/ai-cowork/threads/'+encodeURIComponent(threadId);
 
     const account=transcriptIdentity();
     try{
       return await transcriptCache.load(account,threadId,async (known,limit)=>{
         if(transcriptIdentity()!==account)throw new Error('Account changed');
-        return req<{order:[string,number][];rows:MessageDto[];more:boolean}>(root+'/message-sync',{method:'POST',body:JSON.stringify({known,limit})});
+        const page=await req<{order:[string,number][];rows:MessageDto[];more:boolean;older?:boolean}>(root+'/message-sync',{method:'POST',body:JSON.stringify({known,limit,window})});
+        if (!page.more) onOlder?.(!!page.older);
+        return page;
       },preview);
     }catch(e){
       if(transcriptIdentity()!==account)throw e;
-      return req<MessageDto[]>(root+'/messages');
+      const rows=await req<MessageDto[]>(root+'/messages');
+      onOlder?.(false);
+      return rows;
     }
   },
   searchMessages: (query:string)=>req<string[]>('/api/ai-cowork/message-search',{method:'POST',body:JSON.stringify({query})}),

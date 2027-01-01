@@ -415,6 +415,6 @@ The web context panel reports session usage. Desktop keeps the context indicator
 
 ## Desktop transcript and channel storage
 
-Desktop shows the latest 20 messages on a cold chat open and fetches the rest in background pages for the existing ChatStage, minimap and anchors. Revision sync still exchanges IDs and revisions for unchanged messages on the final page. Keep the full messages endpoint for older servers and clients. Sidebar search also uses a local contentless FTS5 index for owned AI chats.
+Desktop opens the latest 20 messages. ChatStage expands the window by 100 on upward scroll or Load earlier messages. Load all, minimap search, Agent run history, Lab, subagent views and filtered team views can request the full transcript. The rail and Context statistics cover loaded messages until expansion. The Context panel exposes a full history action. Unresolved replies and windows without a user message fall back to full history to preserve quote and turn context. Revision sync still exchanges IDs and revisions for unchanged messages on the final page. Keep the full messages endpoint for older servers and clients. Sidebar search also uses a local contentless FTS5 index for owned AI chats.
 
 Channel metadata, permissions and range offsets stay in SQLite. Music and shared attachments use the same file store. Keep legacy inline reads for interrupted migrations and portable backups. See DESKTOP_PERFORMANCE.md before copying profiles.

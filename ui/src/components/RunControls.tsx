@@ -17,6 +17,7 @@ export interface Controls {
   review: () => void;
   refresh: () => Promise<void>;
   running: boolean;
+  loadHistory?: () => void;
   agentSettings?: () => void;
   providerType?: string | null;
   cliWorkspace?: CliWorkspace;
@@ -38,6 +39,7 @@ export function RunControls({
   cliWorkspace,
   providerType,
   agentSettings,
+  loadHistory,
 }: Controls & { messages: MessageDto[] }) {
   const [page, setPage] = useState('Run');
   const replayRef = useRef<HTMLDetailsElement>(null);
@@ -133,7 +135,10 @@ export function RunControls({
               aria-pressed={page === name}
               aria-label={name}
               title={name}
-              onClick={() => setPage(name)}
+              onClick={() => {
+                setPage(name);
+                if (name === 'History' || name === 'Lab') loadHistory?.();
+              }}
               className={
                 'flex flex-1 items-center justify-center gap-1 rounded-md p-1.5 ' +
                 (page === name

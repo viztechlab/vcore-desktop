@@ -852,13 +852,13 @@ impl AgentRunner {
         // History is bounded and compacted. Keep the current request outside
         // the summary, in the user role, including its scope before a short retry.
         let requests = sqlx::query_scalar::<_, String>(
-            "SELECT content FROM cowork_messages WHERE thread_id=? AND sender_type='user' AND deleted_at IS NULL ORDER BY created_at DESC,rowid DESC LIMIT 8"
+            "SELECT content FROM cowork_transcript WHERE thread_id=? AND sender_type='user' AND deleted_at IS NULL ORDER BY created_at DESC,rowid DESC LIMIT 8"
         ).bind(&cfg.thread_id).fetch_all(self.db.pool()).await?;
         let mut scope = request_scope(&requests);
         // The result may predate the latest compaction or the history window.
         for id in &self.background_wake {
             let report: Option<(String, String)> = sqlx::query_as(
-                "SELECT content,metadata_json FROM cowork_messages WHERE thread_id=? AND sender_type='system'
+                "SELECT content,metadata_json FROM cowork_transcript WHERE thread_id=? AND sender_type='system'
                  AND deleted_at IS NULL AND json_extract(metadata_json,'$.kind')='background_process'
                  AND json_extract(metadata_json,'$.processId')=? ORDER BY rowid DESC LIMIT 1"
             ).bind(&cfg.thread_id).bind(id).fetch_optional(self.db.pool()).await?;
@@ -2704,7 +2704,7 @@ impl AgentRunner {
         // forward so pre-compaction messages are never double-counted while the
         // user keeps their full transcript in the UI.
         let latest_checkpoint: Option<(String, Option<String>, String)> = sqlx::query_as(
-            "SELECT id, metadata_json, created_at FROM cowork_messages \
+            "SELECT id, metadata_json, created_at FROM cowork_transcript \
              WHERE thread_id = ? AND deleted_at IS NULL AND sender_type = 'system' \
                AND (sender_name = 'Context Compaction' OR content LIKE '[Compacted %' OR content LIKE 'Conversation compacted.%') \
              ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -2740,8 +2740,8 @@ impl AgentRunner {
         )> = if let Some((ref cid, ref through)) = checkpoint_filter {
             sqlx::query_as(
                 "SELECT CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN 'user' ELSE m.sender_type END, CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN '[Team context from '||m.sender_name||'] '||m.content ELSE m.content END, m.reply_to_id, q.sender_name, q.sender_type, q.content, CASE WHEN m.sender_type='system' THEN m.metadata_json END, m.sender_name, m.tool_calls_json \
-                 FROM cowork_messages m \
-                 LEFT JOIN cowork_messages q \
+                 FROM cowork_transcript m \
+                 LEFT JOIN cowork_transcript q \
                    ON q.id = m.reply_to_id AND q.thread_id = m.thread_id AND q.deleted_at IS NULL \
                  WHERE m.thread_id = ? AND m.deleted_at IS NULL AND (m.id = ? OR m.created_at >= ?) \
                  ORDER BY (m.id = ?) ASC, m.created_at DESC, m.rowid DESC",
@@ -2755,8 +2755,8 @@ impl AgentRunner {
         } else {
             sqlx::query_as(
                 "SELECT CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN 'user' ELSE m.sender_type END, CASE WHEN m.metadata_json LIKE '%\"teamPeer\":true%' THEN '[Team context from '||m.sender_name||'] '||m.content ELSE m.content END, m.reply_to_id, q.sender_name, q.sender_type, q.content, CASE WHEN m.sender_type='system' THEN m.metadata_json END, m.sender_name, m.tool_calls_json \
-                 FROM cowork_messages m \
-                 LEFT JOIN cowork_messages q \
+                 FROM cowork_transcript m \
+                 LEFT JOIN cowork_transcript q \
                    ON q.id = m.reply_to_id AND q.thread_id = m.thread_id AND q.deleted_at IS NULL \
                  WHERE m.thread_id = ? AND m.deleted_at IS NULL \
                  ORDER BY m.created_at DESC, m.rowid DESC",

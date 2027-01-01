@@ -557,7 +557,7 @@ async fn memory(
     .await
 }
 async fn batch(ctx: &ToolContext, k: &[u8; 32], t: &Target, changes: &Value) -> Result<Value> {
-    let message:Option<String>=sqlx::query_scalar("SELECT id FROM cowork_messages WHERE thread_id=? AND sender_type='assistant' AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1")
+    let message:Option<String>=sqlx::query_scalar("SELECT id FROM cowork_transcript WHERE thread_id=? AND sender_type='assistant' AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1")
         .bind(&ctx.thread_id).fetch_optional(ctx.db.pool()).await?;
     let result = execute(&ctx.db, k, t, "remote_batch", &json!({"changes":changes}))
         .await

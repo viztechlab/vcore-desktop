@@ -544,7 +544,7 @@ async fn thread_context(
             .fetch_optional(state.db.pool())
             .await?;
     let (msg_count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL")
+        sqlx::query_as("SELECT COUNT(*) FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL")
             .bind(&thread_id)
             .fetch_one(state.db.pool())
             .await?;
@@ -600,7 +600,7 @@ async fn thread_message_search(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let pattern = format!("%{}%", q.q.trim());
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT id, sender_name, content, created_at FROM cowork_messages
+        "SELECT id, sender_name, content, created_at FROM cowork_transcript
          WHERE thread_id = ? AND deleted_at IS NULL AND content LIKE ?
          ORDER BY created_at DESC LIMIT 50",
     )

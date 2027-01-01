@@ -344,7 +344,7 @@ pub async fn run_prompt_on_thread(
     }
 
     let reply: Option<String> = sqlx::query_scalar(
-        "SELECT content FROM cowork_messages
+        "SELECT content FROM cowork_transcript
          WHERE thread_id = ? AND sender_type = 'assistant' AND deleted_at IS NULL
            AND trim(coalesce(content, '')) != ''
          ORDER BY created_at DESC, rowid DESC LIMIT 1",

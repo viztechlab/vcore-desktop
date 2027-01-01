@@ -165,7 +165,7 @@ async fn build_live_system_prompt(
 
     if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(rows) = sqlx::query(
-            "SELECT sender_type, sender_name, content FROM cowork_messages \
+            "SELECT sender_type, sender_name, content FROM cowork_transcript \
              WHERE thread_id = ? AND deleted_at IS NULL \
              ORDER BY created_at DESC LIMIT 10",
         )

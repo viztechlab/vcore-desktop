@@ -454,7 +454,7 @@ async fn dispatch(state: &AppState, token: Option<String>, args: Value) -> Resul
             let rows=sqlx::query(&format!("WITH eligible AS ({TARGETS})
               SELECT a.id,a.thread,a.status,a.created,t.title,substr(m.content,1,500) AS answer
               FROM pilot_tasks a JOIN eligible t ON t.id=a.thread
-              LEFT JOIN cowork_messages m ON m.id=a.result AND m.thread_id=a.thread AND m.deleted_at IS NULL
+              LEFT JOIN cowork_transcript m ON m.id=a.result AND m.thread_id=a.thread AND m.deleted_at IS NULL
                 AND m.sender_type='assistant' AND (m.visible_to_user_id IS NULL OR m.visible_to_user_id=a.owner)
               WHERE a.owner=? ORDER BY a.created DESC LIMIT 20")).bind(&owner).bind(&owner).fetch_all(pool).await?;
             return Ok(json!(rows.iter().map(|r|json!({"id":r.get::<String,_>("id"),"thread":r.get::<String,_>("thread"),"title":r.get::<String,_>("title"),"status":r.get::<String,_>("status"),"created":r.get::<String,_>("created"),"answer":r.get::<Option<String>,_>("answer")})).collect::<Vec<_>>()));
@@ -672,7 +672,7 @@ mod tests {
             .contains("already working"));
         let tid = first["thread"].as_str().unwrap();
         let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM cowork_messages WHERE thread_id=? AND sender_type='user'",
+            "SELECT count(*) FROM cowork_transcript WHERE thread_id=? AND sender_type='user'",
         )
         .bind(tid)
         .fetch_one(pool)

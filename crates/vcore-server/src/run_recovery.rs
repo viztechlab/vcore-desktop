@@ -12,7 +12,7 @@ pub(super) enum Origin<'a> {
 pub(super) async fn restore(state: AppState) {
     let rows = sqlx::query_as::<_, (String, String, String, String)>(
         "SELECT m.id,m.thread_id,m.sender_id,json_extract(m.metadata_json,'$.restart')
-         FROM cowork_messages m JOIN cowork_threads t ON t.id=m.thread_id
+         FROM cowork_transcript m JOIN cowork_threads t ON t.id=m.thread_id
          WHERE m.status='failed' AND m.sender_type='assistant' AND m.deleted_at IS NULL
            AND m.error_message='Interrupted before this reply finished.'
            AND m.tool_calls_json IS NULL AND t.type='ai'
@@ -20,7 +20,7 @@ pub(super) async fn restore(state: AppState) {
            AND json_type(m.metadata_json,'$.restart')='object'
            AND julianday(m.created_at) >= julianday('now','-1 hour')
            AND NOT EXISTS (SELECT 1 FROM cowork_background_inbox b WHERE b.thread_id=t.id)
-           AND m.id=(SELECT id FROM cowork_messages WHERE thread_id=t.id AND deleted_at IS NULL
+           AND m.id=(SELECT id FROM cowork_transcript WHERE thread_id=t.id AND deleted_at IS NULL
              ORDER BY created_at DESC,rowid DESC LIMIT 1)
          ORDER BY m.created_at DESC LIMIT 4",
     )
@@ -71,7 +71,7 @@ pub(super) async fn claim(db: &DbPool, thread: &str, message: &str) -> Result<bo
         "UPDATE cowork_messages SET metadata_json=json_remove(metadata_json,'$.restart')
          WHERE id=? AND thread_id=? AND status='failed' AND tool_calls_json IS NULL
            AND json_type(metadata_json,'$.restart')='object'
-           AND id=(SELECT id FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL
+           AND id=(SELECT id FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL
              ORDER BY created_at DESC,rowid DESC LIMIT 1)",
     )
     .bind(message)

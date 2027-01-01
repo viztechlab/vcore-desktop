@@ -259,6 +259,7 @@ interface Props {
    * assistant/model/exec pickers the room panel's own header already covers.
    */
   compact?: boolean;
+  loadHistory?: (all: boolean) => Promise<void>;
   /**
    * A room's "chat to everyone" feed (studio room posts, no thread): the same
    * bubbles and composer, with the thread-only machinery switched off (select,
@@ -2640,9 +2641,35 @@ export function ChatStage(props: Props) {
     };
   }, []);
 
+  const expanding = useRef<Promise<void> | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  const loadHistory = async (all: boolean) => {
+    const el = scrollRef.current;
+    if (!el || !props.loadHistory || (expanding.current && !all)) return;
+    // The transcript cache serializes requests per thread. Allow a full
+    // history request to queue behind an in-flight scroll page.
+    const pending = props.loadHistory(all);
+    expanding.current = pending;
+    setHistoryError(false);
+    const height = el.scrollHeight;
+    const top = el.scrollTop;
+    try {
+      await pending;
+      requestAnimationFrame(() => {
+        if (el === scrollRef.current && !pinnedRef.current && el.scrollTop === top)
+          el.scrollTop = top + el.scrollHeight - height;
+      });
+    } catch {
+      setHistoryError(true);
+    } finally {
+      if (expanding.current === pending) expanding.current = null;
+    }
+  };
+
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
+    if (el.scrollTop < 50 && !pinnedRef.current && !historyError) void loadHistory(false);
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const pinned = distance < 100;
     pinnedRef.current = pinned;
@@ -2878,6 +2905,10 @@ export function ChatStage(props: Props) {
         <ChatWallpaper prefs={prefs} />
         <div ref={scrollRef} data-chat-scroll="true" onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto">
           <div ref={feedContentRef} className={`${feedPad} ${props.compact ? 'pt-3 pb-7' : 'vc-chat-column pt-4 pb-9'} space-y-3`}>
+          {props.loadHistory && <div className="flex justify-center gap-4 text-xs text-[var(--text-muted)]">
+            <button type="button" onClick={() => void loadHistory(false)}>{historyError ? 'Retry loading history' : 'Load earlier messages'}</button>
+            <button type="button" onClick={() => void loadHistory(true)}>Load all</button>
+          </div>}
           {props.messages.length === 0 ? (
             props.plain ? (
               /* Room "chat to everyone" (studio posts): web ChatView emptyNode. */
@@ -3373,7 +3404,7 @@ export function ChatStage(props: Props) {
           containerWidth={colWidth}
           scrollContainerRef={scrollRef}
           onJump={(id) => handleJumpToMessage(id, 'start')}
-          onOpenSearch={() => setSearchOpen(true)}
+          onOpenSearch={() => { setSearchOpen(true); void loadHistory(true); }}
         />
       )}
 
@@ -4590,7 +4621,7 @@ export function ChatStage(props: Props) {
           threadId={props.threadId}
           messages={props.messages}
           open={searchOpen}
-          onOpen={() => setSearchOpen(true)}
+          onOpen={() => { setSearchOpen(true); void loadHistory(true); }}
           onClose={() => setSearchOpen(false)}
           getAnchorRect={getSearchAnchorRect}
           onJump={(id) => handleJumpToMessage(id, 'start')}

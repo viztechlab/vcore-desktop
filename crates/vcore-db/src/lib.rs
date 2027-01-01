@@ -161,7 +161,7 @@ async fn repair_legacy_migration_checksums(
 /// "Working..." spinner after a restart.
 async fn reconcile_interrupted_messages(pool: &SqlitePool) -> Result<()> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT id, tool_calls_json FROM cowork_messages WHERE status = 'streaming'",
+        "SELECT id, tool_calls_json FROM cowork_transcript WHERE status = 'streaming'",
     )
     .fetch_all(pool)
     .await?;
@@ -210,6 +210,34 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn parts_reassemble_clear_and_cascade() -> anyhow::Result<()> {
+        let db = DbPool::open_url("sqlite::memory:").await?;
+        let pool = db.pool();
+        sqlx::query("INSERT INTO cowork_threads(id,title,owner_id,created_at,updated_at)
+                     SELECT 'parts','Parts',id,'now','now' FROM users LIMIT 1").execute(pool).await?;
+        sqlx::query(r#"INSERT INTO cowork_messages(id,thread_id,sender_type,sender_name,content,created_at,tool_calls_json,attachments_json,metadata_json)
+            VALUES('p','parts','assistant','AI','original','now','[{"n":2},{"n":1}]','["image"]','{"thinking":"why","other":1}')"#)
+            .execute(pool).await?;
+        let count = "SELECT count(*) FROM cowork_message_parts WHERE message='p'";
+        assert_eq!(sqlx::query_scalar::<_,i64>(count).fetch_one(pool).await?, 5);
+        let row: (String,String,String,String) = sqlx::query_as(
+            "SELECT content,tool_calls_json,attachments_json,json_extract(metadata_json,'$.thinking')
+             FROM cowork_transcript WHERE id='p'").fetch_one(pool).await?;
+        assert_eq!(row, ("original".into(),r#"[{"n":2},{"n":1}]"#.into(),r#"["image"]"#.into(),"why".into()));
+        sqlx::query("UPDATE cowork_messages SET content='edited',metadata_json=NULL,tool_calls_json='[]',attachments_json=NULL WHERE id='p'").execute(pool).await?;
+        assert_eq!(sqlx::query_scalar::<_,i64>(count).fetch_one(pool).await?, 1);
+        let hits = "SELECT count(*) FROM cowork_message_search WHERE cowork_message_search MATCH 'edited'";
+        assert_eq!(sqlx::query_scalar::<_,i64>(hits).fetch_one(pool).await?, 1);
+        sqlx::query("UPDATE cowork_messages SET content='' WHERE id='p'").execute(pool).await?;
+        assert_eq!(sqlx::query_scalar::<_,i64>(hits).fetch_one(pool).await?, 0);
+        sqlx::query("UPDATE cowork_messages SET content='edited' WHERE id='p'").execute(pool).await?;
+        sqlx::query("DELETE FROM cowork_threads WHERE id='parts'").execute(pool).await?;
+        assert_eq!(sqlx::query_scalar::<_,i64>(count).fetch_one(pool).await?, 0);
+        assert_eq!(sqlx::query_scalar::<_,i64>(hits).fetch_one(pool).await?, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn settles_streaming_rows_left_by_a_crash() {
         let path = std::env::temp_dir().join(format!(
             "vcore-db-reconcile-{}.db",
@@ -244,7 +272,7 @@ mod tests {
 
         let reopened = DbPool::open(&path).await.expect("reopen db");
         let row: (String, Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT status, error_message, tool_calls_json FROM cowork_messages WHERE id = 'm1'",
+            "SELECT status, error_message, tool_calls_json FROM cowork_transcript WHERE id = 'm1'",
         )
         .fetch_one(reopened.pool())
         .await

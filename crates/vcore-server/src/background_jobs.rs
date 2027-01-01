@@ -314,7 +314,7 @@ async fn watch_remote(state: AppState) {
             let job=Job{session_id:id.clone(),thread_id:thread.clone(),command,started_at_ms:started,stop_epoch:state.background_jobs.stop_epoch(&thread)};
             let stopped=(result["unavailable"]==true).then_some("unavailable");
             finish_job(&state,&job,result["exitCode"].as_i64().map(|i|i as i32),result["output"].as_str().unwrap_or_default(),stopped).await;
-            let _=sqlx::query("UPDATE cowork_remote_jobs SET delivered=1 WHERE id=? AND EXISTS(SELECT 1 FROM cowork_messages WHERE thread_id=? AND sender_type='system' AND json_extract(metadata_json,'$.processId')=?)")
+            let _=sqlx::query("UPDATE cowork_remote_jobs SET delivered=1 WHERE id=? AND EXISTS(SELECT 1 FROM cowork_transcript WHERE thread_id=? AND sender_type='system' AND json_extract(metadata_json,'$.processId')=?)")
                 .bind(&id).bind(&thread).bind(&id).execute(state.db.pool()).await;
         }
     }
@@ -675,7 +675,7 @@ mod background_regression {
         }).await.unwrap();
         tick(&state).await;
         assert!(rx.try_recv().is_err());
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cowork_messages WHERE thread_id='t' AND sender_type='assistant' AND content='Build verified.' AND json_extract(metadata_json,'$.resumeReason')='background_process'")
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cowork_transcript WHERE thread_id='t' AND sender_type='assistant' AND content='Build verified.' AND json_extract(metadata_json,'$.resumeReason')='background_process'")
             .fetch_one(db.pool()).await.unwrap();
         assert_eq!(count, 1);
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM cowork_background_inbox")
@@ -732,7 +732,7 @@ mod background_regression {
         assert!(last.contains("stopped-by=") && last.contains("partial output"));
         assert!(last.contains("Do not restart it"));
         assert!(calls[2]["messages"].to_string().contains("VCORE_CHAIN_OK"));
-        let states: Vec<String> = sqlx::query_scalar("SELECT coalesce(json_extract(metadata_json,'$.waitState'),json_extract(metadata_json,'$.resumeReason'),'tool') FROM cowork_messages WHERE thread_id='chain' AND sender_type='assistant' ORDER BY rowid")
+        let states: Vec<String> = sqlx::query_scalar("SELECT coalesce(json_extract(metadata_json,'$.waitState'),json_extract(metadata_json,'$.resumeReason'),'tool') FROM cowork_transcript WHERE thread_id='chain' AND sender_type='assistant' ORDER BY rowid")
             .fetch_all(db.pool()).await.unwrap();
         assert_eq!(states, ["tool", "tool", "background_process", "tool", "background_process", "tool", "background_process"]);
         tick(&state).await;

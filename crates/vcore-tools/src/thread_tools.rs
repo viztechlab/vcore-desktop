@@ -146,7 +146,7 @@ pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value
                 .clamp(1, 50);
 
             let mut rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-                "SELECT id, sender_type, sender_name, content, created_at FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT ?",
+                "SELECT id, sender_type, sender_name, content, created_at FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT ?",
             )
             .bind(target_id)
             .bind(limit)
@@ -187,7 +187,7 @@ pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value
                 return Err(anyhow!("Thread not found: {target_id}"));
             };
             let (msg_count,): (i64,) = sqlx::query_as(
-                "SELECT COUNT(*) FROM cowork_messages WHERE thread_id = ? AND deleted_at IS NULL",
+                "SELECT COUNT(*) FROM cowork_transcript WHERE thread_id = ? AND deleted_at IS NULL",
             )
             .bind(target_id)
             .fetch_one(pool)

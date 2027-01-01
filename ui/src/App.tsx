@@ -233,6 +233,27 @@ export function App() {
   const startFreshRef = useRef<((opts?: { projectId?: string | null; assistantCode?: string | null }) => void) | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const threadRef = useCommittedRef(activeThreadId);
+  const historyWindows = useRef(new Map<string, number>());
+  const [olderThread, setOlderThread] = useState<string | null>(null);
+  const listChatMessages = useCallback(async (id: string, preview?: (rows: MessageDto[]) => void) => {
+    const size = historyWindows.current.get(id) ?? 20;
+    let older = false;
+    const rows = await vcoreApi.listMessages(id, preview, size || undefined, value => { older = value; });
+    if (older) {
+      const loaded = new Set(rows.map(row => row.id));
+      // A quote or the start of a long running turn can be outside this window.
+      if (rows.some(row => row.replyToId && !loaded.has(row.replyToId)) ||
+          !rows.some(row => row.senderType === 'user')) {
+        historyWindows.current.set(id, 0);
+        const all = await vcoreApi.listMessages(id);
+        if (threadRef.current === id) setOlderThread(null);
+        return all;
+      }
+    }
+    if (threadRef.current === id) setOlderThread(older ? id : null);
+    return rows;
+  }, [threadRef]);
+
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [liveTools, setLiveTools] = useState<Record<string, LiveToolChip[]>>({});
   const [liveFocusByThread, setLiveFocusByThread] = useState<Record<string, string>>({});
@@ -1284,7 +1305,7 @@ export function App() {
       try {
         const fetchStartedAt = Date.now();
         const [msgs, ns, ts, ps, ctxInfo] = await Promise.all([
-          vcoreApi.listMessages(activeThreadId, latest => {
+          listChatMessages(activeThreadId, latest => {
             if (threadRef.current === activeThreadId) setMessages(prev =>
               prev.some(m => m.threadId === activeThreadId) ? prev : mergeFetchedMessages(prev, latest, activeThreadId, fetchStartedAt));
           }),
@@ -1326,8 +1347,7 @@ export function App() {
       // the persisted rows so a finished/cancelled turn never keeps its live
       // spinner from the stale local copy.
       const fetchStartedAt = Date.now();
-      void vcoreApi
-        .listMessages(activeThreadId)
+      void listChatMessages(activeThreadId)
         .then((msgs) => {
           if (socketRef.current === sock && msgs) {
             setMessages((prev) => mergeFetchedMessages(prev, msgs, activeThreadId, fetchStartedAt));
@@ -1429,7 +1449,7 @@ export function App() {
         if (tid === activeThreadId) {
           Promise.all([
             vcoreApi.getThreadContext(activeThreadId).catch(() => null),
-            vcoreApi.listMessages(activeThreadId).catch(() => null),
+            listChatMessages(activeThreadId).catch(() => null),
             vcoreApi.listThreads().catch(() => null),
           ]).then(([ctx, msgs, nextThreads]) => {
             if (ctx) setThreadContext(ctx as ThreadContextInfo);
@@ -1504,8 +1524,7 @@ export function App() {
       if (tid && tid === activeThreadId && activeThreadId) {
         // The server persisted a "Background process finished" system note; reload
         // the thread so it shows before the wake run streams its reply.
-        vcoreApi
-          .listMessages(activeThreadId)
+        listChatMessages(activeThreadId)
           .then((msgs) => {
             if (msgs) {
               setMessages(msgs);
@@ -1952,7 +1971,7 @@ export function App() {
       }).catch(() => {});
       const tid = threadRef.current;
       if (tid) {
-        void vcoreApi.listMessages(tid).then((msgs) => {
+        void listChatMessages(tid).then((msgs) => {
           if (threadRef.current === tid && msgs) {
             setMessages((prev) => mergeFetchedMessages(prev, msgs, tid));
           }
@@ -1965,7 +1984,7 @@ export function App() {
       bgSock.disconnect();
       bgSocketRef.current = null;
     };
-  }, [threadRef, serverOnline, mergeFetchedMessages]);
+  }, [threadRef, serverOnline, mergeFetchedMessages, listChatMessages]);
 
   useEffect(() => {
     const bgSock = bgSocketRef.current;
@@ -2158,8 +2177,7 @@ export function App() {
     if (!activeIsDirect || !activeThreadId || !serverOnline) return;
     let alive = true;
     const tick = () => {
-      void vcoreApi
-        .listMessages(activeThreadId)
+      void listChatMessages(activeThreadId)
         .then((rows) => {
           if (!alive || threadRef.current !== activeThreadId) return;
           setMessages((prev) => (prev.length === rows.length && prev[prev.length - 1]?.id === rows[rows.length - 1]?.id ? prev : rows));
@@ -2171,7 +2189,7 @@ export function App() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [threadRef, activeIsDirect, activeThreadId, serverOnline]);
+  }, [threadRef, activeIsDirect, activeThreadId, serverOnline, listChatMessages]);
   const { info: teamInfo, error: teamInfoError, refresh: refreshTeamInfo } = useTeamChannelInfo(
     activeIsTeam ? activeThreadId : null,
     Boolean(activeIsTeam && serverOnline),
@@ -2209,7 +2227,7 @@ export function App() {
   const streamingRefForTeam = useCommittedRef(activeStreaming);
   const {errors:channelErrors,unread}=useChannels(serverOnline&&modeStatus.mode!=='local',activeThreadId,()=>{
     const id=activeThreadId
-    if(id)void vcoreApi.listMessages(id).then(rows=>{
+    if(id)void listChatMessages(id).then(rows=>{
       if(threadRef.current===id)setMessages(prev=>{
         if(!streamingRefForTeam.current)return rows
         const known=new Set(prev.map(m=>m.id))
@@ -2331,7 +2349,7 @@ export function App() {
           replyToId: pendingReply?.id,
         });
         const [rows, updatedThreads] = await Promise.all([
-          vcoreApi.listMessages(activeThreadId),
+          listChatMessages(activeThreadId),
           vcoreApi.listThreads().catch(() => null),
         ]);
         if (threadRef.current === activeThreadId) {
@@ -2439,7 +2457,7 @@ export function App() {
     if(activeThreadId && activeThread?.threadType==='team' && silentTeam===activeThreadId && !mentionedAssistant){
       try{
         await post('/api/ai-cowork/threads/'+activeThreadId+'/messages',{content:text,replyToId:pendingReply?.id})
-        const rows=await vcoreApi.listMessages(activeThreadId)
+        const rows=await listChatMessages(activeThreadId)
         if(threadRef.current===activeThreadId){setMessages(rows);setReplyTarget(null)}
       }catch(e){setStatusError(String(e));setComposerText(text)}
       return
@@ -2454,7 +2472,7 @@ export function App() {
         if(!codes.length) await post('/api/ai-cowork/threads/'+activeThreadId+'/messages',{content:text,replyToId:pendingReply?.id})
         else await post('/api/channels/'+activeThreadId+'/action',{op:'owner_turn',code,text,reply:pendingReply?.id,others:mentions.map(m=>m.id)})
         await post('/api/channels/'+activeThreadId+'/action',{op:'sync'})
-        const rows=await vcoreApi.listMessages(activeThreadId)
+        const rows=await listChatMessages(activeThreadId)
         if(threadRef.current===activeThreadId){setMessages(rows);setReplyTarget(null)}
       }catch(e){setStatusError(String(e));if(!String(e).includes("Message posted."))setComposerText(text)}
       return
@@ -2590,8 +2608,7 @@ export function App() {
       // server) replaces its live "running" chip immediately. A second read
       // covers the brief window while the server finalizes the cancelled step.
       const refreshAfterStop = () => {
-        vcoreApi
-          .listMessages(activeThreadId)
+        listChatMessages(activeThreadId)
           .then((msgs) => {
             if (msgs) {
               setMessages(msgs);
@@ -2681,7 +2698,7 @@ export function App() {
     // it to the persisted row before asking the server to cut the tail.
     if (targetId.startsWith('u-')) {
       try {
-        const persisted = await vcoreApi.listMessages(threadId);
+        const persisted = await listChatMessages(threadId);
         const known = new Set(messages.map((m) => m.id));
         const pending = persisted.filter((m) => !known.has(m.id));
         const match =
@@ -2702,7 +2719,7 @@ export function App() {
       setReplyTarget(null);
       setLiveTools({});
       const [msgs, ctx] = await Promise.all([
-        vcoreApi.listMessages(threadId).catch(() => null),
+        listChatMessages(threadId).catch(() => null),
         vcoreApi.getThreadContext(threadId).catch(() => null),
       ]);
       if (msgs) setMessages(msgs);
@@ -2710,7 +2727,7 @@ export function App() {
       void refreshThreads();
     } catch (e) {
       setStatusError(e instanceof Error ? e.message : 'Failed to undo message');
-      vcoreApi.listMessages(threadId).then(setMessages).catch(() => undefined);
+      listChatMessages(threadId).then(setMessages).catch(() => undefined);
     }
   }
 
@@ -2727,7 +2744,7 @@ export function App() {
           setComposerText('');
         }
         const [msgs, ctx] = await Promise.all([
-          vcoreApi.listMessages(threadId).catch(() => null),
+          listChatMessages(threadId).catch(() => null),
           vcoreApi.getThreadContext(threadId).catch(() => null),
         ]);
         if (msgs) setMessages(msgs);
@@ -2819,7 +2836,7 @@ export function App() {
         if (!activeThreadId || !serverOnline) return;
         try {
           await vcoreApi.compactThread(activeThreadId);
-          setMessages(await vcoreApi.listMessages(activeThreadId));
+          setMessages(await listChatMessages(activeThreadId));
         } catch (e) {
           setStatusError(e instanceof Error ? e.message : 'Failed to compact conversation');
         }
@@ -3528,9 +3545,33 @@ export function App() {
     }
   };
 
+  // These views group messages across the entire session.
+  useEffect(() => {
+    if (!activeThreadId || olderThread !== activeThreadId) return;
+    if (!(rightOpen && rightTab === 'subagents') &&
+        !(activeIsTeam && (teamViewMode !== 'single' || teamSlot !== TEAM_AGG_SLOT))) return;
+    historyWindows.current.set(activeThreadId, 0);
+    const started = Date.now();
+    void listChatMessages(activeThreadId).then(rows => {
+      if (threadRef.current === activeThreadId)
+        setMessages(prev => mergeFetchedMessages(prev, rows, activeThreadId, started));
+    }).catch(() => {});
+  }, [activeThreadId, olderThread, rightOpen, rightTab, activeIsTeam, teamViewMode, teamSlot,
+      listChatMessages, threadRef, mergeFetchedMessages]);
+
+  async function expandHistory(all: boolean) {
+    const id = activeThreadId;
+    if (!id) return;
+    const size = historyWindows.current.get(id) ?? 20;
+    historyWindows.current.set(id, all || !size ? 0 : size + 100);
+    const started = Date.now();
+    const rows = await listChatMessages(id);
+    if (threadRef.current === id) setMessages(prev => mergeFetchedMessages(prev, rows, id, started));
+  }
+
   function renderChatStage(compact: boolean) {
     return (
-            <ChatStage compact={compact} teamChannel={activeIsTeam}
+            <ChatStage loadHistory={activeThreadId && olderThread === activeThreadId ? expandHistory : undefined} compact={compact} teamChannel={activeIsTeam}
               isDirect={activeIsDirect}
               isSpace={activeIsSpace}
               peerUser={activeDirectPeer}
@@ -5109,9 +5150,16 @@ export function App() {
                 />
               ) : rightTab === 'context' ? (
                 <div className="flex-1 min-h-0 flex flex-col">
+                  {olderThread && olderThread === activeThreadId && (
+                    <button type="button" className="shrink-0 px-3 py-2 text-xs text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                      onClick={() => void expandHistory(true).catch(() => {})}>
+                      Showing recent messages only. Load full history
+                    </button>
+                  )}
                   <SessionContextPanel
                     key={activeThreadId}
                     controls={activeThread?.threadType === 'ai' ? {
+                      loadHistory: olderThread === activeThreadId ? () => void expandHistory(true).catch(() => {}) : undefined,
                       settings: activeThread.settingsJson ?? {},
                       running: activeStreaming,
                       fork: id => void handleForkMessage(id),

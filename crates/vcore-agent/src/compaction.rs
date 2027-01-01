@@ -543,7 +543,7 @@ impl AgentRunner {
         });
         let mut transaction = self.db.pool().begin().await?;
         if let Some(head) = manual_head {
-            let latest: i64 = sqlx::query_scalar("SELECT coalesce(max(rowid),0) FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL")
+            let latest: i64 = sqlx::query_scalar("SELECT coalesce(max(rowid),0) FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL")
                 .bind(thread).fetch_one(&mut *transaction).await?;
             anyhow::ensure!(
                 latest == head,
@@ -585,7 +585,7 @@ impl AgentRunner {
                 .map(|n| n as u64)
         })
         .unwrap_or(200_000);
-        let head: i64 = sqlx::query_scalar("SELECT coalesce(max(rowid),0) FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL")
+        let head: i64 = sqlx::query_scalar("SELECT coalesce(max(rowid),0) FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL")
             .bind(thread).fetch_one(self.db.pool()).await?;
         let mut history = self.load_history(thread).await?;
         let count = history.len();
@@ -766,7 +766,7 @@ mod tests {
                     if let AgentEvent::Tool{status,..}=event {statuses.push(status);}
                 }
                 assert_eq!(statuses,["running","ok","ok"]);
-                let (content,raw):(String,String)=sqlx::query_as("SELECT content,tool_calls_json FROM cowork_messages WHERE sender_type='assistant'").fetch_one(db.pool()).await.unwrap();
+                let (content,raw):(String,String)=sqlx::query_as("SELECT content,tool_calls_json FROM cowork_transcript WHERE sender_type='assistant'").fetch_one(db.pool()).await.unwrap();
                 assert_eq!(content,"Done.");
                 let saved:Value=serde_json::from_str(&raw).unwrap();
                 assert_eq!(saved[0]["result"]["output"],"hello");
@@ -825,7 +825,7 @@ mod tests {
         let key:String = sqlx::query_scalar("SELECT id FROM cowork_agent_worktrees WHERE thread_id='compact'")
             .fetch_one(runner.db.pool()).await.unwrap();
         assert_eq!(std::fs::read_to_string(trees.join(key).join("isolated.txt")).unwrap(),"ok");
-        let raw:String = sqlx::query_scalar("SELECT metadata_json FROM cowork_messages WHERE sender_type='assistant' ORDER BY rowid DESC LIMIT 1")
+        let raw:String = sqlx::query_scalar("SELECT metadata_json FROM cowork_transcript WHERE sender_type='assistant' ORDER BY rowid DESC LIMIT 1")
             .fetch_one(runner.db.pool()).await.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&raw).unwrap()["harness"]["usage"]["cost"]["usd"],0.00004);
     }
@@ -865,7 +865,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(256);
         tokio::time::timeout(std::time::Duration::from_secs(40),
             runner.run(cfg,CancellationToken::new(),tx)).await.unwrap().unwrap();
-        let rows:Vec<String> = sqlx::query_scalar("SELECT metadata_json FROM cowork_messages WHERE sender_type='assistant' ORDER BY rowid")
+        let rows:Vec<String> = sqlx::query_scalar("SELECT metadata_json FROM cowork_transcript WHERE sender_type='assistant' ORDER BY rowid")
             .fetch_all(runner.db.pool()).await.unwrap();
         assert_eq!(rows.len(),5,"{rows:?}");
         let trace = |i:usize| serde_json::from_str::<Value>(&rows[i]).unwrap()["harness"].clone();
@@ -893,7 +893,7 @@ mod tests {
         }));
         let (tx, _rx) = mpsc::channel(64);
         tokio::time::timeout(std::time::Duration::from_secs(6), runner.run(cfg, CancellationToken::new(),tx)).await.unwrap().unwrap();
-        let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM cowork_messages WHERE sender_type='assistant' AND tool_calls_json IS NULL AND content LIKE '%Step limit%'")
+        let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM cowork_transcript WHERE sender_type='assistant' AND tool_calls_json IS NULL AND content LIKE '%Step limit%'")
             .fetch_one(runner.db.pool()).await.unwrap();
         assert_eq!(count,1);
     }
@@ -961,7 +961,7 @@ mod tests {
         assert!(is_checkpoint(&history[0]));
         assert_eq!(history.last().unwrap().content, "Verification completed.");
         let original: String =
-            sqlx::query_scalar("SELECT content FROM cowork_messages WHERE id='request'")
+            sqlx::query_scalar("SELECT content FROM cowork_transcript WHERE id='request'")
                 .fetch_one(runner.db.pool())
                 .await
                 .unwrap();

@@ -626,7 +626,7 @@ async fn ask(s: &AppState, room: &str, me: &str, name: &str, a: &Value, state: &
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         let reply: Option<(String,)> = sqlx::query_as(
-            "SELECT content FROM cowork_messages \
+            "SELECT content FROM cowork_transcript \
              WHERE thread_id=? AND sender_type='assistant' AND deleted_at IS NULL \
                AND status='sent' AND created_at>=? \
              ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -1354,7 +1354,7 @@ async fn attempt(
         }
         let version: i64 = if team {
             sqlx::query_scalar(
-                "SELECT COALESCE(MAX(rowid),0) FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL AND status='sent'",
+                "SELECT COALESCE(MAX(rowid),0) FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL AND status='sent'",
             )
             .bind(&id)
             .fetch_one(db)
@@ -1373,7 +1373,7 @@ async fn attempt(
         } else {
             let mut items = if team {
                 sqlx::query_as::<_, (String, String, String)>(
-                    "SELECT sender_name,substr(content,1,16000),created_at FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL AND sender_type IN ('assistant','user') AND status='sent' ORDER BY rowid DESC LIMIT 60",
+                    "SELECT sender_name,substr(content,1,16000),created_at FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL AND sender_type IN ('assistant','user') AND status='sent' ORDER BY rowid DESC LIMIT 60",
                 )
                 .bind(&id)
                 .fetch_all(db)

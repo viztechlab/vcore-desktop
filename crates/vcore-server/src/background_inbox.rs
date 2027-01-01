@@ -36,7 +36,7 @@ pub(crate) async fn checkpoint(state: &AppState, thread: &str) -> anyhow::Result
     }
     if tickets.is_empty() { return Ok(()); }
     sqlx::query("INSERT OR REPLACE INTO cowork_background_inbox(thread_id, message_id, ticket)
-        SELECT thread_id,id,? FROM cowork_messages WHERE thread_id=? AND deleted_at IS NULL
+        SELECT thread_id,id,? FROM cowork_transcript WHERE thread_id=? AND deleted_at IS NULL
         AND sender_type='assistant' ORDER BY rowid DESC LIMIT 1")
         .bind(serde_json::to_string(&tickets)?).bind(thread)
         .execute(state.db.pool()).await?;
@@ -60,7 +60,7 @@ pub(super) async fn recover(state: &AppState) -> anyhow::Result<()> {
         else { continue };
         let runs = state.active_runs.lock().await;
         if runs.contains_key(&thread) || state.background_jobs.stop_epoch(&thread) != 0 { continue; }
-        let latest: Option<String> = sqlx::query_scalar("SELECT id FROM cowork_messages
+        let latest: Option<String> = sqlx::query_scalar("SELECT id FROM cowork_transcript
             WHERE thread_id=? AND deleted_at IS NULL AND sender_type IN ('user','assistant')
             ORDER BY rowid DESC LIMIT 1").bind(&thread).fetch_optional(state.db.pool()).await?;
         if latest.as_deref() != Some(&message) {
@@ -80,7 +80,7 @@ pub(super) async fn recover(state: &AppState) -> anyhow::Result<()> {
 async fn recover_ticket(state: &AppState, thread: &str, mut ticket: Ticket) -> anyhow::Result<()> {
     let id = ticket.scope.dependency.clone();
     let report: Option<String> = sqlx::query_scalar("SELECT coalesce(json_extract(metadata_json,'$.stoppedBy'),'')
-        FROM cowork_messages WHERE thread_id=? AND sender_type='system' AND deleted_at IS NULL
+        FROM cowork_transcript WHERE thread_id=? AND sender_type='system' AND deleted_at IS NULL
         AND json_extract(metadata_json,'$.kind')='background_process'
         AND json_extract(metadata_json,'$.processId')=? ORDER BY rowid DESC LIMIT 1")
         .bind(thread).bind(&id).fetch_optional(state.db.pool()).await?;
