@@ -408,3 +408,7 @@ Desktop extends the web session-context-panel.tsx and chat-view.tsx with run set
 ### Desktop Antigravity setup
 
 Desktop adds per-thread Native, VCORE MCP and Hybrid choices to Agent run for private local and direct remote workspaces. Remote Hybrid keeps project tools on the remote target. Its direct remote terminal offers Check status, Install AGY and Sign in. The web terminal and session context panel do not manage the desktop CLI. Keep setup commands tied to a fresh tab on the chosen host. A Windows WebSocket open event alone does not mean the remote shell is ready.
+
+### Desktop agent defaults and context
+
+The web context panel reports session usage. Desktop keeps the context indicator and adds a compact Run view with History, Git, Lab and Overrides. Settings > Agent holds new-chat defaults, project overrides, saved approvals and rates. Do not infer VCORE MCP for old chats missing agyMode. Both the composer and the separate remote folder open endpoint must initialize group inheritance when creating a private chat. Group defaults live in AI Backends. Use the current composer provider for Context controls even when earlier messages used a different backend.

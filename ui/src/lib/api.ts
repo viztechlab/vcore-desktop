@@ -152,6 +152,7 @@ export interface BenchmarkResult {
 }
 
 export interface ProviderDto {
+  agyDefaultMode?: string | null;
   id: string;
   code?: string | null;
   name: string;
@@ -205,6 +206,7 @@ export interface ProviderDto {
 }
 
 export interface ProviderGroupDto {
+  agyDefaultMode?: string | null;
   id: string;
   name: string;
   providerType: string;
@@ -272,6 +274,7 @@ export interface ModelDefaultsDto {
 }
 
 export interface ProviderGroupUpsertPayload {
+  agyDefaultMode?: string | null;
   name?: string;
   providerType?: string;
   apiType?: string;

@@ -47,6 +47,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
   const isEdit = Boolean(group);
   const [providerType, setProviderType] = useState<string>('opencode_go');
   const [name, setName] = useState('');
+  const [agyDefaultMode, setAgyDefaultMode] = useState('mcp');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [authMode, setAuthMode] = useState<AuthMode>('api_key');
@@ -77,6 +78,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
     setRemoveMissing(false);
     setOauthAttemptId(null);
     setClearOAuth(false);
+    setAgyDefaultMode(currentGroup?.agyDefaultMode ?? 'mcp');
     if (currentGroup) {
       setProviderType(currentGroup.providerType);
       setName(currentGroup.name);
@@ -237,6 +239,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
         await vcoreApi.updateProviderGroup(group.id, {
           name: name.trim(),
           providerType,
+          agyDefaultMode: providerType === 'antigravity' ? agyDefaultMode : undefined,
           apiType: catEntry.apiType,
           baseUrl: baseUrl.trim() || null,
           apiKey: apiKey.trim() || undefined,
@@ -253,6 +256,7 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
         await vcoreApi.createProviderGroup({
           name: name.trim(),
           providerType,
+          agyDefaultMode: providerType === 'antigravity' ? agyDefaultMode : undefined,
           apiType: catEntry.apiType,
           baseUrl: baseUrl.trim() || catEntry.defaultUrl || null,
           apiKey: apiKey.trim() || undefined,
@@ -404,7 +408,36 @@ export function ProviderGroupModal({ open, group, existingModels, onClose, onSav
               />
           </div>
 
-          {open && providerType === 'antigravity' && <AntigravityCliNotice active={open} />}
+          {open && providerType === 'antigravity' && (
+            <>
+              <AntigravityCliNotice active={open} />
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-subtle)] p-3 text-xs">
+                <div className="min-w-0 flex-1 basis-52">
+                  <div className="font-semibold">Default execution mode</div>
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                    Applies to models in this group. A manual choice in Context takes priority.
+                    {agyDefaultMode === 'native'
+                      ? ' Install AGY and sign in on the workspace host.'
+                      : ' Remote tool results are sent to local AGY.'}
+                    {agyDefaultMode === 'hybrid' && ' Native actions may bypass VCORE permissions.'}
+                  </p>
+                </div>
+                <Combobox
+                  ariaLabel="Default Antigravity execution mode"
+                  size="sm"
+                  align="end"
+                  value={agyDefaultMode}
+                  disabled={saving}
+                  onChange={setAgyDefaultMode}
+                  options={[
+                    { value: 'mcp', label: 'VCORE MCP', badge: 'Recommended', sublabel: 'Local AGY with VCORE tools' },
+                    { value: 'native', label: 'Native', sublabel: 'AGY on the workspace host' },
+                    { value: 'hybrid', label: 'Hybrid', sublabel: 'Local AGY with native and MCP tools' },
+                  ]}
+                />
+              </div>
+            </>
+          )}
 
           <div className="flex items-center justify-between gap-2 pt-1">
             <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>

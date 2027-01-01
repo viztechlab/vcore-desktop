@@ -796,11 +796,6 @@ impl AgentRunner {
         .flatten()
         .and_then(|(s,)| serde_json::from_str::<Value>(&s).ok())
         .unwrap_or(Value::Null);
-        let agy_mode = agy_mcp::mode(&thread_settings, remote.is_some());
-        if agy_mode != "native" {
-            let label = if agy_mode == "hybrid" { "Hybrid" } else { "VCORE MCP" };
-            agy_location = format!("Local AGY / {label} / {agy_location}");
-        }
         let mut always_allowed_tools: Vec<String> = thread_settings
             .get("alwaysAllowedTools")
             .and_then(|a| a.as_array())
@@ -1143,7 +1138,24 @@ impl AgentRunner {
                     .await;
                     restore_scope(&mut prepared_messages, &scope, &history);
                     let mut custom_headers = backend.custom_headers.clone();
+                    let mut agy_location = agy_location.clone();
+                    let mut agy_mode = agy_mcp::mode(&thread_settings, remote.is_some());
                     if backend.provider_type == "antigravity" {
+                        if thread_settings["agyMode"] == "group" {
+                            let id = if idx == 0 { &self.backend_id } else { &backend.id };
+                            let group: Option<String> = sqlx::query_scalar(
+                                "SELECT g.agy_default_mode FROM ai_backend_configs b JOIN ai_provider_groups g ON g.id=b.group_id WHERE b.id=? AND g.provider_type='antigravity'"
+                            ).bind(id).fetch_optional(self.db.pool()).await?.flatten();
+                            agy_mode = match group.as_deref() {
+                                Some("native") => "native",
+                                Some("hybrid") => "hybrid",
+                                _ => "mcp",
+                            };
+                        }
+                        if agy_mode != "native" {
+                            let label = if agy_mode == "hybrid" { "Hybrid" } else { "VCORE MCP" };
+                            agy_location = format!("Local AGY / {label} / {agy_location}");
+                        }
                         let _ = tx.send(AgentEvent::Focus {
                             thread_id: cfg.thread_id.clone(),
                             focus: format!("Antigravity / {agy_location}"),
@@ -1804,7 +1816,7 @@ impl AgentRunner {
                                     .map(str::trim)
                                     .is_some_and(|s| !s.is_empty())
                         })
-                        .take(6)
+                        .take(thread_settings["subagentConcurrency"].as_u64().unwrap_or(6).clamp(1,6) as usize)
                         .collect();
                     if parallel_tasks.len() >= 2 {
                         for tc in &parallel_tasks {

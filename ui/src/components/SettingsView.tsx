@@ -1,3 +1,4 @@
+import {AgentSettings} from './AgentSettings';
 import { useKeyedState } from '../lib/use-keyed-state';
 import {ConfirmDialog as AreaConfirm} from './ConfirmDialog';
 import {lazy,Suspense} from 'react';
@@ -23,9 +24,11 @@ import { PreferencesSettings } from './PreferencesSettings';
 import { UserProfilePanel } from './UserProfilePanel';
 import { tauriBridge } from '../lib/tauri';
 
-export type SettingsSection = 'preferences' | 'appearance' | 'shortcuts' | 'notifications' | 'audio' | 'downloads' | 'profile' | 'avatars' | 'areas' | 'backends' | 'pilot' | 'mode' | 'pairing' | 'users' | 'remotes' | 'maintenance';
+export type SettingsSection = 'agent' | 'preferences' | 'appearance' | 'shortcuts' | 'notifications' | 'audio' | 'downloads' | 'profile' | 'avatars' | 'areas' | 'backends' | 'pilot' | 'mode' | 'pairing' | 'users' | 'remotes' | 'maintenance';
 
 interface Props {
+  approvals: import('react').ComponentProps<typeof AgentSettings>['approvals'];
+  projects: {id:string;name:string}[];
   serverOnline: boolean;
   onRemoteOpen:(id:string)=>Promise<void>;
   onOpenPilot?: () => void;
@@ -175,6 +178,7 @@ export function SettingsView(props: Props) {
       title: 'Preferences',
       items: [
         { id: 'preferences', label: 'General', icon: SlidersHorizontal },
+        { id: 'agent', label: 'Agent', icon: Cpu },
         { id: 'appearance', label: 'Appearance', icon: Palette },
         { id: 'audio', label: 'Voice & Audio', icon: Headphones },
         { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
@@ -664,6 +668,7 @@ export function SettingsView(props: Props) {
           )}
 
           {section === 'preferences' && <PreferencesSettings />}
+          {section === 'agent' && <AgentSettings approvals={props.approvals} projects={props.projects} providers={props.providers}/>}
           {section === 'appearance' && <AppearanceSettings />}
           {section === 'shortcuts' && <ShortcutsSettings />}
           {section==='notifications' && <NotificationSettings/>}

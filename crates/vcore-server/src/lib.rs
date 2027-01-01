@@ -25,6 +25,7 @@ pub mod pilot_routes;
 pub mod pilot_tasks;
 pub mod cdp_browser;
 pub mod settings_tools;
+mod agent_defaults;
 pub mod ai_backend;
 mod oauth_routes;
 pub mod ext_routes;
@@ -253,7 +254,7 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
     if patch_obj.contains_key("verification") || patch_obj.contains_key("verificationAttempts") {
         obj.remove("verificationAttempts");
     }
-    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "modelRates", "agyMode", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
+    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "modelRates", "subagentConcurrency", "agyMode", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
         let Some(value) = patch_obj.get(key) else { continue };
         if value.is_null() {
             obj.remove(key);
@@ -262,7 +263,8 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
         let valid = match key {
             "verificationAttempts" => value.as_u64().is_some_and(|n| (1..=5).contains(&n)),
             "modelRates" => vcore_agent::meter::valid_rates(value),
-            "agyMode" => matches!(value.as_str(), Some("native" | "mcp" | "hybrid")),
+            "subagentConcurrency" => value.as_u64().is_some_and(|n| (1..=6).contains(&n)),
+            "agyMode" => matches!(value.as_str(), Some("native" | "mcp" | "hybrid" | "group")),
             "agyLocalMcp" | "isolateSubagents" | "runEvents" | "resumeInference" | "autoDiagnostics" => value.is_boolean(),
             "verification" | "taskBrief" => value.as_str().is_some_and(|s| s.chars().count() <= 4000),
             "toolRules" => value.as_array().is_some_and(|rules| rules.len() <= 64 && rules.iter().all(|r| {
@@ -500,6 +502,7 @@ pub fn build_http_routes(state: AppState) -> Router {
         .route("/api/auth/me", get(get_me))
         .route("/api/ai-cowork/tools", get(list_tools))
         .route("/api/ai-cowork/assistants", get(list_assistants))
+        .route("/api/ai-cowork/agent-defaults", get(agent_defaults::read).put(agent_defaults::write))
         .route("/api/ai-cowork/threads", get(list_threads).post(create_thread))
         .route(
             "/api/ai-cowork/threads/:id",
@@ -1301,9 +1304,6 @@ async fn create_thread(
             "mode": "agent"
         })
     };
-    if let Some(patch) = req.settings.as_ref() {
-        apply_thread_settings(&mut settings, patch);
-    }
     let project_id = req
         .project_id
         .as_deref()
@@ -1314,6 +1314,13 @@ async fn create_thread(
         settings["projectId"] = json!(pid);
     }
 
+    if thread_type == "ai" {
+        let defaults = agent_defaults::resolve(&state, &owner_id, project_id.as_deref()).await?;
+        apply_thread_settings(&mut settings, &defaults);
+    }
+    if let Some(patch) = req.settings.as_ref() {
+        apply_thread_settings(&mut settings, patch);
+    }
     let requested_key = req
         .workspace_key
         .as_deref()
@@ -1377,6 +1384,9 @@ async fn create_thread(
         }
     }
 
+    if thread_type=="ai" && settings["permissionMode"].is_null() {
+        settings["permissionMode"]=json!("ask");
+    }
     let settings_str = settings.to_string();
     let mut tx = state.db.pool().begin().await?;
 
@@ -1450,7 +1460,7 @@ async fn update_thread_request(
     Json(req): Json<UpdateThreadReq>,
 ) -> Result<Json<ThreadDto>, AppError> {
     if req.settings.as_ref().is_some_and(|patch| {
-        ["verification", "verificationAttempts", "revokeTool", "toolRules", "modelRates", "agyMode", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
+        ["verification", "verificationAttempts", "revokeTool", "toolRules", "modelRates", "subagentConcurrency", "agyMode", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
             .iter().any(|key| patch.get(*key).is_some())
     }) {
         let caller = resolve_request_user(&state, &headers).await?;
@@ -5642,7 +5652,7 @@ mod tests {
         assert!(root.join(".git").is_file() && root.join("Cargo.toml").is_file());
         assert!(!source.join("Cargo.toml").exists());
         assert_eq!(child["settingsJson"]["steps"],5);
-        assert!(child["settingsJson"]["permissionMode"].is_null());
+        assert_eq!(child["settingsJson"]["permissionMode"],"ask");
     }
 
     #[test]
@@ -5654,6 +5664,41 @@ mod tests {
         assert_eq!(settings["verificationAttempts"],2);
         apply_thread_settings(&mut settings,&json!({"verification":"npm run build"}));
         assert!(settings["verificationAttempts"].is_null());
+    }
+
+    #[tokio::test]
+    async fn agy_group_mode_reaches_its_models() {
+        let app = test_app().await;
+        let path = "/api/ai-cowork/provider-groups";
+        let (status, group) = json_req(&app,"POST",path,Some(json!({"name":"AGY","providerType":"antigravity","models":[{"id":"gemini-helium-low"}]}))).await;
+        assert_eq!(status,StatusCode::OK,"{group}");
+        assert_eq!(group["agyDefaultMode"],"mcp");
+        let path=format!("{path}/{}",group["id"].as_str().unwrap());
+        let (status, updated) = json_req(&app,"PATCH",&path,Some(json!({"agyDefaultMode":"hybrid"}))).await;
+        assert_eq!(status,StatusCode::OK,"{updated}");
+        assert_eq!(updated["agyDefaultMode"],"hybrid");
+        let (_,models)=json_req(&app,"GET","/api/ai-cowork/providers",None).await;
+        assert!(models.as_array().unwrap().iter().any(|m|m["groupId"]==group["id"]&&m["agyDefaultMode"]=="hybrid"));
+        let (status,_) = json_req(&app,"PATCH",&path,Some(json!({"agyDefaultMode":"invalid"}))).await;
+        assert_eq!(status,StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn new_chat_agent_defaults_are_snapshots() {
+        let app=test_app().await;
+        let chats="/api/ai-cowork/threads";
+        let defaults="/api/ai-cowork/agent-defaults";
+        let (_,first)=json_req(&app,"POST",chats,Some(json!({"title":"First"}))).await;
+        assert_eq!(first["settingsJson"]["agyMode"],"group");
+        assert_eq!(first["settingsJson"]["permissionMode"],"ask");
+        let (st,_)=json_req(&app,"PUT",defaults,Some(json!({"steps":5,"subagentConcurrency":2}))).await;
+        assert_eq!(st,StatusCode::OK);
+        let (_,next)=json_req(&app,"POST",chats,Some(json!({"title":"Next","settings":{"steps":7}}))).await;
+        assert_eq!(next["settingsJson"]["agyMode"],"group");
+        assert_eq!(next["settingsJson"]["steps"],7);
+        assert_eq!(next["settingsJson"]["subagentConcurrency"],2);
+        let (st,_)=json_req(&app,"PUT",defaults,Some(json!({"alwaysAllowedTools":["*"]}))).await;
+        assert_eq!(st,StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

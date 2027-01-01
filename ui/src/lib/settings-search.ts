@@ -195,7 +195,7 @@ export const STATIC_SETTINGS_INDEX: SettingSearchEntry[] = [
   },
   {
     id: 'pref-exec-mode',
-    section: 'preferences',
+    section: 'agent',
     group: 'Chat & Composer',
     title: 'Default execution mode',
     description: 'Mode applied when starting a new conversation (Agent, Plan, or Ask).',
@@ -203,9 +203,18 @@ export const STATIC_SETTINGS_INDEX: SettingSearchEntry[] = [
     matchText: 'Default execution mode',
   },
   {
+    id: 'agent-defaults',
+    section: 'agent',
+    group: 'Agent',
+    title: 'Agent defaults',
+    description: 'Manage new chat execution, budgets, permissions and model rates.',
+    keywords: ['agent','limits','verification','subagents','automation','cost','permissions','recovery'],
+    matchText: 'Agent defaults',
+  },
+  {
     id: 'pref-perm-mode',
-    section: 'preferences',
-    group: 'Chat & Composer',
+    section: 'agent',
+    group: 'Agent',
     title: 'Default permission mode',
     description: 'Tool approval policy for newly created conversations (Allow all, Ask, Read-only).',
     keywords: ['permission', 'approval', 'allow', 'ask', 'read-only', 'readonly', 'tools', 'izin'],
@@ -445,7 +454,7 @@ export const STATIC_SETTINGS_INDEX: SettingSearchEntry[] = [
     group: 'AI Backends',
     title: 'AI Providers, API Keys & OAuth',
     description: 'Add and manage OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, Ollama, and Codex backends.',
-    keywords: ['provider', 'model', 'api key', 'oauth', 'openai', 'gemini', 'anthropic', 'claude', 'groq', 'ollama', 'openrouter', 'codex', 'llm', 'ai'],
+    keywords: ['provider', 'model', 'api key', 'oauth', 'openai', 'gemini', 'anthropic', 'claude', 'groq', 'ollama', 'openrouter', 'codex', 'antigravity', 'mcp', 'hybrid', 'manage group', 'llm', 'ai'],
     matchText: 'AI Backends',
   },
   {

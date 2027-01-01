@@ -28,12 +28,14 @@ function toggle(ids: string[], id: string) {
 
 export function AgentLab({
   lab,
+  section,
   local,
   settings,
   save,
   running,
   review,
 }: {
+  section: string;
   lab: Lab;
   local: boolean;
   settings: Record<string, unknown>;
@@ -52,7 +54,6 @@ export function AgentLab({
   const [status, setStatus] = useState('');
   const direct = lab.models.filter((m) => !['opencode_local', 'antigravity'].includes(m.providerType));
   const selected = direct.filter((m) => models.includes(m.id)).map((m) => m.id);
-  const rates = (settings.modelRates ?? {}) as Record<string, Rate>;
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
     setStatus('');
@@ -84,143 +85,184 @@ export function AgentLab({
   }
   return (
     <>
-      {local && (
-        <details
-          onToggle={(e) => {
-            if (e.currentTarget.open && !trees && !busy) refresh();
-          }}
-        >
-          <summary className={summary}>Review subagents</summary>
-          <fieldset disabled={!!busy || running} className="my-2 min-w-0 space-y-2">
+      <div hidden={section !== 'Git'}>
+        {local && (
+          <details
+            onToggle={(e) => {
+              if (e.currentTarget.open && !trees && !busy) refresh();
+            }}
+          >
+            <summary className={summary}>Review subagents</summary>
+            <fieldset disabled={!!busy || running} className="my-2 min-w-0 space-y-2">
+              <p className={hint}>
+                Select up to 12 checkouts. Overlapping files require separate review. Applying leaves changes
+                unstaged and keeps the checkouts.
+              </p>
+              {running && <p>Wait for the active run to finish.</p>}
+              {trees?.length === 0 && <p>No pending checkouts.</p>}
+              {trees?.map((t) => (
+                <label key={t.id} className="block break-words">
+                  <input
+                    type="checkbox"
+                    checked={ids.includes(t.id)}
+                    disabled={ids.length >= 12 && !ids.includes(t.id)}
+                    onChange={() => {
+                      setPreview(undefined);
+                      setIds(toggle(ids, t.id));
+                    }}
+                  />{' '}
+                  {t.description}
+                  <span className={'block break-all ' + hint}>
+                    {t.base.slice(0, 8)} · {t.path}
+                  </span>
+                </label>
+              ))}
+              <div className="flex flex-wrap gap-1">
+                <button className={button} onClick={refresh}>
+                  Refresh list
+                </button>
+                <button className={button} disabled={!ids.length} onClick={() => merge()}>
+                  Preview merge
+                </button>
+              </div>
+              {preview && (
+                <div className="space-y-2 break-all">
+                  <p>
+                    {preview.applied ? 'Applied' : 'Changed'} · {preview.files.join(', ')}
+                  </p>
+                  {preview.applied ? (
+                    <button className={button} onClick={review}>
+                      Open Git changes
+                    </button>
+                  ) : (
+                    <>
+                      <pre className="max-h-72 overflow-auto whitespace-pre rounded bg-[var(--bg)] p-2">
+                        {preview.patch}
+                      </pre>
+                      {preview.digest && (
+                        <button className={button} onClick={() => merge(preview.digest)}>
+                          Apply reviewed changes
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </fieldset>
+          </details>
+        )}
+      </div>
+      <div hidden={section !== 'Lab'}>
+        <details>
+          <summary className={summary}>Model benchmark</summary>
+          <fieldset className="my-2 min-w-0 space-y-2" disabled={!!busy} onChange={() => setResults([])}>
             <p className={hint}>
-              Select up to 12 checkouts. Overlapping files require separate review. Applying leaves changes
-              unstaged and keeps the checkouts.
+              Send this prompt to 2-4 enabled API models without chat history or tools. Each request may incur
+              charges.
             </p>
-            {running && <p>Wait for the active run to finish.</p>}
-            {trees?.length === 0 && <p>No pending checkouts.</p>}
-            {trees?.map((t) => (
-              <label key={t.id} className="block break-words">
+            {direct.length < 2 && <p>Enable at least two API models in Settings.</p>}
+            {direct.map((m) => (
+              <label className="block break-all" key={m.id}>
                 <input
                   type="checkbox"
-                  checked={ids.includes(t.id)}
-                  disabled={ids.length >= 12 && !ids.includes(t.id)}
-                  onChange={() => {
-                    setPreview(undefined);
-                    setIds(toggle(ids, t.id));
-                  }}
+                  checked={models.includes(m.id)}
+                  disabled={selected.length >= 4 && !models.includes(m.id)}
+                  onChange={() => setModels(toggle(models, m.id))}
                 />{' '}
-                {t.description}
-                <span className={'block break-all ' + hint}>
-                  {t.base.slice(0, 8)} · {t.path}
-                </span>
+                {m.name} · {m.modelId}
               </label>
             ))}
-            <div className="flex flex-wrap gap-1">
-              <button className={button} onClick={refresh}>
-                Refresh list
-              </button>
-              <button className={button} disabled={!ids.length} onClick={() => merge()}>
-                Preview merge
-              </button>
-            </div>
-            {preview && (
-              <div className="space-y-2 break-all">
-                <p>
-                  {preview.applied ? 'Applied' : 'Changed'} · {preview.files.join(', ')}
-                </p>
-                {preview.applied ? (
-                  <button className={button} onClick={review}>
-                    Open Git changes
-                  </button>
-                ) : (
-                  <>
-                    <pre className="max-h-72 overflow-auto whitespace-pre rounded bg-[var(--bg)] p-2">
-                      {preview.patch}
-                    </pre>
-                    {preview.digest && (
-                      <button className={button} onClick={() => merge(preview.digest)}>
-                        Apply reviewed changes
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+            <textarea
+              className={field}
+              rows={3}
+              placeholder="Benchmark prompt"
+              aria-label="Benchmark prompt"
+              maxLength={8000}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+            <input
+              className={field}
+              placeholder="Expected text (optional, case-sensitive)"
+              aria-label="Expected text"
+              maxLength={512}
+              value={expected}
+              onChange={(e) => setExpected(e.target.value)}
+            />
+            <button
+              className={button}
+              disabled={selected.length < 2 || !prompt.trim()}
+              onClick={() =>
+                void run('Comparing models', async () => {
+                  setResults([]);
+                  setResults(await lab.benchmark(selected, prompt, expected));
+                })
+              }
+            >
+              Run benchmark
+            </button>
           </fieldset>
-        </details>
-      )}
-      <details>
-        <summary className={summary}>Model benchmark</summary>
-        <fieldset className="my-2 min-w-0 space-y-2" disabled={!!busy} onChange={() => setResults([])}>
-          <p className={hint}>
-            Send this prompt to 2-4 enabled API models without chat history or tools. Each request may incur
-            charges.
-          </p>
-          {direct.length < 2 && <p>Enable at least two API models in Settings.</p>}
-          {direct.map((m) => (
-            <label className="block break-all" key={m.id}>
-              <input
-                type="checkbox"
-                checked={models.includes(m.id)}
-                disabled={selected.length >= 4 && !models.includes(m.id)}
-                onChange={() => setModels(toggle(models, m.id))}
-              />{' '}
-              {m.name} · {m.modelId}
-            </label>
-          ))}
-          <textarea
-            className={field}
-            rows={3}
-            placeholder="Benchmark prompt"
-            aria-label="Benchmark prompt"
-            maxLength={8000}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-          />
-          <input
-            className={field}
-            placeholder="Expected text (optional, case-sensitive)"
-            aria-label="Expected text"
-            maxLength={512}
-            value={expected}
-            onChange={(e) => setExpected(e.target.value)}
-          />
-          <button
-            className={button}
-            disabled={selected.length < 2 || !prompt.trim()}
-            onClick={() =>
-              void run('Comparing models', async () => {
-                setResults([]);
-                setResults(await lab.benchmark(selected, prompt, expected));
-              })
-            }
-          >
-            Run benchmark
-          </button>
-        </fieldset>
-        {results.map((r) => (
-          <article className="my-2 break-words rounded-md bg-[var(--bg)] p-2" key={r.id}>
-            <strong>
-              {r.name} · {r.model}
-            </strong>
-            <p>
-              {r.durationMs} ms · {money(r.usd)}
-            </p>
-            {r.usage && (
+          {results.map((r) => (
+            <article className="my-2 break-words rounded-md bg-[var(--bg)] p-2" key={r.id}>
+              <strong>
+                {r.name} · {r.model}
+              </strong>
               <p>
-                {r.usage.inputTokens} in / {r.usage.outputTokens} out
+                {r.durationMs} ms · {money(r.usd)}
               </p>
-            )}
-            {r.matched != null && <p>{r.matched ? 'Match' : 'No match'}</p>}
-            <p className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap">{r.error ?? r.answer}</p>
-          </article>
-        ))}
-      </details>
+              {r.usage && (
+                <p>
+                  {r.usage.inputTokens} in / {r.usage.outputTokens} out
+                </p>
+              )}
+              {r.matched != null && <p>{r.matched ? 'Match' : 'No match'}</p>}
+              <p className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap">{r.error ?? r.answer}</p>
+            </article>
+          ))}
+        </details>
+      </div>
+      <div hidden={section !== 'Overrides'}>
+        <ModelRates models={lab.models} settings={settings} save={save} />
+      </div>
+      {(busy || status) && section !== 'Run' && section !== 'History' && (
+        <p role="status" className="break-words">
+          {busy || status}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function ModelRates({
+  models,
+  settings,
+  save,
+}: {
+  models: Lab['models'];
+  settings: Record<string, unknown>;
+  save: (patch: Record<string, unknown>) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState('');
+  const [status, setStatus] = useState('');
+  const rates = (settings.modelRates ?? {}) as Record<string, Rate>;
+  async function run(label: string, fn: () => Promise<void>) {
+    setBusy(label);
+    setStatus('');
+    try {
+      await fn();
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy('');
+    }
+  }
+  return (
+    <>
       <details>
         <summary className={summary}>Model rates</summary>
         <p className={hint}>
-          USD per million tokens for future runs and benchmarks in this chat. Blank cache rates use the input rate.
-          Clear all fields to remove a rate.
+          USD per million tokens for future runs and benchmarks. Blank cache rates use the input rate. Clear all
+          fields to remove a rate.
         </p>
         <form
           className="my-2 space-y-2"
@@ -229,7 +271,7 @@ export function AgentLab({
             const data = new FormData(e.currentTarget);
             void run('Saving rates', async () => {
               const next = { ...rates };
-              for (const m of lab.models) {
+              for (const m of models) {
                 const rate: Rate = { model: m.modelId };
                 for (const k of ratesFields) {
                   const value = data.get(m.id + '-' + k);
@@ -246,7 +288,7 @@ export function AgentLab({
             });
           }}
         >
-          {lab.models.map((m) => (
+          {models.map((m) => (
             <fieldset key={m.id + m.modelId} disabled={!!busy} className="grid min-w-0 grid-cols-2 gap-1">
               <legend className="break-all font-medium">
                 {m.name} · {m.modelId}
@@ -267,16 +309,12 @@ export function AgentLab({
               ))}
             </fieldset>
           ))}
-          <button className={button} disabled={!!busy || !lab.models.length}>
+          <button className={button} disabled={!!busy || !models.length}>
             Save rates
           </button>
         </form>
       </details>
-      {(busy || status) && (
-        <p role="status" className="break-words">
-          {busy || status}
-        </p>
-      )}
+      {(busy || status) && <p role="status">{busy || status}</p>}
     </>
   );
 }

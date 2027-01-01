@@ -1,6 +1,10 @@
 # Native agent runs
 
-Open the **Context** panel of an AI chat, expand **Run settings**, then save. Settings apply to the next native run in that chat. A backend with its own agent loop can impose independent limits.
+Open **Settings > Agent** for new private chats. The scope picker selects global defaults or a project. The server stores each user's defaults in cowork_settings. At creation it applies global values, project changes and explicit thread choices in that order. The resulting snapshot belongs to the chat. Resetting project overrides affects future chats only. Composer execution and permission preferences stay on the device. Ask is the initial permission choice unless an existing preference or project setting applies. Direct remote folders default to Ask.
+
+In **Context > Agent run**, Run shows status, reported usage, task instructions and recovery. History contains replay, handoff, comparison and usage by model for loaded runs. Git contains worktree creation and subagent review. Lab runs model benchmarks. Use the sidebar's Working filter to find active chats. Saved approvals can be revoked in Settings or per chat. Parallel tasks limits each native sibling task batch to 1-6 and does not limit an external agent's own scheduler.
+
+To change only the current chat, open **Overrides > Run settings**, then save. Settings apply to the next native run in that chat. A backend with its own agent loop can impose independent limits.
 
 ## Steps and budgets
 
@@ -56,7 +60,7 @@ Optional automation events are agent.step.started, agent.tool.finished, agent.ru
 
 ### Writable subagents
 
-In Context, open Agent run > Run settings, enable **Isolate writable subagents** and save before starting a run. Each new writable task, including a nested one, gets a detached checkout of the original repository's committed HEAD under the application data directory in agent-worktrees. Read-only tasks use their parent's working directory. A resumed task reuses its pending checkout. A missing or merged checkout requires a new task. A private local Git root is required. Isolation separates working files only. Git refs and objects are shared, and shell commands can still access files outside the checkout.
+In Context, open Agent run > Overrides > Run settings, enable **Isolate writable subagents** and save before starting a run. Each new writable task, including a nested one, gets a detached checkout of the original repository's committed HEAD under the application data directory in agent-worktrees. Read-only tasks use their parent's working directory. A resumed task reuses its pending checkout. A missing or merged checkout requires a new task. A private local Git root is required. Isolation separates working files only. Git refs and objects are shared, and shell commands can still access files outside the checkout.
 
 Open **Review subagents** after the run finishes. Refresh the list, select up to 12 pending checkouts and choose **Preview merge**. Review the combined patch before choosing **Apply reviewed changes**. The server rebuilds the patch from disk, checks the preview digest against the selected checkouts and current parent HEAD, and uses Git to apply the changes without staging or committing. Run verification again after applying. Existing checks predate the merge.
 
@@ -88,7 +92,7 @@ Install and sign in to the official CLI on the target under the account that run
 
 ### Choose an Antigravity mode
 
-In a private local or direct remote thread, open Context > Agent run > Antigravity. The selection is stored per thread as agyMode and applies only to the Antigravity provider. A legacy remote thread with agyLocalMcp enabled keeps VCORE MCP until the next explicit selection. An unset mode otherwise means Native.
+In a private local or direct remote thread, open Context > Agent run > Antigravity. The selection is stored per thread as agyMode and applies only to the Antigravity provider. A legacy remote thread with agyLocalMcp enabled keeps VCORE MCP until the next explicit selection. Existing chats with no mode otherwise keep Native. New private chats store agyMode as group. Settings > AI Backends > Manage group & models sets the execution default for each Antigravity group. VCORE MCP is the fallback for groups without a mode and standalone models. Resolve the group from the active backend on each turn. Manual choices persist until the user selects Group default. Only show this control in Context when the composer selects Antigravity.
 
 | Mode | Local project | Remote project |
 | --- | --- | --- |
@@ -100,7 +104,7 @@ Both MCP modes offer list_files, read_file, write_file, edit, git_status, git_di
 
 For a remote project:
 
-- Native (default) runs AGY on the target. Open remote terminal > Antigravity setup and check the host name. Check status prints the version and login state. Install AGY runs Google's installer only if the CLI is missing. SSH needs Bash and curl. Windows uses PowerShell through the HTTPS agent. Sign in starts agy login --no-browser. Approve the link in your browser and enter any code only at the remote terminal prompt. Do not share the terminal or paste codes into chat. Each action opens a fresh tab. Never resend setup input on reconnect or on repeated terminal ready events.
+- Native runs AGY on the target. Open remote terminal > Antigravity setup and check the host name. Check status prints the version and login state. Install AGY runs Google's installer only if the CLI is missing. SSH needs Bash and curl. Windows uses PowerShell through the HTTPS agent. Sign in starts agy login --no-browser. Approve the link in your browser and enter any code only at the remote terminal prompt. Do not share the terminal or paste codes into chat. Each action opens a fresh tab. Never resend setup input on reconnect or on repeated terminal ready events.
 - VCORE MCP or Hybrid uses the local CLI and local sign-in. The remote machine only needs its normal VCORE workspace connection. Remote content and tool results are sent to the local agent. Use this mode only when that access is appropriate. Commands run with the remote account's rights and can reach outside the project.
 
 Both MCP modes start agy acp --sandbox for each turn. Register vcore_local or vcore_remote through session/new with a per-turn bearer token on loopback. Wait for tools/list before sending the conversation. Do not rely on a scratch mcp_config.json being loaded or change the user's global MCP configuration. A new session replays conversation history. The timeline shows bridge calls and reported ACP tool updates. File and Git reads, writes, edits and commands use the existing remote workspace transport and chat permissions. Recheck the binding after approval. A failed bridge must never trigger a local project retry.

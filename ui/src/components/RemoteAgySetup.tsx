@@ -72,6 +72,7 @@ export function RemoteAgySetup({
 }
 
 export interface AgyWorkspace {
+  groupMode?: string | null;
   name: string;
   openTerminal?: () => void;
 }
@@ -93,19 +94,21 @@ export function AgyMode({
   const mode = settings.agyMode ?? (remote && settings.agyLocalMcp === true ? 'mcp' : 'native');
   const options = [
     { value: 'native', label: 'Native', sublabel: 'Run AGY on ' + workspace.name },
-    { value: 'mcp', label: 'VCORE MCP', sublabel: 'Local AGY with VCORE workspace tools' },
-    { value: 'hybrid', label: 'Hybrid', sublabel: 'Local AGY with native and MCP tools' },
+    { value: 'mcp', label: 'VCORE MCP', badge: 'Recommended', sublabel: 'Local AGY with VCORE workspace tools' },
+    { value: 'hybrid', label: 'Hybrid', sublabel: 'Native actions may bypass VCORE approvals' },
   ];
-  const selected = options.find((option) => option.value === mode) ?? options[0];
+  const group = options.find((option) => option.value === workspace.groupMode) ?? options[1];
+  const selected = mode === 'group' ? group : (options.find((option) => option.value === mode) ?? options[0]);
   return (
     <details className="space-y-2">
       <summary className="cursor-pointer font-medium">Antigravity · {selected.label}</summary>
       <Combobox
         size="sm"
         className="w-full"
-        value={selected.value}
+        ariaLabel="Antigravity execution mode"
+        value={mode === 'group' ? 'group' : selected.value}
         disabled={busy || running}
-        options={options}
+        options={[{ value: 'group', label: 'Group default', sublabel: group.label }, ...options]}
         onChange={async (value) => {
           setBusy(true);
           setError('');
@@ -124,7 +127,9 @@ export function AgyMode({
             ? 'Install and sign in on ' + workspace.name + ' under Terminal > Antigravity setup.'
             : 'AGY runs in the local project with its own tools and permissions.'
           : selected.value === 'mcp'
-            ? 'Sign in locally. AGY uses VCORE tools for files, Git and commands on ' + workspace.name + '.'
+            ? remote
+              ? 'AGY runs locally and receives tool results from ' + workspace.name + '.'
+              : 'AGY uses local VCORE tools. Sign in on this device.'
             : remote
               ? 'Sign in locally. AGY can use native web and planning tools. Project files, Git and commands use MCP on ' +
                 workspace.name +

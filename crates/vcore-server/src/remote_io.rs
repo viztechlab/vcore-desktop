@@ -88,12 +88,17 @@ async fn open(
     )
     .await
     .map_err(|e| AppError::bad_request(e.to_string()))?;
+    let mut settings = crate::agent_defaults::resolve(&s,&ws.owner_id,None).await?;
+    settings["remoteId"]=json!(id);
+    settings["remoteFolder"]=json!(root);
+    settings["remoteName"]=json!(ws.name);
+    settings["permissionMode"]=json!("ask");
     let target = (id, root);
     let mut tx = s.db.pool().begin().await?;
     let thread = vcore_core::new_uuid_v7();
     let now = Utc::now().to_rfc3339();
     sqlx::query("INSERT INTO cowork_threads(id,type,title,owner_id,settings_json,created_at,updated_at) VALUES(?,'ai',?,?,?,?,?)")
- .bind(&thread).bind(format!("{} · {}",ws.name,target.1)).bind(&ws.owner_id).bind(json!({"remoteId":target.0,"remoteFolder":target.1,"remoteName":ws.name,"permissionMode":"ask"}).to_string()).bind(&now).bind(&now).execute(&mut *tx).await?;
+ .bind(&thread).bind(format!("{} · {}",ws.name,target.1)).bind(&ws.owner_id).bind(settings.to_string()).bind(&now).bind(&now).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO remote_threads(thread,remote,folder) VALUES(?,?,?)")
         .bind(&thread)
         .bind(&target.0)
@@ -223,15 +228,21 @@ async fn windows_agent_roundtrip() -> anyhow::Result<()> {
             !choice.is_empty()
         );
     }
+    assert_eq!(chat.settings_json["agyMode"], "group");
     let Json(project) = crate::project_routes::projects_create(
         State(s.clone()), Json(serde_json::from_value(json!({
             "name":"Mixed", "defaultPermissionMode":"auto", "workspaceFolders":[key, "user"], "defaultWorkspaceKey":key
         }))?)
     ).await.unwrap();
+    let _ = crate::agent_defaults::write(State(s.clone()), HeaderMap::new(),
+        axum::extract::Query(serde_json::from_value(json!({"project":project.id}))?),
+        Json(json!({"steps":8}))).await.unwrap();
     let Json(project_chat) = crate::create_thread(State(s.clone()), HeaderMap::new(),
         Json(serde_json::from_value(json!({"title":"Project","projectId":project.id}))?)
     ).await.unwrap();
     assert_eq!(project_chat.settings_json["permissionMode"], "auto");
+    assert_eq!(project_chat.settings_json["agyMode"], "group");
+    assert_eq!(project_chat.settings_json["steps"], 8);
     let Json(manual) = crate::create_thread(State(s.clone()), HeaderMap::new(),
         Json(serde_json::from_value(json!({"title":"Override","projectId":project.id,
             "settings":{"permissionMode":"deny-readonly"}}))?)

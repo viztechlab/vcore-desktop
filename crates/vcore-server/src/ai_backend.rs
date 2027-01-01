@@ -106,6 +106,7 @@ pub struct SyncModelInput {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpsertGroupReq {
+    pub agy_default_mode: Option<String>,
     pub name: Option<String>,
     pub provider_type: Option<String>,
     pub api_type: Option<String>,
@@ -347,6 +348,7 @@ pub(crate) fn row_to_provider_dto(row: &SqliteRow) -> ProviderDto {
         .filter(|n| !n.trim().is_empty() && n.trim() != model_id.trim());
 
     ProviderDto {
+        agy_default_mode: row.try_get("agy_default_mode").ok().flatten(),
         id: row.try_get("id").unwrap_or_default(),
         code: row.try_get("code").ok().flatten(),
         name: row.try_get("name").unwrap_or_default(),
@@ -443,7 +445,7 @@ pub(crate) fn row_to_provider_dto(row: &SqliteRow) -> ProviderDto {
 
 async fn fetch_provider_by_id(state: &AppState, id: &str) -> Result<ProviderDto, AppError> {
     let row = sqlx::query(
-        "SELECT b.*, g.name AS group_name, g.oauth_json_encrypted AS group_oauth_json_encrypted, \
+        "SELECT b.*, g.agy_default_mode, g.name AS group_name, g.oauth_json_encrypted AS group_oauth_json_encrypted, \
          g.oauth_account AS group_oauth_account, g.oauth_expires_at AS group_oauth_expires_at \
          FROM ai_backend_configs b LEFT JOIN ai_provider_groups g ON g.id = b.group_id WHERE b.id = ?",
     )
@@ -456,7 +458,7 @@ async fn fetch_provider_by_id(state: &AppState, id: &str) -> Result<ProviderDto,
 
 pub(crate) async fn list_providers(State(state): State<AppState>) -> Result<Json<Vec<ProviderDto>>, AppError> {
     let rows = sqlx::query(
-        "SELECT b.*, g.name AS group_name, g.oauth_json_encrypted AS group_oauth_json_encrypted, \
+        "SELECT b.*, g.agy_default_mode, g.name AS group_name, g.oauth_json_encrypted AS group_oauth_json_encrypted, \
          g.oauth_account AS group_oauth_account, g.oauth_expires_at AS group_oauth_expires_at \
          FROM ai_backend_configs b LEFT JOIN ai_provider_groups g ON g.id = b.group_id \
          ORDER BY b.is_default DESC, b.is_active DESC, b.created_at ASC",
@@ -1647,6 +1649,7 @@ fn row_to_group_dto(row: &SqliteRow) -> ProviderGroupDto {
         .unwrap_or_else(|_| "api_key".to_string());
     let hraw: Option<String> = row.try_get("custom_headers_json").ok().flatten();
     ProviderGroupDto {
+        agy_default_mode: row.try_get("agy_default_mode").ok().flatten(),
         id: row.try_get("id").unwrap_or_default(),
         name: row.try_get("name").unwrap_or_default(),
         provider_type: row.try_get("provider_type").unwrap_or_default(),
@@ -1797,6 +1800,14 @@ async fn insert_group_models(
     Ok(())
 }
 
+fn group_mode<'a>(provider: &str, value: Option<&'a str>) -> Result<Option<&'a str>,AppError> {
+    if provider != "antigravity" { return Ok(None); }
+    match value.unwrap_or("mcp") {
+        mode @ ("native" | "hybrid" | "mcp") => Ok(Some(mode)),
+        _ => Err(AppError::bad_request("Invalid Antigravity execution mode")),
+    }
+}
+
 pub(crate) async fn create_provider_group(
     State(state): State<AppState>,
     Json(req): Json<UpsertGroupReq>,
@@ -1860,8 +1871,8 @@ pub(crate) async fn create_provider_group(
         "INSERT INTO ai_provider_groups (
             id, name, provider_type, api_type, base_url, use_full_url,
             api_key_encrypted, auth_mode, oauth_json_encrypted, oauth_account,
-            oauth_expires_at, custom_headers_json, is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            oauth_expires_at, custom_headers_json, is_active, created_at, updated_at, agy_default_mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&name)
@@ -1878,6 +1889,7 @@ pub(crate) async fn create_provider_group(
     .bind(if is_active { 1_i64 } else { 0_i64 })
     .bind(&now)
     .bind(&now)
+    .bind(group_mode(&provider_type, req.agy_default_mode.as_deref())?)
     .execute(state.db.pool())
     .await?;
 
@@ -1989,11 +2001,12 @@ pub(crate) async fn update_provider_group(
 
     sqlx::query(
         "UPDATE ai_provider_groups SET
-            name = ?, provider_type = ?, api_type = ?, base_url = ?, use_full_url = ?,
+            agy_default_mode = ?, name = ?, provider_type = ?, api_type = ?, base_url = ?, use_full_url = ?,
             api_key_encrypted = ?, auth_mode = ?, oauth_json_encrypted = ?, oauth_account = ?,
             oauth_expires_at = ?, custom_headers_json = ?, is_active = ?, updated_at = ?
          WHERE id = ?",
     )
+    .bind(group_mode(&provider_type, req.agy_default_mode.as_deref().or_else(||existing.try_get::<&str,_>("agy_default_mode").ok()))?)
     .bind(&name)
     .bind(&provider_type)
     .bind(&api_type)

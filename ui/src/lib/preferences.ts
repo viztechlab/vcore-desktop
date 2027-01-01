@@ -160,7 +160,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   timeFormat: 'system',
   sendShortcut: 'enter',
   defaultExecMode: 'agent',
-  defaultPermMode: 'auto',
+  defaultPermMode: 'ask',
   followUpBehavior: 'queue',
   showThinkingBlocks: true,
   expandThinkingWhileStreaming: false,

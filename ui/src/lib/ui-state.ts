@@ -328,7 +328,7 @@ export function writeExecMode(mode: ExecMode): void {
 
 export function readPermMode(): PermMode {
   const raw = readRaw(KEYS.permMode);
-  return raw && VALID_PERM_MODES.has(raw) ? (raw as PermMode) : 'auto';
+  return raw && VALID_PERM_MODES.has(raw) ? (raw as PermMode) : 'ask';
 }
 
 export function writePermMode(mode: PermMode): void {

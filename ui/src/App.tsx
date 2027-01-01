@@ -4503,7 +4503,19 @@ export function App() {
         >
           {viewMode === 'settings' ? (
             <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>Loading settings…</div>}>
-            <SettingsView onRemoteOpen={async id=>{setThreads(await vcoreApi.listThreads());navigateTo('chat',id)}}
+            <SettingsView projects={projects}
+              approvals={threads.flatMap(t => {
+                const tools = t.settingsJson?.alwaysAllowedTools;
+                if (t.threadType !== 'ai' || !Array.isArray(tools)) return [];
+                return tools.filter((tool): tool is string => typeof tool === 'string').map(tool => ({
+                  id: t.id, title: t.title, project: t.settingsJson?.projectId, tool,
+                  running: Boolean(streamingThreads[t.id] || waitingThreads[t.id]),
+                  revoke: async () => {
+                    const updated = await vcoreApi.updateThread(t.id, { settings: { revokeTool: tool } });
+                    setThreads(prev => prev.map(row => row.id === updated.id ? updated : row));
+                  },
+                }));
+              })} onRemoteOpen={async id=>{setThreads(await vcoreApi.listThreads());navigateTo('chat',id)}}
               onOpenPilot={handleOpenPilot}
               serverOnline={serverOnline}
               modeStatus={modeStatus}
@@ -5048,16 +5060,15 @@ export function App() {
                     controls={activeThread?.threadType === 'ai' ? {
                       settings: activeThread.settingsJson ?? {},
                       running: activeStreaming,
-                      activity: threads.filter(t => t.threadType === 'ai' && (streamingThreads[t.id] || waitingThreads[t.id]))
-                        .map(t => ({ id: t.id, title: t.title, waiting: Boolean(waitingThreads[t.id]) })),
-                      open: id => navigateTo('chat', id),
                       fork: id => void handleForkMessage(id),
                       review: () => setRightTab('git'),
                       refresh: refreshThreads,
+                      agentSettings: () => { setSettingsSection('agent'); setViewMode('settings'); },
                       agyWorkspace: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.liveGuest || activeThread.settingsJson?.roomThreadFor ? undefined : typeof activeThread.settingsJson?.remoteId === 'string' ? {
+                        groupMode: activeProvider?.agyDefaultMode,
                         name: String(activeThread.settingsJson.remoteName || 'remote workspace'),
                         openTerminal: () => { setRightTab('terminal'); setRightOpen(true); },
-                      } : { name: 'this device' },
+                      } : { name: 'this device', groupMode: activeProvider?.agyDefaultMode },
                       lab: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : {
                         models: providers.filter(p => p.isActive && p.providerType !== 'orchestrator'),
                         list: () => vcoreApi.agentCheckouts(activeThread.id),

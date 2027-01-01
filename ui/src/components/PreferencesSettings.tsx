@@ -2,7 +2,6 @@ import { PerformanceSettings } from './PerformanceSettings';
 import { useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { Switch } from './ui/Switch';
-import { Combobox } from './ui/Combobox';
 import { isTauriDesktop, tauriBridge } from '../lib/tauri';
 import {
   resetPreferences,
@@ -12,7 +11,6 @@ import {
   type FollowUpBehavior,
   type SendShortcutMode,
 } from '../lib/preferences';
-import type { ExecMode, PermMode } from '../lib/ui-state';
 
 function ChipGroup<T extends string>({
   value,
@@ -229,51 +227,6 @@ export function PreferencesSettings() {
               options={[
                 { value: 'enter', label: 'Enter' },
                 { value: 'ctrl-enter', label: 'Ctrl+Enter' },
-              ]}
-            />
-          </div>
-
-          <div className="p-4 flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border-muted)' }}>
-            <div className="min-w-0">
-              <div className="font-semibold">Default execution mode</div>
-              <div style={{ color: 'var(--text-muted)' }}>
-                Mode applied when starting a new conversation.
-              </div>
-            </div>
-            <Combobox
-              size="pill"
-              align="end"
-              className="shrink-0"
-              ariaLabel="Default execution mode"
-              value={prefs.defaultExecMode}
-              onChange={(v) => patchPrefs({ defaultExecMode: v as ExecMode })}
-              options={[
-                { value: 'agent', label: 'Agent', sublabel: 'Run tools & edit files' },
-                { value: 'plan', label: 'Plan', sublabel: 'Plan before acting' },
-                { value: 'ask', label: 'Ask', sublabel: 'Chat without edits' },
-              ]}
-            />
-          </div>
-
-          <div className="p-4 flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border-muted)' }}>
-            <div className="min-w-0">
-              <div className="font-semibold">Default permission mode</div>
-              <div style={{ color: 'var(--text-muted)' }}>
-                Tool approval policy for newly created conversations.
-              </div>
-            </div>
-            <Combobox
-              size="pill"
-              align="end"
-              className="shrink-0"
-              ariaLabel="Default permission mode"
-              value={prefs.defaultPermMode}
-              onChange={(v) => patchPrefs({ defaultPermMode: v as PermMode })}
-              options={[
-                { value: 'auto', label: 'Auto (Recommended)', sublabel: 'Allow safe edits & commands; ask on destructive actions' },
-                { value: 'allow', label: 'Allow all (Turbo)', sublabel: 'Auto-approve all tools & commands without asking' },
-                { value: 'ask', label: 'Ask perms', sublabel: 'Confirm before every write or shell command' },
-                { value: 'deny-readonly', label: 'Read-only', sublabel: 'Block write & shell tools' },
               ]}
             />
           </div>
