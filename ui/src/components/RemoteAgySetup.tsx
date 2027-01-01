@@ -71,42 +71,46 @@ export function RemoteAgySetup({
   );
 }
 
-export interface RemoteMode {
+export interface AgyWorkspace {
   name: string;
-  openTerminal: () => void;
+  openTerminal?: () => void;
 }
-export function RemoteAgyMode({
-  remote,
-  local,
+
+export function AgyMode({
+  workspace,
+  settings,
   running,
   save,
 }: {
-  remote: RemoteMode;
-  local: boolean;
+  workspace: AgyWorkspace;
+  settings: Record<string, unknown>;
   running: boolean;
   save: (patch: Record<string, unknown>) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const remote = !!workspace.openTerminal;
+  const mode = settings.agyMode ?? (remote && settings.agyLocalMcp === true ? 'mcp' : 'native');
+  const options = [
+    { value: 'native', label: 'Native', sublabel: 'Run AGY on ' + workspace.name },
+    { value: 'mcp', label: 'VCORE MCP', sublabel: 'Local AGY with VCORE workspace tools' },
+    { value: 'hybrid', label: 'Hybrid', sublabel: 'Local AGY with native and MCP tools' },
+  ];
+  const selected = options.find((option) => option.value === mode) ?? options[0];
   return (
     <details className="space-y-2">
-      <summary className="cursor-pointer font-medium">
-        Antigravity · {local ? 'Local + Remote MCP' : 'Remote Native'}
-      </summary>
+      <summary className="cursor-pointer font-medium">Antigravity · {selected.label}</summary>
       <Combobox
         size="sm"
         className="w-full"
-        value={local ? 'mcp' : 'native'}
+        value={selected.value}
         disabled={busy || running}
-        options={[
-          { value: 'native', label: 'Remote Native', sublabel: 'Run AGY on ' + remote.name },
-          { value: 'mcp', label: 'Local + Remote MCP', sublabel: 'Use the local AGY account' },
-        ]}
+        options={options}
         onChange={async (value) => {
           setBusy(true);
           setError('');
           try {
-            await save({ agyLocalMcp: value === 'mcp' });
+            await save({ agyMode: value, agyLocalMcp: null });
           } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
           } finally {
@@ -115,15 +119,28 @@ export function RemoteAgyMode({
         }}
       />
       <p className="text-[var(--text-muted)]">
-        {local
-          ? 'AGY runs on this device. It uses a temporary MCP server for remote files, Git and commands. Sign in locally.'
-          : 'Install and sign in on ' + remote.name + ' under Terminal > Antigravity setup.'}
+        {selected.value === 'native'
+          ? remote
+            ? 'Install and sign in on ' + workspace.name + ' under Terminal > Antigravity setup.'
+            : 'AGY runs in the local project with its own tools and permissions.'
+          : selected.value === 'mcp'
+            ? 'Sign in locally. AGY uses VCORE tools for files, Git and commands on ' + workspace.name + '.'
+            : remote
+              ? 'Sign in locally. AGY can use native web and planning tools. Project files, Git and commands use MCP on ' +
+                workspace.name +
+                '.'
+              : 'Sign in locally. AGY can use its own tools alongside VCORE tools in the local project.'}
       </p>
-      {!local && (
+      {selected.value === 'hybrid' && (
+        <p className="text-amber-500">
+          Native actions can run outside VCORE permissions and budgets. Read-only runs use MCP mode.
+        </p>
+      )}
+      {remote && selected.value === 'native' && (
         <button
           type="button"
           className="rounded-md border border-[var(--border-muted)] px-2 py-1 hover:bg-[var(--bg-hover)]"
-          onClick={remote.openTerminal}
+          onClick={workspace.openTerminal}
         >
           Open remote terminal
         </button>

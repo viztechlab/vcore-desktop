@@ -42,7 +42,7 @@ try {
     createRoot(document.querySelector('#root')).render(
       createElement(RunControls, {
         settings: { alwaysAllowedTools: ['edit'] },
-        remoteAgy: { name: 'Fixture', openTerminal: () => window.calls.push('open-terminal') },
+        agyWorkspace: { name: 'Fixture', openTerminal: () => window.calls.push('open-terminal') },
         lab: {
           models: ['alpha', 'beta'].map((id) => ({
             id,
@@ -232,12 +232,51 @@ try {
   await activity.locator('summary').nth(1).click();
   await activity.getByText('Reviewer', { exact: true }).click();
   await activity.getByText('Verify changes').waitFor();
-  await click('Antigravity · Remote Native');
+  await click('Antigravity · Native');
   await click('Open remote terminal');
   assert.equal(await page.evaluate(() => window.calls.at(-1)), 'open-terminal');
-  await page.getByTitle('Remote Native', { exact: true }).click();
-  await click('Local + Remote MCP');
-  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { agyLocalMcp: true });
+  await page.getByTitle('Native', { exact: true }).click();
+  await click('VCORE MCP');
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { agyMode: 'mcp', agyLocalMcp: null });
+  await page.getByTitle('Native', { exact: true }).click();
+  await click('Hybrid');
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { agyMode: 'hybrid', agyLocalMcp: null });
+  await page.evaluate(async () => {
+    const { createRoot, createElement } = await import('/test-entry.js');
+    const { AgyMode } = await import('/src/components/RemoteAgySetup.tsx');
+    const el = document.createElement('div');
+    el.id = 'local-mode';
+    document.body.append(el);
+    const root = createRoot(el);
+    window.renderMode = (remote, settings, running = false) =>
+      root.render(
+        createElement(AgyMode, {
+          workspace: remote ? { name: 'Fixture', openTerminal: () => {} } : { name: 'this device' },
+          settings,
+          running,
+          save: async (patch) => window.renderMode(remote, patch),
+        }),
+      );
+    window.renderMode(true, { agyLocalMcp: true });
+  });
+  const localMode = page.locator('#local-mode');
+  await localMode.getByText('Antigravity · VCORE MCP').click();
+  await page.evaluate(() => window.renderMode(false, { agyLocalMcp: true }));
+  await localMode.getByText(/AGY runs in the local project/).waitFor();
+  assert.equal(await localMode.getByText('Open remote terminal').count(), 0);
+  for (const [current, next] of [
+    ['Native', 'Hybrid'],
+    ['Hybrid', 'VCORE MCP'],
+    ['VCORE MCP', 'Native'],
+  ]) {
+    await localMode.getByTitle(current, { exact: true }).click();
+    await page
+      .locator('body')
+      .locator('div.font-medium')
+      .filter({ hasText: new RegExp('^' + next + '$') })
+      .click();
+    await localMode.getByText('Antigravity · ' + next).waitFor();
+  }
   const commands = await page.evaluate(async () => {
     const { createRoot, createElement } = await import('/test-entry.js');
     const { RemoteAgySetup, setupCommand } = await import('/src/components/RemoteAgySetup.tsx');

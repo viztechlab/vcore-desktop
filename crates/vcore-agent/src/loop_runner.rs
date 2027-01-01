@@ -796,8 +796,11 @@ impl AgentRunner {
         .flatten()
         .and_then(|(s,)| serde_json::from_str::<Value>(&s).ok())
         .unwrap_or(Value::Null);
-        let local_mcp = thread_settings["agyLocalMcp"] == true && remote.is_some();
-        if local_mcp { agy_location=format!("Local AGY / MCP / {agy_location}"); }
+        let agy_mode = agy_mcp::mode(&thread_settings, remote.is_some());
+        if agy_mode != "native" {
+            let label = if agy_mode == "hybrid" { "Hybrid" } else { "VCORE MCP" };
+            agy_location = format!("Local AGY / {label} / {agy_location}");
+        }
         let mut always_allowed_tools: Vec<String> = thread_settings
             .get("alwaysAllowedTools")
             .and_then(|a| a.as_array())
@@ -1183,9 +1186,21 @@ impl AgentRunner {
                     let llm_client = self.llm.clone();
                     let custom_llm = self.custom_llm.clone();
                     let llm_cancel = cancel.clone();
-                    let bridge=if local_mcp && backend.provider_type=="antigravity" {
-                        Some(agy_mcp::Bridge::new(self,policy.clone(),tx.clone(),&cfg,last.is_some(),cancel.clone()))
-                    } else {None};
+                    let bridge = if agy_mode != "native" && backend.provider_type == "antigravity" {
+                        let mut bridge = agy_mcp::Bridge::new(self, policy.clone(), tx.clone(), &cfg,
+                            last.is_some() || self.recovering, cancel.clone());
+                        if remote.is_none() {
+                            bridge.local = Some(ToolContext {
+                                versions: versions.clone(), terminals: self.terminals.clone(),
+                                thread_id: cfg.thread_id.clone(), workspace_root: cfg.workspace_root.clone(),
+                                db: self.db.clone(), is_admin: cfg.is_admin, mode: cfg.mode.clone(),
+                                on_background: self.on_background.clone(), on_progress: None,
+                                on_terminal: None, image_gen: None, host_call: None,
+                            });
+                        }
+                        bridge.hybrid = agy_mode == "hybrid";
+                        Some(bridge)
+                    } else { None };
                     let agy_remote=remote.clone();
                     let agy_db=self.db.clone();
                     let agy_key=self.remote_key;
@@ -1193,8 +1208,10 @@ impl AgentRunner {
                     let llm_task = tokio::spawn(async move {
                         if req.provider_type=="antigravity" {
                             anyhow::ensure!(!unsupported_agy, "Use Antigravity in your own private local or remote workspace.");
+                            if let Some(bridge) = bridge {
+                                return bridge.run(agy_remote, req, llm_tx).await;
+                            }
                             if let Some(binding)=agy_remote{
-                                if let Some(bridge)=bridge {return bridge.run(binding,req,llm_tx).await;}
                                 return agy_activity::remote_turn(&agy_db,agy_key,binding,req,llm_tx).await;
                             }
                         }

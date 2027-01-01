@@ -253,7 +253,7 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
     if patch_obj.contains_key("verification") || patch_obj.contains_key("verificationAttempts") {
         obj.remove("verificationAttempts");
     }
-    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "modelRates", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
+    for key in ["steps", "subagentSteps", "toolBudget", "tokenBudget", "runSeconds", "verification", "taskBrief", "toolRules", "modelRates", "agyMode", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "verificationAttempts"] {
         let Some(value) = patch_obj.get(key) else { continue };
         if value.is_null() {
             obj.remove(key);
@@ -262,6 +262,7 @@ fn apply_thread_settings(settings: &mut Value, patch: &Value) {
         let valid = match key {
             "verificationAttempts" => value.as_u64().is_some_and(|n| (1..=5).contains(&n)),
             "modelRates" => vcore_agent::meter::valid_rates(value),
+            "agyMode" => matches!(value.as_str(), Some("native" | "mcp" | "hybrid")),
             "agyLocalMcp" | "isolateSubagents" | "runEvents" | "resumeInference" | "autoDiagnostics" => value.is_boolean(),
             "verification" | "taskBrief" => value.as_str().is_some_and(|s| s.chars().count() <= 4000),
             "toolRules" => value.as_array().is_some_and(|rules| rules.len() <= 64 && rules.iter().all(|r| {
@@ -1449,7 +1450,7 @@ async fn update_thread_request(
     Json(req): Json<UpdateThreadReq>,
 ) -> Result<Json<ThreadDto>, AppError> {
     if req.settings.as_ref().is_some_and(|patch| {
-        ["verification", "verificationAttempts", "revokeTool", "toolRules", "modelRates", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
+        ["verification", "verificationAttempts", "revokeTool", "toolRules", "modelRates", "agyMode", "agyLocalMcp", "isolateSubagents", "runEvents", "resumeInference", "autoDiagnostics", "taskBrief"]
             .iter().any(|key| patch.get(*key).is_some())
     }) {
         let caller = resolve_request_user(&state, &headers).await?;
@@ -5671,7 +5672,7 @@ mod tests {
                     "mode": "ask",
                     "permissionMode": "allow",
                     "assistantCode": "researcher",
-                    "steps": 4, "subagentSteps": 2, "runEvents": true, "agyLocalMcp":true, "tokenBudget": 30000,
+                    "steps": 4, "subagentSteps": 2, "runEvents": true, "agyMode":"hybrid", "agyLocalMcp":true, "tokenBudget": 30000,
                     "toolRules": [{"action":"deny", "tool":"edit", "resource":"tests/*"}],
                     "projectId": "must-not-be-accepted"
                 }
@@ -5685,6 +5686,7 @@ mod tests {
         assert_eq!(created["settingsJson"]["subagentSteps"], 2);
         assert_eq!(created["settingsJson"]["runEvents"], true);
         assert_eq!(created["settingsJson"]["agyLocalMcp"], true);
+        assert_eq!(created["settingsJson"]["agyMode"], "hybrid");
         assert_eq!(created["settingsJson"]["tokenBudget"], 30000);
         assert_eq!(created["settingsJson"]["toolRules"][0]["tool"], "edit");
         assert_eq!(created["settingsJson"]["thinking"], "high");

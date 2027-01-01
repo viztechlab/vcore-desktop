@@ -1,4 +1,4 @@
-import { RemoteAgyMode, type RemoteMode } from './RemoteAgySetup';
+import { AgyMode, type AgyWorkspace } from './RemoteAgySetup';
 import { AgentLab, money, type Lab } from './AgentLab';
 import { compareModels, reviewRun, type RunTrace as Trace } from '../lib/run-review';
 import { useRef, useState } from 'react';
@@ -21,7 +21,7 @@ export interface Controls {
   review: () => void;
   refresh: () => Promise<void>;
   running: boolean;
-  remoteAgy?: RemoteMode;
+  agyWorkspace?: AgyWorkspace;
   lab?: Lab;
   worktree?: () => Promise<void>;
   activity: { id: string; title: string; waiting: boolean }[];
@@ -39,7 +39,7 @@ export function RunControls({
   refresh,
   worktree,
   lab,
-  remoteAgy,
+  agyWorkspace,
   activity,
   open,
 }: Controls & { messages: MessageDto[] }) {
@@ -91,8 +91,8 @@ export function RunControls({
           </span>
         )}
       </div>
-      {remoteAgy && (
-        <RemoteAgyMode remote={remoteAgy} local={settings.agyLocalMcp === true} running={running} save={save} />
+      {agyWorkspace && (
+        <AgyMode workspace={agyWorkspace} settings={settings} running={running} save={save} />
       )}
       {trace?.usage?.cost && (
         <details>

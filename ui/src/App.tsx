@@ -5054,10 +5054,10 @@ export function App() {
                       fork: id => void handleForkMessage(id),
                       review: () => setRightTab('git'),
                       refresh: refreshThreads,
-                      remoteAgy: typeof activeThread.settingsJson?.remoteId === 'string' && !activeThread.settingsJson?.desktopAgent && !activeThread.settingsJson?.liveGuest ? {
+                      agyWorkspace: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.liveGuest || activeThread.settingsJson?.roomThreadFor ? undefined : typeof activeThread.settingsJson?.remoteId === 'string' ? {
                         name: String(activeThread.settingsJson.remoteName || 'remote workspace'),
                         openTerminal: () => { setRightTab('terminal'); setRightOpen(true); },
-                      } : undefined,
+                      } : { name: 'this device' },
                       lab: activeThread.settingsJson?.desktopAgent || activeThread.settingsJson?.roomThreadFor ? undefined : {
                         models: providers.filter(p => p.isActive && p.providerType !== 'orchestrator'),
                         list: () => vcoreApi.agentCheckouts(activeThread.id),

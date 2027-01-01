@@ -407,4 +407,4 @@ Desktop extends the web session-context-panel.tsx and chat-view.tsx with run set
 
 ### Desktop Antigravity setup
 
-Desktop adds per-thread Remote Native and Local + Remote MCP choices to Agent run. Its direct remote terminal offers Check status, Install AGY and Sign in. The web terminal and session context panel do not manage the desktop CLI. Keep setup commands tied to a fresh tab on the chosen host. A Windows WebSocket open event alone does not mean the remote shell is ready.
+Desktop adds per-thread Native, VCORE MCP and Hybrid choices to Agent run for private local and direct remote workspaces. Remote Hybrid keeps project tools on the remote target. Its direct remote terminal offers Check status, Install AGY and Sign in. The web terminal and session context panel do not manage the desktop CLI. Keep setup commands tied to a fresh tab on the chosen host. A Windows WebSocket open event alone does not mean the remote shell is ready.

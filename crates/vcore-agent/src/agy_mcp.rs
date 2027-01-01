@@ -11,6 +11,8 @@ use std::sync::Arc;
 use vcore_remote::workspace::{execute, relative};
 
 pub(super) struct Bridge {
+    pub(super) local: Option<ToolContext>,
+    pub(super) hybrid: bool,
     db: DbPool,
     key: Option<[u8; 32]>,
     thread: String,
@@ -23,10 +25,18 @@ pub(super) struct Bridge {
     auth: String,
     ready: Arc<tokio::sync::Notify>,
     events: Option<mpsc::WeakSender<LlmEvent>>,
-    counter: std::sync::atomic::AtomicU64,
+    counter: Arc<std::sync::atomic::AtomicU64>,
     gate: tokio::sync::Mutex<()>,
 }
-type Binding = (String, String);
+type Binding = Option<(String, String)>;
+pub(super) fn mode(settings: &Value, remote: bool) -> &'static str {
+    match settings["agyMode"].as_str() {
+        Some("hybrid") => "hybrid",
+        Some("mcp") => "mcp",
+        None if remote && settings["agyLocalMcp"] == true => "mcp",
+        _ => "native",
+    }
+}
 
 impl Bridge {
     pub fn new(
@@ -48,6 +58,8 @@ impl Bridge {
             final_step,
             cancel: cancel.child_token(),
             auth: format!("Bearer {}", uuid::Uuid::new_v4()),
+            local: None,
+            hybrid: false,
             gate: Default::default(),
             ready: Default::default(),
             events: None,
@@ -61,7 +73,13 @@ impl Bridge {
         req: LlmRequest,
         tx: mpsc::Sender<LlmEvent>,
     ) -> Result<()> {
-        ensure!(self.key.is_some(), "Remote credentials unavailable");
+        let remote = binding.is_some();
+        ensure!(remote == self.local.is_none(), "Workspace mismatch");
+        let hybrid = self.hybrid && self.writable && !self.final_step;
+        ensure!(
+            !remote || self.key.is_some(),
+            "Remote credentials unavailable"
+        );
         let _revoke = self.cancel.clone().drop_guard();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
@@ -70,19 +88,93 @@ impl Bridge {
         let auth = self.auth.clone();
         let ready = self.ready.clone();
         self.events = Some(tx.downgrade());
+        let cwd = if hybrid && !remote {
+            self.local.as_ref().unwrap().workspace_root.clone()
+        } else {
+            dir.path().to_owned()
+        };
+        let state = Arc::new((self, binding));
         let app = Router::new()
             .route("/mcp", post(handle))
-            .with_state(Arc::new((self, binding)));
+            .with_state(state.clone());
         let serve = async move {
             axum::serve(listener, app).await?;
-            Err(anyhow!("Remote MCP listener stopped"))
+            Err(anyhow!("Workspace MCP listener stopped"))
         };
+        let counter = state.0.counter.clone();
+        let confirm = move |tool: Value| {
+            let state = state.clone();
+            async move {
+                let (bridge, binding) = &*state;
+                let _guard = bridge.gate.lock().await;
+                if !hybrid || bridge.cancel.is_cancelled() || bridge.policy.end(0, false).is_some()
+                {
+                    return false;
+                }
+                bridge
+                    .confirm("native AGY tool", &tool, "this device, outside MCP")
+                    .await
+                    .is_ok()
+                    && bridge.check_binding(binding).await.is_ok()
+                    && !bridge.cancel.is_cancelled()
+                    && bridge.policy.end(0, false).is_none()
+                    && bridge.policy.reserve(1)
+            }
+        };
+        let session = vcore_llm::antigravity::stream_workspace_mcp(
+            req, tx, &cwd, url, auth, ready, remote, hybrid, counter, confirm,
+        );
         tokio::select! {
             result=serve=>result,
-            result=vcore_llm::antigravity::stream_workspace_mcp(req,tx,dir.path(),url,auth,ready)=>result,
+            result=session=>result,
         }
     }
 
+    async fn confirm(&self, name: &str, args: &Value, scope: &str) -> Result<()> {
+        let questions = normalize_questions(
+            &json!({"questions":[{"header":"Antigravity permission",
+                "question":format!("Allow {name} ({scope})?\n{}",args.to_string().chars().take(4000).collect::<String>()),
+                "options":["Allow once","Deny"],"custom":false}]}),
+        );
+        let (id, answer) = self.questions.register(&self.thread, questions.clone());
+        let _ = self
+            .tx
+            .send(AgentEvent::Question {
+                thread_id: self.thread.clone(),
+                question_id: id.clone(),
+                questions,
+            })
+            .await;
+        let response =
+            tokio::select! {result=answer=>result.ok().flatten(),_=self.cancel.cancelled()=>None};
+        self.questions.dismiss(&id);
+        let _ = self
+            .tx
+            .send(AgentEvent::QuestionResolved {
+                thread_id: self.thread.clone(),
+                question_id: id,
+            })
+            .await;
+        ensure!(
+            response
+                .and_then(|v| v.into_iter().next())
+                .and_then(|v| v.into_iter().next())
+                .as_deref()
+                == Some("Allow once"),
+            "Action declined"
+        );
+        Ok(())
+    }
+    async fn check_binding(&self, binding: &Binding) -> Result<()> {
+        ensure!(
+            vcore_remote::workspace::binding(&self.db, &self.thread)
+                .await?
+                .as_ref()
+                == binding.as_ref(),
+            "Workspace changed"
+        );
+        Ok(())
+    }
     fn tools(&self) -> Vec<Value> {
         if self.final_step {
             return vec![];
@@ -143,8 +235,16 @@ impl Bridge {
             if (write && !self.writable) || self.policy.forbidden.contains(name) {
                 continue;
             }
+            let desc = if self.local.is_some() {
+                desc.replace("remote", "local")
+            } else {
+                desc.to_owned()
+            };
             let mut properties = json!({});
             for k in fields {
+                if self.local.is_some() && name == "git_diff" && k == "path" {
+                    continue;
+                }
                 properties[k] = if matches!(k, "offset" | "limit") {
                     json!({"type":"integer","minimum":1})
                 } else {
@@ -165,7 +265,7 @@ impl Bridge {
             .tools()
             .into_iter()
             .find(|t| t["name"] == name)
-            .context("Unavailable remote tool")?;
+            .context("Unavailable workspace tool")?;
         let mut args = params
             .get("arguments")
             .cloned()
@@ -187,54 +287,41 @@ impl Bridge {
         );
         ensure!(self.policy.end(0, false).is_none(), "Run limit reached");
         if perm == PermissionDecision::Ask {
-            let questions = normalize_questions(
-                &json!({"questions":[{"header":"Remote MCP permission",
-                "question":format!("Allow {name} in the remote workspace?\n{}",args.to_string().chars().take(4000).collect::<String>()),
-                "options":["Allow once","Deny"],"custom":false}]}),
-            );
-            let (id, answer) = self.questions.register(&self.thread, questions.clone());
-            let _ = self
-                .tx
-                .send(AgentEvent::Question {
-                    thread_id: self.thread.clone(),
-                    question_id: id.clone(),
-                    questions,
-                })
-                .await;
-            let response = tokio::select! {result=answer=>result.ok().flatten(),_=self.cancel.cancelled()=>None};
-            self.questions.dismiss(&id);
-            let _ = self
-                .tx
-                .send(AgentEvent::QuestionResolved {
-                    thread_id: self.thread.clone(),
-                    question_id: id,
-                })
-                .await;
-            ensure!(
-                response
-                    .and_then(|v| v.into_iter().next())
-                    .and_then(|v| v.into_iter().next())
-                    .as_deref()
-                    == Some("Allow once"),
-                "Remote action declined"
-            );
+            self.confirm(
+                name,
+                &args,
+                if binding.is_some() {
+                    "remote workspace"
+                } else {
+                    "local workspace"
+                },
+            )
+            .await?;
         }
-        ensure!(
-            vcore_remote::workspace::binding(&self.db, &self.thread)
-                .await?
-                .as_ref()
-                == Some(binding),
-            "Remote folder changed"
-        );
+        self.check_binding(binding).await?;
         ensure!(
             !self.cancel.is_cancelled()
                 && self.policy.end(0, false).is_none()
                 && self.policy.reserve(1),
             "Run stopped or limit reached"
         );
+        if let Some(ctx) = &self.local {
+            ensure!(binding.is_none(), "Workspace mismatch");
+            for field in ["path", "cwd"] {
+                if let Some(path) = args[field].as_str() {
+                    vcore_core::path_guard::resolve_contained_path(&ctx.workspace_root, path)?;
+                }
+            }
+            let registry = BuiltinRegistry::new();
+            return tokio::select! {
+            _=self.cancel.cancelled()=>Err(anyhow!("MCP turn cancelled")),
+            result=registry.execute(name,args,ctx)=>result,
+            };
+        }
+        let binding = binding.as_ref().context("Missing remote workspace")?;
         let key = self.key.context("Missing workspace key")?;
         tokio::select! {
-            _=self.cancel.cancelled()=>Err(anyhow!("Remote MCP turn cancelled")),
+            _=self.cancel.cancelled()=>Err(anyhow!("MCP turn cancelled")),
             result=execute(&self.db,&key,binding,name,&args)=>result,
         }
     }
@@ -307,6 +394,10 @@ async fn handle(
                 Ok(v) => (false, v.to_string()),
                 Err(e) => (true, e.to_string()),
             };
+            step["tool_info"]["diff"] = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v.get("diff").cloned())
+                .unwrap_or_default();
             let preview = if text.len() > 128000 {
                 format!(
                     "{}\n[Truncated]",
@@ -352,6 +443,8 @@ mod tests {
             ready: Default::default(),
             events: None,
             counter: Default::default(),
+            local: None,
+            hybrid: false,
             gate: Default::default(),
         }
     }
@@ -359,7 +452,7 @@ mod tests {
     #[tokio::test]
     async fn mcp_checks_token_binding_schema_and_permissions() {
         let mut bridge = fixture().await;
-        let binding = ("remote".into(), "D:/project".into());
+        let binding = Some(("remote".into(), "D:/project".into()));
         let list = json!({"id":1,"method":"tools/list"});
         let response = handle(
             State(Arc::new((fixture().await, binding.clone()))),
@@ -417,7 +510,7 @@ mod tests {
         bridge.tx = tx;
         bridge.writable = true;
         bridge.policy.mode = "ask".into();
-        let binding = ("remote".to_owned(), "D:/project".to_owned());
+        let binding = Some(("remote".to_owned(), "D:/project".to_owned()));
         let params = json!({"name":"write_file","arguments":{"path":"demo.txt","content":"demo"}});
         for (choice, expected) in [("Deny", "declined"), ("Allow once", "changed")] {
             let answer = async {
@@ -463,13 +556,84 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let result = bridge
             .call(
-                &(ws.id, "D:/repo".into()),
+                &Some((ws.id, "D:/repo".into())),
                 &json!({"name":"read_file","arguments":{"path":"test.txt"}}),
             )
             .await
             .unwrap();
         assert_eq!(result["content"], "from remote");
         server.abort();
+    }
+
+    #[test]
+    fn mode_defaults_and_migration() {
+        for remote in [true, false] {
+            assert_eq!(mode(&json!({}), remote), "native");
+            for choice in ["native", "mcp", "hybrid"] {
+                assert_eq!(
+                    mode(&json!({"agyMode":choice,"agyLocalMcp":true}), remote),
+                    choice
+                );
+            }
+            assert_eq!(
+                mode(&json!({"agyLocalMcp":true}), remote),
+                if remote { "mcp" } else { "native" }
+            );
+        }
+    }
+
+    async fn local_fixture(root: &std::path::Path) -> Bridge {
+        let mut bridge = fixture().await;
+        bridge.key = None;
+        bridge.writable = true;
+        bridge.policy.mode = "allow".into();
+        bridge.local = Some(ToolContext {
+            versions: Some(Default::default()),
+            terminals: Default::default(),
+            thread_id: bridge.thread.clone(),
+            workspace_root: root.to_owned(),
+            db: bridge.db.clone(),
+            is_admin: true,
+            mode: "agent".into(),
+            on_background: None,
+            on_progress: None,
+            on_terminal: None,
+            image_gen: None,
+            host_call: None,
+        });
+        bridge
+    }
+
+    #[tokio::test]
+    async fn local_mcp_uses_workspace_and_checks_versions() {
+        let root = tempfile::tempdir().unwrap();
+        let bridge = local_fixture(root.path()).await;
+        assert_eq!(bridge.tools().len(), 8);
+        let write = json!({"name":"write_file","arguments":{"path":"demo.txt","content":"first"}});
+        bridge.call(&None, &write).await.unwrap();
+        let read = bridge
+            .call(
+                &None,
+                &json!({"name":"read_file","arguments":{"path":"demo.txt"}}),
+            )
+            .await
+            .unwrap();
+        assert!(read["content"].as_str().unwrap().contains("first"));
+        let edit = json!({"name":"edit","arguments":{"path":"demo.txt","target":"first","replacement":"second"}});
+        let result = bridge.call(&None, &edit).await.unwrap();
+        assert!(result["diff"].is_string());
+        let path = root.path().join("demo.txt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        std::fs::write(&path, "external").unwrap();
+        assert!(bridge.call(&None, &write).await.is_err());
+        assert!(bridge
+            .call(
+                &None,
+                &json!({"name":"read_file","arguments":{"path":"../other.txt"}})
+            )
+            .await
+            .is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
     }
 
     #[tokio::test]
@@ -484,8 +648,14 @@ mod tests {
             "modelId":"gemini-helium-low","apiKey":"","messages":[],"systemPrompt":"","tools":[]}),
         )
         .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        for hybrid in [false, true] {
+            let mut local = local_fixture(root.path()).await;
+            local.hybrid = hybrid;
+            local.run(None, req.clone(), tx.clone()).await.unwrap();
+        }
         bridge
-            .run(("fixture".into(), "D:/repo".into()), req, tx)
+            .run(Some(("fixture".into(), "D:/repo".into())), req, tx)
             .await
             .unwrap();
     }
