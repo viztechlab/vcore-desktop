@@ -1210,7 +1210,16 @@ export const vcoreApi = {
     req<ThreadDto>('/api/ai-cowork/threads', { method: 'POST', body: JSON.stringify(payload) }),
   closeDirectThread: (id: string) =>
     req<{ ok: boolean; threadId: string }>(`/api/ai-cowork/threads/${id}/close`, { method: 'POST' }),
-  postMessage: (threadId: string, payload: { content: string; senderName?: string; replyToId?: string }) =>
+  postMessage: (
+    threadId: string,
+    payload: {
+      content: string;
+      senderName?: string;
+      replyToId?: string;
+      senderType?: 'user' | 'assistant';
+      metadataJson?: Record<string, unknown>;
+    },
+  ) =>
     req<MessageDto>(`/api/ai-cowork/threads/${threadId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
   editMessage: (threadId: string, messageId: string, content: string) =>
     req<MessageDto>(`/api/ai-cowork/threads/${threadId}/messages/${messageId}`, {

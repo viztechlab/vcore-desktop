@@ -3595,6 +3595,56 @@ export function App() {
                 const key = activeThreadId || '_global';
                 setSideQuestionByThread((prev) => ({ ...prev, [key]: null }));
               }}
+              onContinueSideQuestionAsNewChat={async () => {
+                const key = activeThreadId || '_global';
+                const sq = sideQuestionByThread[key];
+                if (!sq || sq.loading || !sq.answer) return;
+                const cleanTitle = sq.question.replace(/\s+/g, ' ').trim().slice(0, 64) || 'New Conversation';
+                const assistant = assistants.find((a) => a.code === selectedAssistant);
+                const settings: Record<string, string | null> = {
+                  mode: execMode,
+                  permissionMode: permMode,
+                };
+                if (activeProvider?.id) settings.providerId = activeProvider.id;
+                const wsPath = typeof activeThread?.settingsJson?.workspacePath === 'string'
+                  ? activeThread.settingsJson.workspacePath
+                  : undefined;
+                const projId = typeof activeThread?.settingsJson?.projectId === 'string'
+                  ? activeThread.settingsJson.projectId
+                  : undefined;
+                if (wsPath) settings.workspacePath = wsPath;
+                if (projId) settings.projectId = projId;
+                try {
+                  const created = await vcoreApi.createThread({
+                    title: cleanTitle,
+                    threadType: 'ai',
+                    assistantCode: selectedAssistant || undefined,
+                    projectId: projId,
+                    settings,
+                  });
+                  const userMsg = await vcoreApi.postMessage(created.id, {
+                    content: sq.question,
+                    senderType: 'user',
+                    metadataJson: { fromBtw: true },
+                  });
+                  const assistantMsg = await vcoreApi.postMessage(created.id, {
+                    content: sq.answer,
+                    senderType: 'assistant',
+                    senderName: assistant?.name || 'Assistant',
+                    metadataJson: {
+                      fromBtw: true,
+                      ...(sq.model ? { model: sq.model } : {}),
+                    },
+                  });
+                  setSideQuestionByThread((prev) => ({ ...prev, [key]: null }));
+                  setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+                  setMessages([userMsg, assistantMsg]);
+                  navigateTo('chat', created.id);
+                  toast.success('Continued /btw in a new conversation.');
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Failed to continue in a new conversation.');
+                }
+              }}
               activeGoal={activeGoal}
               onStopGoal={() => {
                 void handleSend('/goal stop', undefined, { bypassQueue: true });

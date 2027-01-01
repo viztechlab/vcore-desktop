@@ -318,6 +318,7 @@ interface Props {
   onRemoveQueued?: (index: number) => void;
   sideQuestion?: SideQuestionState | null;
   onDismissSideQuestion?: () => void;
+  onContinueSideQuestionAsNewChat?: () => Promise<void> | void;
   activeGoal?: ActiveGoalState | null;
   onStopGoal?: () => void;
   pendingQuestion: PendingQuestionPayload | null;
@@ -3548,6 +3549,32 @@ export function ChatStage(props: Props) {
                 </span>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {props.sideQuestion.answer && props.onContinueSideQuestionAsNewChat && (
+                  <button
+                    type="button"
+                    title="Continue as a New Conversation"
+                    aria-label="Continue as a New Conversation"
+                    onClick={() => void props.onContinueSideQuestionAsNewChat?.()}
+                    className="p-1 rounded hover:bg-[var(--bg-hover)] transition-colors"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      <path d="M12 14V8" />
+                      <path d="M9.5 10.5 12 8l2.5 2.5" />
+                    </svg>
+                  </button>
+                )}
                 {props.sideQuestion.answer && (
                   <button
                     type="button"
@@ -3567,7 +3594,7 @@ export function ChatStage(props: Props) {
                   className="p-1 rounded hover:bg-[var(--bg-hover)] transition-colors"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <X size={13} />
+                  <Trash2 size={12} />
                 </button>
               </div>
             </div>

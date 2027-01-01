@@ -341,6 +341,8 @@ struct PostMessageReq {
     content: String,
     sender_name: Option<String>,
     reply_to_id: Option<String>,
+    sender_type: Option<String>,
+    metadata_json: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1844,12 +1846,21 @@ async fn post_message(
             .fetch_optional(state.db.pool())
             .await?;
     let is_direct = thread_type.as_deref() == Some("direct");
-    let sender_id = if is_direct {
-        caller.as_ref().map(|u| u.id.clone())
+    let effective_sender_type = match req.sender_type.as_deref() {
+        Some("assistant") if !is_direct => "assistant",
+        _ => "user",
+    };
+    let sender_id = if effective_sender_type == "assistant" {
+        None
     } else {
         caller.as_ref().map(|u| u.id.clone())
     };
-    let sender_name = if channels::is_team(&state, &thread_id).await? {
+    let sender_name = if effective_sender_type == "assistant" {
+        req.sender_name
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Assistant".into())
+    } else if channels::is_team(&state, &thread_id).await? {
         channels::display_name(&state).await?
     } else if let Some(ref u) = caller {
         if is_direct {
@@ -1873,6 +1884,10 @@ async fn post_message(
     } else {
         req.sender_name.unwrap_or_else(|| "User".into())
     };
+    let metadata_str = req
+        .metadata_json
+        .as_ref()
+        .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "{}".into()));
     let reply_to_id = req
         .reply_to_id
         .as_deref()
@@ -1896,15 +1911,17 @@ async fn post_message(
 
     sqlx::query(
         r#"
-        INSERT INTO cowork_messages (id, thread_id, sender_type, sender_id, sender_name, content, reply_to_id, status, created_at)
-        VALUES (?, ?, 'user', ?, ?, ?, ?, 'sent', ?)
+        INSERT INTO cowork_messages (id, thread_id, sender_type, sender_id, sender_name, content, metadata_json, reply_to_id, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?)
         "#,
     )
     .bind(&id)
     .bind(&thread_id)
+    .bind(effective_sender_type)
     .bind(&sender_id)
     .bind(&sender_name)
     .bind(&req.content)
+    .bind(&metadata_str)
     .bind(&reply_to_id)
     .bind(&now)
     .execute(state.db.pool())
@@ -1930,13 +1947,13 @@ async fn post_message(
     let dto = MessageDto {
         id,
         thread_id: thread_id.clone(),
-        sender_type: "user".into(),
+        sender_type: effective_sender_type.into(),
         sender_id,
         sender_name,
         content: req.content,
         content_type: "text".into(),
         status: "sent".into(),
-        metadata_json: None,
+        metadata_json: req.metadata_json,
         tool_calls_json: None,
         usage_json: None,
         reply_to_id,
@@ -2001,6 +2018,8 @@ async fn run_agent(
                     content: prompt.clone(),
                     sender_name: Some("User".into()),
                     reply_to_id: req.reply_to_id.clone(),
+                    sender_type: None,
+                    metadata_json: None,
                 }),
             )
             .await?;
