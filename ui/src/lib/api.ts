@@ -112,6 +112,7 @@ export interface MessageDto {
     args?: unknown;
     status?: string;
     result?: unknown;
+    detailRef?: ToolDetail;
     resultPreview?: string;
     resultChars?: number;
     durationMs?: number;
@@ -1162,7 +1163,17 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
 import {TranscriptCache} from './transcript-cache';
 const transcriptCache=new TranscriptCache();
 const transcriptIdentity=()=>JSON.stringify([getApiBase(),localStorage.getItem('vcore.accessToken'),localStorage.getItem('vcore.pairToken')]);
+export type HistoryAnchor = { index:number; question:string; answer:string; messageId:string; createdAt:string };
+export type HistorySlice = { rows: MessageDto[]; next:string|null; previous:string|null };
+export type ToolDetail = { thread:string; message:string; ordinal:number; id:string };
+function historyRequest<T>(thread:string, body:object) {
+  return req<T>('/api/ai-cowork/threads/'+encodeURIComponent(thread)+'/history', {method:'POST', body:JSON.stringify(body)});
+}
 export const vcoreApi = {
+  anchors: (thread:string,query='') => historyRequest<HistoryAnchor[]>(thread,{query}),
+  historySlice: (thread:string,target:string) => historyRequest<HistorySlice>(thread,{target}),
+  toolDetail: ({thread,message,ordinal,id}:ToolDetail) =>
+    historyRequest<{result:unknown}>(thread,{target:message,ordinal,id}),
   health: () => req<{ ok: boolean; service: string; version: string; mode: AppMode }>('/health'),
   getMode: () => req<ModeStatus>('/api/mode'),
   setMode: (payload: { mode: AppMode; port?: number; joinUrl?: string; mdnsEnabled?: boolean }) =>
@@ -1273,12 +1284,12 @@ export const vcoreApi = {
 
     const account=transcriptIdentity();
     try{
-      return await transcriptCache.load(account,threadId,async (known,limit)=>{
+      return await transcriptCache.load(account,window ? "preview:"+threadId : threadId,async (known,limit)=>{
         if(transcriptIdentity()!==account)throw new Error('Account changed');
-        const page=await req<{order:[string,number][];rows:MessageDto[];more:boolean;older?:boolean}>(root+'/message-sync',{method:'POST',body:JSON.stringify({known,limit,window})});
+        const page=await req<{order:[string,number][];rows:MessageDto[];more:boolean;older?:boolean}>(root+'/message-sync',{method:'POST',body:JSON.stringify({known,limit,window,min_turns:window ? 10 : 0,lazy_tools:!!window})});
         if (!page.more) onOlder?.(!!page.older);
         return page;
-      },preview);
+      },window ? undefined : preview);
     }catch(e){
       if(transcriptIdentity()!==account)throw e;
       const rows=await req<MessageDto[]>(root+'/messages');

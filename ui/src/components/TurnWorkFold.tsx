@@ -165,6 +165,7 @@ function toolsOfMessage(m: MessageDto, liveTools?: Record<string, UiToolCall[]>)
     args: tc.args ?? tc.arguments,
     status: tc.status ?? 'ok',
     result: tc.result,
+    detailRef: tc.detailRef,
     resultPreview: tc.resultPreview,
     resultChars: tc.resultChars,
     durationMs: tc.durationMs,

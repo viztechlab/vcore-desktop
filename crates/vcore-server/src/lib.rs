@@ -35,6 +35,7 @@ mod explorer;
 pub mod git_routes;
 pub mod git_credentials;
 pub mod message_routes;
+mod history;
 pub mod office_routes;
 pub mod project_routes;
 pub mod remote_routes;
@@ -515,6 +516,7 @@ pub fn build_http_routes(state: AppState) -> Router {
         .route("/api/ai-cowork/message-search", post(message_search))
         .route("/api/ai-cowork/storage-report", get(asset_files::report))
         .route("/api/ai-cowork/threads/:id/message-sync", post(sync_messages))
+        .route("/api/ai-cowork/threads/:id/history", post(history::read))
         .route("/api/ai-cowork/threads/:id/messages", get(list_messages).post(post_message))
         .route("/api/ai-cowork/threads/:id/btw", post(ask_side_question))
         .route("/api/ai-cowork/threads/:id/agent/run", post(run_agent))
@@ -1787,6 +1789,10 @@ struct MessageSync {
     #[serde(default)]
     known: std::collections::HashSet<i64>,
     window: Option<u32>,
+    #[serde(default)]
+    min_turns: u8,
+    #[serde(default)]
+    lazy_tools: bool,
     limit: Option<usize>,
 }
 
@@ -1807,25 +1813,19 @@ async fn sync_messages(
     let viewer = resolve_request_user(&state, &headers).await?.id;
     let mut db = state.db.pool().begin().await?;
     let window = request.window.map(|n| i64::from(n.max(1)));
-    let mut order: Vec<(String,i64)> = sqlx::query_as(
-        "SELECT m.id, r.revision FROM cowork_messages m
-         JOIN cowork_message_revisions r ON m.id=r.message
-         LEFT JOIN cowork_message_hidden h ON h.message_id=m.id AND h.user_id=?
-         WHERE m.thread_id=? AND h.message_id IS NULL
-           AND (m.deleted_at IS NULL OR m.deleted_at NOT LIKE 'undo:%')
-         ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?"
-    ).bind(&viewer).bind(&thread_id).bind(window.map_or(-1, |n| n+1)).fetch_all(&mut *db).await?;
-    let older = window.is_some_and(|n| order.len() > n as usize);
-    if older { order.pop(); }
+    // Stream in index order, stopping after one lookahead row. A tool-heavy
+    // turn can span many assistant steps without another user prompt.
+    let (mut order, older) = history::window(&mut db, &viewer, &thread_id, window, request.min_turns).await?;
     order.reverse();
     let mut missing = order.iter().rev().filter(|(_,v)| !request.known.contains(v));
     let ids:Vec<_> = missing.by_ref().take(request.limit.unwrap_or(200).clamp(1,500))
         .map(|(id,_)|id).collect();
     let more = missing.next().is_some();
-    let rows = if ids.is_empty() { vec![] } else {
+    let mut rows = if ids.is_empty() { vec![] } else {
         message_rows(&mut db, &viewer, &thread_id, Some(json!(ids).to_string())).await?
     };
     db.commit().await?;
+    if request.lazy_tools { history::summarize(&mut rows); }
     // Intermediate pages only carry their own revision pairs. The last page
     // reconciles visibility, removals and ordering against the same snapshot.
     let manifest = if more {

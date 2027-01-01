@@ -57,6 +57,8 @@ function deriveGroupTitle(items: MessageAnchorItem[], fallback: string): string 
 
 interface Props {
   messages: MessageDto[];
+  index?: import('../../lib/api').HistoryAnchor[];
+  browsing?: boolean;
   containerWidth: number;
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   onJump: (messageId: string) => void;
@@ -119,23 +121,27 @@ type HoverTarget =
 
 export function MessageAnchorRail({
   messages,
+  index,
+  browsing,
   containerWidth,
   scrollContainerRef,
   onJump,
   onOpenSearch,
 }: Props) {
-  const anchors = useMemo(() => buildMessageAnchors(messages), [messages]);
+  const anchors = useMemo(() => index ?? buildMessageAnchors(messages), [index, messages]);
   const timeById = useMemo(() => {
     const map = new Map<string, string>();
+    for (const a of index ?? []) map.set(a.messageId, a.createdAt);
     for (const m of messages) {
       if (m.id && m.createdAt) map.set(m.id, m.createdAt);
     }
     return map;
-  }, [messages]);
+  }, [messages, index]);
   const [windowStart, setWindowStart] = useState(0);
   const [activeIdx, setActiveIdx] = useState<number>(-1);
   const [hover, setHover] = useState<HoverTarget>(null);
   const clearTimerRef = useRef<number | null>(null);
+  const jumpLockUntilRef = useRef<number>(0);
 
   const total = anchors.length;
 
@@ -156,22 +162,31 @@ export function MessageAnchorRail({
     let raf = 0;
     const computeActive = () => {
       raf = 0;
+      if (Date.now() < jumpLockUntilRef.current) return;
       const rect = container.getBoundingClientRect();
       const distBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-      if (distBottom <= 24) {
+      if (!browsing && distBottom <= 24) {
         setActiveIdx(total - 1);
         return;
       }
-      const threshold = rect.top + Math.min(180, rect.height * 0.35);
+      const threshold = rect.top + 64;
       const nodes = new Map<string, HTMLElement>();
       for (const el of container.querySelectorAll<HTMLElement>('[data-message-id]')) {
         const id = el.getAttribute('data-message-id');
         if (id) nodes.set(id, el);
       }
-      let current = 0;
+      if (!browsing && container.scrollTop <= 16) {
+        const firstMounted = anchors.findIndex((a) => nodes.has(a.messageId));
+        if (firstMounted >= 0) {
+          setActiveIdx(firstMounted);
+          return;
+        }
+      }
+      let current = -1;
       for (let i = 0; i < anchors.length; i++) {
         const el = nodes.get(anchors[i].messageId);
         if (!el) continue;
+        if (current < 0) current = i;
         if (el.getBoundingClientRect().top <= threshold) {
           current = i;
         } else {
@@ -191,7 +206,7 @@ export function MessageAnchorRail({
       window.removeEventListener('resize', schedule);
       if (raf) window.cancelAnimationFrame(raf);
     };
-  }, [anchors, total, scrollContainerRef]);
+  }, [anchors, total, scrollContainerRef, browsing, messages]);
 
   // Keep the active turn inside the visible dot window.
   const windowKey = `${total}|${activeIdx}`;
@@ -251,6 +266,22 @@ export function MessageAnchorRail({
     ? Math.min(360, 78 + Math.min(260, hoveredGroup.items.length * 26))
     : 320;
 
+  const expandGroup = (group: RailGroup, targetIdx: number) => {
+    const maxStart = Math.max(0, total - MAX_VISIBLE_DOTS);
+    // Shift the dot window so the clicked group expands into individual dots
+    // instead of shifting by just 1 item and staying collapsed.
+    const rawStart = Math.max(0, Math.min(maxStart, group.startIdx));
+    const nextStart =
+      targetIdx >= rawStart + MAX_VISIBLE_DOTS
+        ? Math.min(maxStart, targetIdx - MAX_VISIBLE_DOTS + 1)
+        : rawStart;
+    jumpLockUntilRef.current = Date.now() + 700;
+    setWindowStart(nextStart);
+    setActiveIdx(targetIdx);
+    const target = anchors[targetIdx] ?? group.items[0];
+    if (target) onJump(target.messageId);
+  };
+
   const renderGroupPill = (group: RailGroup) => {
     const isHovered = hover?.kind === 'group' && hover.groupId === group.id;
     const height = Math.min(20, Math.max(10, 8 + Math.round(group.items.length / 3)));
@@ -265,8 +296,9 @@ export function MessageAnchorRail({
           setHover({ kind: 'group', groupId: group.id, anchorY: r.top + r.height / 2, anchorX: r.right });
         }}
         onClick={() => {
-          const maxStart = Math.max(0, total - MAX_VISIBLE_DOTS);
-          setWindowStart(Math.min(maxStart, group.startIdx));
+          cancelClear();
+          setHover(null);
+          expandGroup(group, group.startIdx);
         }}
         className="rounded-full transition-all cursor-pointer"
         style={{
@@ -321,6 +353,7 @@ export function MessageAnchorRail({
                 setHover({ kind: 'item', idx: globalIdx, anchorY: r.top + r.height / 2, anchorX: r.right });
               }}
               onClick={() => {
+                jumpLockUntilRef.current = Date.now() + 700;
                 setActiveIdx(globalIdx);
                 onJump(item.messageId);
                 setHover(null);
@@ -384,9 +417,9 @@ export function MessageAnchorRail({
                   key={item.messageId}
                   type="button"
                   onClick={() => {
-                    setActiveIdx(globalIdx);
-                    onJump(item.messageId);
+                    cancelClear();
                     setHover(null);
+                    expandGroup(hoveredGroup, globalIdx);
                   }}
                   className="w-full flex items-center gap-2.5 px-1.5 py-1 rounded-md text-left hover:bg-[var(--bg-hover)] transition-colors"
                   style={

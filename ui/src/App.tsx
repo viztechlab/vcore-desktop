@@ -236,14 +236,13 @@ export function App() {
   const historyWindows = useRef(new Map<string, number>());
   const [olderThread, setOlderThread] = useState<string | null>(null);
   const listChatMessages = useCallback(async (id: string, preview?: (rows: MessageDto[]) => void) => {
-    const size = historyWindows.current.get(id) ?? 20;
+    const size = historyWindows.current.get(id) ?? 100;
     let older = false;
     const rows = await vcoreApi.listMessages(id, preview, size || undefined, value => { older = value; });
     if (older) {
       const loaded = new Set(rows.map(row => row.id));
-      // A quote or the start of a long running turn can be outside this window.
-      if (rows.some(row => row.replyToId && !loaded.has(row.replyToId)) ||
-          !rows.some(row => row.senderType === 'user')) {
+      // A quote can be outside the requested window.
+      if (rows.some(row => row.replyToId && !loaded.has(row.replyToId))) {
         historyWindows.current.set(id, 0);
         const all = await vcoreApi.listMessages(id);
         if (threadRef.current === id) setOlderThread(null);
@@ -3562,8 +3561,8 @@ export function App() {
   async function expandHistory(all: boolean) {
     const id = activeThreadId;
     if (!id) return;
-    const size = historyWindows.current.get(id) ?? 20;
-    historyWindows.current.set(id, all || !size ? 0 : size + 100);
+    const size = historyWindows.current.get(id) ?? 100;
+    historyWindows.current.set(id, all || !size ? 0 : Math.max(size, messages.length) + 100);
     const started = Date.now();
     const rows = await listChatMessages(id);
     if (threadRef.current === id) setMessages(prev => mergeFetchedMessages(prev, rows, id, started));
@@ -3571,7 +3570,7 @@ export function App() {
 
   function renderChatStage(compact: boolean) {
     return (
-            <ChatStage loadHistory={activeThreadId && olderThread === activeThreadId ? expandHistory : undefined} compact={compact} teamChannel={activeIsTeam}
+            <ChatStage indexedHistory={!activeIsTeam || teamSlot === TEAM_AGG_SLOT} loadHistory={activeThreadId && olderThread === activeThreadId ? expandHistory : undefined} compact={compact} teamChannel={activeIsTeam}
               isDirect={activeIsDirect}
               isSpace={activeIsSpace}
               peerUser={activeDirectPeer}

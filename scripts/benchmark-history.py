@@ -59,6 +59,8 @@ def benchmark(root, opencode):
                     for i in range(count):
                         mid = f"msg_{count:010d}{i:016d}"
                         value = f"{i} " + "x" * 500
+                        if os.getenv("VCORE_HISTORY_SMOKE") and i == 50:
+                            value += " needleinside"
                         if opencode:
                             data = dict(id=mid, time=dict(created=i), type="user", text=value)
                             con.execute("INSERT INTO session_message VALUES(?,?,?,?,?,?,?)",
@@ -76,6 +78,30 @@ def benchmark(root, opencode):
                                check=True, env=dict(os.environ, BENCH_PASSWORD=password if opencode else ""))
                 continue
             if os.getenv("VCORE_HISTORY_SMOKE"):
+                def post(op, data):
+                    with urlopen(Request(base + "/api/ai-cowork/threads/heavy/" + op,
+                                         json.dumps(data).encode(), {"Content-Type": "application/json"})) as response:
+                        return json.load(response)
+
+                con = sqlite3.connect(db)
+                with con:
+                    con.execute("INSERT INTO cowork_threads(id,title,owner_id,created_at,updated_at) SELECT 'heavy','Heavy',id,'now','now' FROM users LIMIT 1")
+                    output = "line" * 3000
+                    for step in range(240):
+                        role = "assistant" if step % 20 else "user"
+                        tools = json.dumps([dict(id="tc", name="read", result={"content": output})]) if role == "assistant" else None
+                        con.execute("""INSERT INTO cowork_messages
+                          (id,thread_id,sender_type,sender_name,content,created_at,tool_calls_json)
+                          VALUES(?,'heavy',?,'test',?,?,?)""", (str(step), role, str(step), f"{step:08d}", tools))
+                con.close()
+                heavy = post("message-sync", dict(window=100, min_turns=10, lazy_tools=True, limit=500))
+                assert len(heavy["rows"]) == 200 and heavy["older"]
+                tool = heavy["rows"][-1]["toolCallsJson"][0]
+                assert len(tool["result"]["content"]) < 500
+                detail = post("history", dict(target="239", ordinal=0, id="tc"))
+                assert detail["result"]["content"] == output
+                assert len(post("history", {})) == 12
+                print("Heavy turn window and tool detail passed")
                 subprocess.run(["node", "ui/scripts/history-window.test.mjs", base, sid], check=True)
                 continue
             subprocess.run(["node", "ui/scripts/benchmark-history.mjs", base, sid, str(count)],

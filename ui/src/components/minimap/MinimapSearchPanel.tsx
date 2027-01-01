@@ -2,7 +2,7 @@ import { reversedCopy } from '../../lib/array-order';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
-import type { MessageDto } from '../../lib/api';
+import { vcoreApi, type HistoryAnchor, type MessageDto } from '../../lib/api';
 import { matchesShortcut, readShortcuts } from '../../lib/shortcuts';
 import {
   buildTurnPreview,
@@ -20,9 +20,13 @@ import {
   type TurnPreviewItem,
 } from './minimapUtils';
 
+function asTurn(item: HistoryAnchor): TurnPreviewItem {
+  return { ...item, questionRaw: item.question, answerRaw: item.answer };
+}
+
 interface Props {
   threadId?: string | null;
-  /** The thread's full message list (desktop loads a thread's history whole). */
+  index?: HistoryAnchor[];
   messages: MessageDto[];
   open: boolean;
   onOpen: () => void;
@@ -43,6 +47,7 @@ interface Props {
 export function MinimapSearchPanel({
   threadId,
   messages,
+  index,
   open,
   onOpen,
   onClose,
@@ -59,23 +64,42 @@ export function MinimapSearchPanel({
   const searchKeywordRef = useRef('');
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
-  const turns = useMemo(() => buildTurnPreview(messages), [messages]);
+  const turns = useMemo(() => index?.map(asTurn) ?? buildTurnPreview(messages), [index, messages]);
+  const [hits, setHits] = useState<{thread:string; query:string; rows:HistoryAnchor[]} | null>(null);
   const normalizedKeyword = useMemo(
     () => normalizeText(keyword).toLowerCase(),
     [keyword]
   );
 
+  useEffect(() => {
+    if (!open || !threadId || !index || !normalizedKeyword) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      void vcoreApi.anchors(threadId, normalizedKeyword).then(rows => {
+        if (!stale) setHits({thread:threadId, query:normalizedKeyword, rows});
+      }).catch(() => { if (!stale) setHits(null); });
+    }, 180);
+    return () => { stale = true; window.clearTimeout(timer); };
+  }, [open, threadId, index, normalizedKeyword]);
+
   // Display is newest-first with global turn numbers.
   const filteredItems = useMemo<TurnPreviewItem[]>(() => {
     const ordered = reversedCopy(turns);
     if (!normalizedKeyword) return ordered;
+    if (index && hits && hits.thread === threadId && hits.query === normalizedKeyword) {
+      const matches = new Map(hits.rows.map(item => [item.messageId, asTurn(item)]));
+      return ordered.flatMap(item => {
+        const hit = matches.get(item.messageId);
+        return hit ? [hit] : isIndexMatch(item.index, normalizedKeyword) ? [item] : [];
+      });
+    }
     return ordered.filter(
       (item) =>
         item.questionRaw.toLowerCase().includes(normalizedKeyword) ||
         item.answerRaw.toLowerCase().includes(normalizedKeyword) ||
         isIndexMatch(item.index, normalizedKeyword)
     );
-  }, [turns, normalizedKeyword]);
+  }, [turns, normalizedKeyword, hits, index, threadId]);
 
   useEffect(() => {
     searchKeywordRef.current = keyword;

@@ -259,6 +259,7 @@ interface Props {
    * assistant/model/exec pickers the room panel's own header already covers.
    */
   compact?: boolean;
+  indexedHistory?: boolean;
   loadHistory?: (all: boolean) => Promise<void>;
   /**
    * A room's "chat to everyone" feed (studio room posts, no thread): the same
@@ -408,6 +409,7 @@ function mergeToolCalls(m: MessageDto, live: LiveToolChip[] | undefined): UiTool
     args: tc.args ?? tc.arguments,
     status: tc.status ?? 'ok',
     result: tc.result,
+    detailRef: tc.detailRef,
     resultPreview: tc.resultPreview,
     resultChars: tc.resultChars,
     durationMs: tc.durationMs,
@@ -1415,6 +1417,42 @@ export function ChatStage(props: Props) {
   const [assistantPickerSection, setAssistantPickerSection] = useState<'skills' | 'mcp' | 'tools'>('skills');
   const [assistantFilter, setAssistantFilter] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  const historyThread = props.indexedHistory && !props.compact && !props.plain ? props.threadId : null;
+  const [anchorState, setAnchorState] = useState<{thread:string; items:import('../lib/api').HistoryAnchor[]}>();
+  const [slice, setSlice] = useState<(import('../lib/api').HistorySlice & {thread:string; target:string; jumpNonce:number})>();
+  const browsing = slice && slice.thread === historyThread ? slice : undefined;
+  const anchorIndex = historyThread && anchorState?.thread === historyThread ? anchorState.items : undefined;
+  const jumpSerial = useRef(0);
+  const sliceExtendingRef = useRef<'earlier' | 'newer' | null>(null);
+  const jumpScrollUntilRef = useRef(0);
+  const jumpSettleTimerRef = useRef<number | null>(null);
+  const [jumpError, setJumpError] = useState(false);
+  const [jumpPending, setJumpPending] = useState(false);
+  useLayoutEffect(() => {
+    jumpSerial.current++;
+  }, [historyThread]);
+  const [previousHistoryThread, setPreviousHistoryThread] = useState(historyThread);
+  if (previousHistoryThread !== historyThread) {
+    setPreviousHistoryThread(historyThread);
+    setSlice(undefined);
+    setAnchorState(undefined);
+    setJumpError(false);
+    setJumpPending(false);
+  }
+  // Refresh on committed changes, not on every streamed token.
+  const historyVersion = useMemo(() => props.messages.map(m =>
+    [m.id,m.status,m.editedAt,m.deletedAt].join(':')).join('|'), [props.messages]);
+  useEffect(() => {
+    if (!historyThread) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      void vcoreApi.anchors(historyThread).then(items => {
+        if (!stale) setAnchorState({thread:historyThread, items});
+      }).catch(() => { if (!stale) setAnchorState(undefined); });
+    }, 120);
+    return () => { stale = true; window.clearTimeout(timer); };
+  }, [historyThread, historyVersion]);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const feedContentRef = useRef<HTMLDivElement>(null);
   const scrollCacheKey = `${props.threadId ?? '__draft__'}|${props.compact ? 'c' : 'f'}`;
@@ -2505,6 +2543,9 @@ export function ChatStage(props: Props) {
   }, []);
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
+    jumpSerial.current++;
+    setJumpPending(false);
+    setSlice(undefined);
     const el = scrollRef.current;
     if (!el) return;
     pinnedRef.current = true;
@@ -2666,12 +2707,74 @@ export function ChatStage(props: Props) {
     }
   };
 
+  const extendSlice = useCallback(
+    async (direction: 'earlier' | 'newer') => {
+      const current = browsing;
+      if (!current || !historyThread || sliceExtendingRef.current) return;
+      const cursorId = direction === 'earlier' ? current.previous : current.next;
+      if (!cursorId) return;
+      const el = scrollRef.current;
+      sliceExtendingRef.current = direction;
+      const prevHeight = el?.scrollHeight ?? 0;
+      const prevTop = el?.scrollTop ?? 0;
+      try {
+        const page = await vcoreApi.historySlice(historyThread, cursorId);
+        setSlice((prev) => {
+          if (!prev || prev.thread !== historyThread) return prev;
+          const seen = new Set(prev.rows.map((r) => r.id));
+          const merged =
+            direction === 'earlier'
+              ? [...page.rows.filter((r) => !seen.has(r.id)), ...prev.rows]
+              : [...prev.rows, ...page.rows.filter((r) => !seen.has(r.id))];
+          return {
+            ...prev,
+            rows: merged,
+            previous: direction === 'earlier' ? page.previous : prev.previous,
+            next: direction === 'newer' ? page.next : prev.next,
+          };
+        });
+        if (direction === 'earlier' && el) {
+          requestAnimationFrame(() => {
+            if (el === scrollRef.current && !pinnedRef.current) {
+              const delta = el.scrollHeight - prevHeight;
+              if (delta > 0) el.scrollTop = prevTop + delta;
+            }
+          });
+        }
+      } catch {
+        // Keep current slice intact; user can still use Earlier/Newer buttons.
+      } finally {
+        if (sliceExtendingRef.current === direction) sliceExtendingRef.current = null;
+      }
+    },
+    [browsing, historyThread],
+  );
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollRef.current;
+    if (!el || Date.now() < jumpScrollUntilRef.current) return;
+    if (e.deltaY < 0 && el.scrollTop <= 16) {
+      if (browsing?.previous) void extendSlice('earlier');
+      else if (!browsing && !historyError) void loadHistory(false);
+    } else if (e.deltaY > 0 && browsing?.next) {
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distance <= 16) void extendSlice('newer');
+    }
+  };
+
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    if (el.scrollTop < 50 && !pinnedRef.current && !historyError) void loadHistory(false);
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const pinned = distance < 100;
+    if (Date.now() >= jumpScrollUntilRef.current) {
+      if (browsing) {
+        if (el.scrollTop < 120 && browsing.previous) void extendSlice('earlier');
+        else if (distance < 160 && browsing.next) void extendSlice('newer');
+      } else if (el.scrollTop < 50 && !pinnedRef.current && !historyError) {
+        void loadHistory(false);
+      }
+    }
+    const pinned = distance < 100 && !browsing;
     pinnedRef.current = pinned;
     setShowJump(!pinned);
     chatScrollCache.set(scrollCacheKey, { pinned, scrollTop: el.scrollTop });
@@ -2758,9 +2861,10 @@ export function ChatStage(props: Props) {
     setSelectMode(false);
   }, []);
 
+  const stageMessages = browsing?.rows ?? props.messages;
   const forwardableSelection = useMemo(
     () =>
-      props.messages.filter(
+      stageMessages.filter(
         (m) =>
           selectedIds.has(m.id) &&
           m.senderType !== 'system' &&
@@ -2768,19 +2872,19 @@ export function ChatStage(props: Props) {
           !m.id.startsWith('u-') &&
           m.status !== 'streaming'
       ),
-    [props.messages, selectedIds]
+    [stageMessages, selectedIds]
   );
 
   const deletableSelection = useMemo(
     () =>
-      props.messages.filter(
+      stageMessages.filter(
         (m) =>
           selectedIds.has(m.id) &&
           m.senderType !== 'system' &&
           !m.id.startsWith('u-') &&
           m.status !== 'streaming'
       ),
-    [props.messages, selectedIds]
+    [stageMessages, selectedIds]
   );
 
   const openForwardDialog = useCallback((messages: MessageDto[]) => {
@@ -2789,7 +2893,6 @@ export function ChatStage(props: Props) {
   }, [setForwardTargets]);
 
   const performancePrefs = usePerformance();
-  const stageMessages = props.messages;
   const stageLiveTools = props.liveTools;
   const turnFeed = buildDesktopTurnFeed(stageMessages, stageLiveTools);
   const messageById = useMemo(() => {
@@ -2812,26 +2915,120 @@ export function ChatStage(props: Props) {
         pinnedRef.current = false;
         placeholder.dispatchEvent(new Event('vcore:reveal'));
       }
-      const el = Array.from(root.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-        (node) => node.getAttribute('data-message-id') === messageId
-      );
-      if (!el) return;
-      pinnedRef.current = false;
-      const rootRect = root.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      const offset =
-        align === 'center'
-          ? Math.max(0, (root.clientHeight - elRect.height) / 2)
-          : 16;
-      const targetTop = root.scrollTop + (elRect.top - rootRect.top) - offset;
-      root.scrollTo({ top: Math.max(0, targetTop), behavior: placeholder ? 'instant' : 'smooth' });
-      setHighlightId(messageId);
-      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
-      highlightTimerRef.current = window.setTimeout(() => setHighlightId(null), 2400);
+      const findNode = () =>
+        Array.from(root.querySelectorAll<HTMLElement>('[data-message-id]')).find(
+          (node) => node.getAttribute('data-message-id') === messageId,
+        ) ?? root.querySelector<HTMLElement>('[data-virtual-id="'+CSS.escape(messageId)+'"]');
+
+      const computeTargetTop = (el: HTMLElement) => {
+        const rootRect = root.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const offset =
+          align === 'center'
+            ? Math.max(0, (root.clientHeight - elRect.height) / 2)
+            : 24;
+        const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight);
+        return {
+          maxScroll,
+          targetTop: Math.min(maxScroll, Math.max(0, root.scrollTop + (elRect.top - rootRect.top) - offset)),
+        };
+      };
+
+      const scrollToTarget = (el: HTMLElement) => {
+        pinnedRef.current = false;
+        jumpScrollUntilRef.current = Date.now() + 800;
+        if (jumpSettleTimerRef.current) {
+          window.clearTimeout(jumpSettleTimerRef.current);
+          jumpSettleTimerRef.current = null;
+        }
+        const { maxScroll, targetTop } = computeTargetTop(el);
+        // If we just swapped into a fresh history slice and already sit at targetTop,
+        // paint a nudged frame first and smooth-scroll on the next rAF (Chromium/WebView2
+        // coalesces two synchronous scrollTo calls in the same frame into zero animation).
+        if (Math.abs(root.scrollTop - targetTop) < 12 && maxScroll > 24) {
+          const nudge = targetTop >= 96 ? targetTop - 96 : Math.min(maxScroll, targetTop + 96);
+          root.scrollTop = nudge;
+          requestAnimationFrame(() => {
+            if (root !== scrollRef.current) return;
+            root.scrollTo({ top: targetTop, behavior: 'smooth' });
+          });
+        } else {
+          root.scrollTo({ top: targetTop, behavior: 'smooth' });
+        }
+        // Virtualized placeholders passed along the way can expand after smooth-scroll
+        // starts, shifting the real element below the initial targetTop. Re-check once
+        // the scroll settles and glide the remaining distance if needed.
+        jumpSettleTimerRef.current = window.setTimeout(() => {
+          jumpSettleTimerRef.current = null;
+          if (root !== scrollRef.current) return;
+          const settled = findNode();
+          if (!settled) return;
+          const { targetTop: finalTop } = computeTargetTop(settled);
+          if (Math.abs(root.scrollTop - finalTop) > 24) {
+            jumpScrollUntilRef.current = Date.now() + 450;
+            root.scrollTo({ top: finalTop, behavior: 'smooth' });
+          }
+        }, 380);
+        setHighlightId(messageId);
+        if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = window.setTimeout(() => setHighlightId(null), 2400);
+      };
+
+      const el = findNode();
+      if (el && !placeholder) {
+        scrollToTarget(el);
+      } else if (placeholder) {
+        // Wait one frame for `vcore:reveal` to swap the placeholder with the real message node.
+        requestAnimationFrame(() => {
+          const revealed = findNode();
+          if (revealed) scrollToTarget(revealed);
+        });
+      }
     },
     // oxlint-disable-next-line react/memo-dependencies -- uses only stable refs and setState
     []
   );
+
+  const jumpHistory = useCallback(async (id: string) => {
+    const request = ++jumpSerial.current;
+    setJumpError(false);
+    setJumpPending(false);
+    if (stageMessages.some(m => m.id === id) || !historyThread) {
+      handleJumpToMessage(id, 'start');
+      return;
+    }
+    // If the target is already in the live messages list (e.g. jumping back down
+    // to a recent/latest turn), exit browsing slice mode instead of fetching a tiny
+    // 1-message tail slice.
+    if (browsing && props.messages.some(m => m.id === id)) {
+      pinnedRef.current = false;
+      setSlice(undefined);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => handleJumpToMessage(id, 'start'));
+      });
+      return;
+    }
+    pinnedRef.current = false;
+    setJumpPending(true);
+    try {
+      const page = await vcoreApi.historySlice(historyThread, id);
+      if (request !== jumpSerial.current) return;
+      if (!page.rows.some(m => m.id === id)) throw new Error('Message unavailable');
+      setSlice({...page, thread:historyThread, target:id, jumpNonce: request});
+    } catch {
+      if (request === jumpSerial.current) setJumpError(true);
+    } finally {
+      if (request === jumpSerial.current) setJumpPending(false);
+    }
+  }, [stageMessages, browsing, props.messages, historyThread, handleJumpToMessage]);
+  const browsingTarget = browsing?.target;
+  const browsingJumpNonce = browsing?.jumpNonce;
+  useLayoutEffect(() => {
+    if (!browsingTarget) return;
+    pinnedRef.current = false;
+    const frame = requestAnimationFrame(() => handleJumpToMessage(browsingTarget, 'start'));
+    return () => cancelAnimationFrame(frame);
+  }, [browsingTarget, browsingJumpNonce, handleJumpToMessage]);
 
   const promptNavIdxRef = useRef<number | null>(null);
   useEffect(() => {
@@ -2903,13 +3100,19 @@ export function ChatStage(props: Props) {
           for the left anchor rail and the jump-to-latest button. */}
       <div className="relative flex-1 min-h-0 flex isolate">
         <ChatWallpaper prefs={prefs} />
-        <div ref={scrollRef} data-chat-scroll="true" onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto">
+        {(jumpPending || jumpError) && (
+          <div className="absolute top-1 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 text-xs rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 shadow">
+            {jumpError && <span role="alert">Message unavailable</span>}
+            {jumpPending && <span role="status">Loading messages...</span>}
+          </div>
+        )}
+        <div ref={scrollRef} data-chat-scroll="true" onScroll={handleScroll} onWheel={handleWheel} className="flex-1 min-h-0 overflow-y-auto">
           <div ref={feedContentRef} className={`${feedPad} ${props.compact ? 'pt-3 pb-7' : 'vc-chat-column pt-4 pb-9'} space-y-3`}>
-          {props.loadHistory && <div className="flex justify-center gap-4 text-xs text-[var(--text-muted)]">
+          {props.loadHistory && !browsing && <div className="flex justify-center gap-4 text-xs text-[var(--text-muted)]">
             <button type="button" onClick={() => void loadHistory(false)}>{historyError ? 'Retry loading history' : 'Load earlier messages'}</button>
             <button type="button" onClick={() => void loadHistory(true)}>Load all</button>
           </div>}
-          {props.messages.length === 0 ? (
+          {stageMessages.length === 0 ? (
             props.plain ? (
               /* Room "chat to everyone" (studio posts): web ChatView emptyNode. */
               <div className="flex h-full flex-col items-center justify-center gap-1 pt-10 text-[var(--text-muted)]">
@@ -3400,11 +3603,13 @@ export function ChatStage(props: Props) {
           vertical centre of the chat. Compact (floating) chat has no rail. */}
       {props.threadId && !props.compact && (
         <MessageAnchorRail
-          messages={props.messages}
+          index={anchorIndex}
+          browsing={!!browsing}
+          messages={stageMessages}
           containerWidth={colWidth}
           scrollContainerRef={scrollRef}
-          onJump={(id) => handleJumpToMessage(id, 'start')}
-          onOpenSearch={() => { setSearchOpen(true); void loadHistory(true); }}
+          onJump={jumpHistory}
+          onOpenSearch={() => { setSearchOpen(true); if (!anchorIndex) void loadHistory(true); }}
         />
       )}
 
@@ -4618,13 +4823,14 @@ export function ChatStage(props: Props) {
           `{!isFloating && <MinimapSearchPanel .../>}`). */}
       {props.threadId && !props.compact && (
         <MinimapSearchPanel
+          index={anchorIndex}
           threadId={props.threadId}
           messages={props.messages}
           open={searchOpen}
-          onOpen={() => { setSearchOpen(true); void loadHistory(true); }}
+          onOpen={() => { setSearchOpen(true); if (!anchorIndex) void loadHistory(true); }}
           onClose={() => setSearchOpen(false)}
           getAnchorRect={getSearchAnchorRect}
-          onJump={(id) => handleJumpToMessage(id, 'start')}
+          onJump={jumpHistory}
         />
       )}
 

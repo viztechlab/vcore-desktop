@@ -36,6 +36,7 @@ export interface UiToolCall {
   arguments?: unknown;
   status?: string;
   result?: unknown;
+  detailRef?: import('../lib/api').ToolDetail;
   resultPreview?: string;
   resultChars?: number;
   durationMs?: number;
@@ -152,7 +153,12 @@ function ToolCallRow({
   const subject = toolSubject(tc);
   const args = parseToolArgs(tc);
   const inputText = inputTextOf(tc);
-  const outputText = outputTextOf(tc, isShell);
+  const detail = tc.detailRef;
+  const [full, setFull] = useState<{key:string; result:unknown}>();
+  const [detailError, setDetailError] = useState(false);
+  const detailKey = JSON.stringify(detail);
+  const resolved = full && full.key === detailKey;
+  const outputText = outputTextOf(resolved ? {...tc, result:full.result} : tc, isShell);
   const truncated =
     typeof tc.resultChars === 'number' && tc.resultChars > outputText.length && outputText.length > 0;
 
@@ -184,6 +190,15 @@ function ToolCallRow({
   const liveBoxRef = useRef<HTMLPreElement | null>(null);
 
   const open = explicitOpen ?? (live && running && isShell && verbose);
+
+  useEffect(() => {
+    if (!open || !detail || resolved) return;
+    let stale = false;
+    void vcoreApi.toolDetail(detail).then(({ result }) => {
+      if (!stale) setFull({ key:detailKey, result });
+    }).catch(() => { if (!stale) setDetailError(true); });
+    return () => { stale = true; };
+  }, [open, detail, detailKey, resolved]);
 
   const consoleOutput = running
     ? liveOutput ?? outputText
@@ -325,6 +340,7 @@ function ToolCallRow({
           type="button"
           onClick={() => {
             if (!hasDetail) return;
+            setDetailError(false);
             setExplicitOpen(!open);
           }}
           disabled={!hasDetail}
@@ -402,6 +418,9 @@ function ToolCallRow({
           </button>
         )}
       </div>
+      {open && detail && !resolved && <div className="text-xs text-[var(--text-muted)]">
+        {detailError ? 'Showing preview. Reopen to retry.' : 'Loading full output...'}
+      </div>}
       {actionError && <div className="mt-1 text-[10px] text-[var(--error)]">{actionError}</div>}
       {consoleOpen && (
         <div
