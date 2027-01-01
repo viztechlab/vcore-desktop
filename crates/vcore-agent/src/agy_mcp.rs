@@ -1,0 +1,492 @@
+use super::*;
+use anyhow::{ensure, Context};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
+use std::sync::Arc;
+use vcore_remote::workspace::{execute, relative};
+
+pub(super) struct Bridge {
+    db: DbPool,
+    key: Option<[u8; 32]>,
+    thread: String,
+    policy: crate::harness::RunPolicy,
+    tx: mpsc::Sender<AgentEvent>,
+    questions: QuestionRegistry,
+    writable: bool,
+    final_step: bool,
+    cancel: CancellationToken,
+    auth: String,
+    ready: Arc<tokio::sync::Notify>,
+    events: Option<mpsc::WeakSender<LlmEvent>>,
+    counter: std::sync::atomic::AtomicU64,
+    gate: tokio::sync::Mutex<()>,
+}
+type Binding = (String, String);
+
+impl Bridge {
+    pub fn new(
+        runner: &AgentRunner,
+        policy: crate::harness::RunPolicy,
+        tx: mpsc::Sender<AgentEvent>,
+        cfg: &AgentRunConfig,
+        final_step: bool,
+        cancel: CancellationToken,
+    ) -> Self {
+        Self {
+            db: runner.db.clone(),
+            key: runner.remote_key,
+            thread: cfg.thread_id.clone(),
+            policy,
+            tx,
+            questions: runner.questions.clone(),
+            writable: cfg.mode == "agent" && cfg.permission_mode != "deny-readonly",
+            final_step,
+            cancel: cancel.child_token(),
+            auth: format!("Bearer {}", uuid::Uuid::new_v4()),
+            gate: Default::default(),
+            ready: Default::default(),
+            events: None,
+            counter: Default::default(),
+        }
+    }
+
+    pub async fn run(
+        mut self,
+        binding: Binding,
+        req: LlmRequest,
+        tx: mpsc::Sender<LlmEvent>,
+    ) -> Result<()> {
+        ensure!(self.key.is_some(), "Remote credentials unavailable");
+        let _revoke = self.cancel.clone().drop_guard();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let dir = tempfile::Builder::new().prefix("vcore-agy-").tempdir()?;
+        let url = format!("http://{addr}/mcp");
+        let auth = self.auth.clone();
+        let ready = self.ready.clone();
+        self.events = Some(tx.downgrade());
+        let app = Router::new()
+            .route("/mcp", post(handle))
+            .with_state(Arc::new((self, binding)));
+        let serve = async move {
+            axum::serve(listener, app).await?;
+            Err(anyhow!("Remote MCP listener stopped"))
+        };
+        tokio::select! {
+            result=serve=>result,
+            result=vcore_llm::antigravity::stream_workspace_mcp(req,tx,dir.path(),url,auth,ready)=>result,
+        }
+    }
+
+    fn tools(&self) -> Vec<Value> {
+        if self.final_step {
+            return vec![];
+        }
+        let mut tools = Vec::new();
+        for (name, desc, fields, required, write) in [
+            (
+                "list_files",
+                "List a remote directory",
+                vec!["path"],
+                vec![],
+                false,
+            ),
+            (
+                "read_file",
+                "Read remote text, optionally by line range",
+                vec!["path", "offset", "limit"],
+                vec!["path"],
+                false,
+            ),
+            (
+                "git_status",
+                "Inspect remote Git status",
+                vec![],
+                vec![],
+                false,
+            ),
+            (
+                "git_diff",
+                "Show remote changes",
+                vec!["path"],
+                vec![],
+                false,
+            ),
+            ("git_log", "Show remote history", vec![], vec![], false),
+            (
+                "write_file",
+                "Write a remote text file",
+                vec!["path", "content"],
+                vec!["path", "content"],
+                true,
+            ),
+            (
+                "edit",
+                "Replace one exact string in a remote file",
+                vec!["path", "target", "replacement"],
+                vec!["path", "target", "replacement"],
+                true,
+            ),
+            (
+                "run_command",
+                "Run a foreground shell command on the remote machine",
+                vec!["command", "cwd"],
+                vec!["command"],
+                true,
+            ),
+        ] {
+            if (write && !self.writable) || self.policy.forbidden.contains(name) {
+                continue;
+            }
+            let mut properties = json!({});
+            for k in fields {
+                properties[k] = if matches!(k, "offset" | "limit") {
+                    json!({"type":"integer","minimum":1})
+                } else {
+                    json!({"type":"string"})
+                };
+            }
+            tools.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object",
+                "properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":!write}}));
+        }
+        tools
+    }
+
+    async fn call(&self, binding: &Binding, params: &Value) -> Result<Value> {
+        let _guard = self.gate.lock().await;
+        ensure!(!self.cancel.is_cancelled(), "Turn has ended");
+        let name = params["name"].as_str().context("Missing tool name")?;
+        let schema = self
+            .tools()
+            .into_iter()
+            .find(|t| t["name"] == name)
+            .context("Unavailable remote tool")?;
+        let mut args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        validate(&mut args, &schema["inputSchema"])?;
+        let tc = ToolCallRef {
+            id: new_uuid_v7(),
+            name: name.into(),
+            arguments: args.clone(),
+        };
+        let read = schema["annotations"]["readOnlyHint"] == true;
+        let perm = self.policy.restrict(
+            &tc,
+            evaluate_permission_with_args(name, read, &args, &self.policy.mode, &[]),
+        );
+        ensure!(
+            perm != PermissionDecision::Deny,
+            "Blocked by chat permissions"
+        );
+        ensure!(self.policy.end(0, false).is_none(), "Run limit reached");
+        if perm == PermissionDecision::Ask {
+            let questions = normalize_questions(
+                &json!({"questions":[{"header":"Remote MCP permission",
+                "question":format!("Allow {name} in the remote workspace?\n{}",args.to_string().chars().take(4000).collect::<String>()),
+                "options":["Allow once","Deny"],"custom":false}]}),
+            );
+            let (id, answer) = self.questions.register(&self.thread, questions.clone());
+            let _ = self
+                .tx
+                .send(AgentEvent::Question {
+                    thread_id: self.thread.clone(),
+                    question_id: id.clone(),
+                    questions,
+                })
+                .await;
+            let response = tokio::select! {result=answer=>result.ok().flatten(),_=self.cancel.cancelled()=>None};
+            self.questions.dismiss(&id);
+            let _ = self
+                .tx
+                .send(AgentEvent::QuestionResolved {
+                    thread_id: self.thread.clone(),
+                    question_id: id,
+                })
+                .await;
+            ensure!(
+                response
+                    .and_then(|v| v.into_iter().next())
+                    .and_then(|v| v.into_iter().next())
+                    .as_deref()
+                    == Some("Allow once"),
+                "Remote action declined"
+            );
+        }
+        ensure!(
+            vcore_remote::workspace::binding(&self.db, &self.thread)
+                .await?
+                .as_ref()
+                == Some(binding),
+            "Remote folder changed"
+        );
+        ensure!(
+            !self.cancel.is_cancelled()
+                && self.policy.end(0, false).is_none()
+                && self.policy.reserve(1),
+            "Run stopped or limit reached"
+        );
+        let key = self.key.context("Missing workspace key")?;
+        tokio::select! {
+            _=self.cancel.cancelled()=>Err(anyhow!("Remote MCP turn cancelled")),
+            result=execute(&self.db,&key,binding,name,&args)=>result,
+        }
+    }
+}
+
+fn validate(args: &mut Value, schema: &Value) -> Result<()> {
+    let obj = args.as_object_mut().context("Expected tool arguments")?;
+    for k in schema["required"].as_array().unwrap() {
+        ensure!(obj.contains_key(k.as_str().unwrap()), "Missing {k}");
+    }
+    for (k, v) in obj {
+        match schema["properties"][k.as_str()]["type"].as_str() {
+            Some("string") => {
+                let s = v.as_str().context("Expected text")?;
+                if matches!(k.as_str(), "path" | "cwd") {
+                    ensure!(!s.contains(['\r', '\n']), "Invalid path");
+                    *v = json!(relative(s.trim())?);
+                }
+            }
+            Some("integer") => ensure!(
+                v.as_u64().is_some_and(|n| n > 0),
+                "Expected a positive number"
+            ),
+            _ => return Err(anyhow!("Unexpected field {k}")),
+        }
+    }
+    Ok(())
+}
+
+async fn handle(
+    State(state): State<Arc<(Bridge, Binding)>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let (bridge, binding) = &*state;
+    if bridge.cancel.is_cancelled()
+        || headers.contains_key("origin")
+        || headers.get("authorization").and_then(|h| h.to_str().ok()) != Some(bridge.auth.as_str())
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let id = &body["id"];
+    if id.is_null() {
+        return StatusCode::ACCEPTED.into_response();
+    }
+    let result = match body["method"].as_str().unwrap_or("") {
+        "initialize" => {
+            json!({"protocolVersion":match body.pointer("/params/protocolVersion").and_then(Value::as_str){
+            Some("2025-11-25")=>"2025-11-25",Some("2025-03-26")=>"2025-03-26",_=>"2025-06-18"
+        },"capabilities":{"tools":{}},"serverInfo":{"name":"vcore_remote","version":env!("CARGO_PKG_VERSION")}})
+        }
+        "ping" => json!({}),
+        "tools/list" => {
+            bridge.ready.notify_one();
+            json!({"tools":bridge.tools()})
+        }
+        "tools/call" => {
+            let start = std::time::Instant::now();
+            let index = bridge
+                .counter
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
+            let mut step = json!({"step_index":index,"step_type":"tool","state":"ACTIVE","tool_name":body["params"]["name"],
+                "tool_info":{"parameters":body["params"]["arguments"]}});
+            if let Some(tx) = bridge.events.as_ref().and_then(|sender| sender.upgrade()) {
+                let _ = tx.send(LlmEvent::HarnessStep { step: step.clone() }).await;
+            }
+            let result = bridge.call(binding, &body["params"]).await;
+            let (error, text) = match result {
+                Ok(v) => (false, v.to_string()),
+                Err(e) => (true, e.to_string()),
+            };
+            let preview = if text.len() > 128000 {
+                format!(
+                    "{}\n[Truncated]",
+                    text.chars().take(64000).collect::<String>()
+                )
+            } else {
+                text
+            };
+            step["state"] = json!("DONE");
+            step["duration_seconds"] = json!(start.elapsed().as_secs_f64());
+            step["tool_info"][if error { "error" } else { "output" }] = json!(preview);
+            if let Some(tx) = bridge.events.as_ref().and_then(|sender| sender.upgrade()) {
+                let _ = tx.send(LlmEvent::HarnessStep { step }).await;
+            }
+            json!({"isError":error,"content":[{"type":"text","text":preview}]})
+        }
+        _ => {
+            return Json(
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unknown method"}}),
+            )
+            .into_response()
+        }
+    };
+    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    async fn fixture() -> Bridge {
+        let (tx, _) = mpsc::channel(8);
+        Bridge {
+            db: DbPool::open_in_memory().await.unwrap(),
+            key: Some([7; 32]),
+            thread: "chat".into(),
+            policy: crate::harness::RunPolicy::new(&json!({}), false),
+            tx,
+            questions: QuestionRegistry::new(),
+            writable: false,
+            final_step: false,
+            cancel: CancellationToken::new(),
+            auth: "Bearer fixture".into(),
+            ready: Default::default(),
+            events: None,
+            counter: Default::default(),
+            gate: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_checks_token_binding_schema_and_permissions() {
+        let mut bridge = fixture().await;
+        let binding = ("remote".into(), "D:/project".into());
+        let list = json!({"id":1,"method":"tools/list"});
+        let response = handle(
+            State(Arc::new((fixture().await, binding.clone()))),
+            HeaderMap::new(),
+            Json(list),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(bridge
+            .call(
+                &binding,
+                &json!({"name":"run_command","arguments":{"command":"echo test"}})
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Unavailable"));
+        for path in ["../file", "D:/other", "/root"] {
+            assert!(bridge
+                .call(
+                    &binding,
+                    &json!({"name":"read_file","arguments":{"path":path}})
+                )
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("relative"));
+        }
+        assert!(bridge
+            .call(
+                &binding,
+                &json!({"name":"list_files","arguments":{"background":true}})
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Unexpected"));
+        assert!(bridge
+            .call(
+                &binding,
+                &json!({"name":"read_file","arguments":{"path":"test"}})
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("changed"));
+        bridge.final_step = true;
+        assert!(bridge.tools().is_empty());
+    }
+
+    #[tokio::test]
+    async fn remote_write_requires_explicit_approval_and_rechecks_binding() {
+        let mut bridge = fixture().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        bridge.tx = tx;
+        bridge.writable = true;
+        bridge.policy.mode = "ask".into();
+        let binding = ("remote".to_owned(), "D:/project".to_owned());
+        let params = json!({"name":"write_file","arguments":{"path":"demo.txt","content":"demo"}});
+        for (choice, expected) in [("Deny", "declined"), ("Allow once", "changed")] {
+            let answer = async {
+                while let Some(event) = rx.recv().await {
+                    if let AgentEvent::Question { question_id, .. } = event {
+                        bridge
+                            .questions
+                            .reply(&question_id, vec![vec![choice.to_string()]]);
+                        break;
+                    }
+                }
+            };
+            let exercise = async { tokio::join!(bridge.call(&binding, &params), answer) };
+            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(2), exercise)
+                .await
+                .unwrap();
+            assert!(result.unwrap_err().to_string().contains(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_read_goes_to_bound_windows_agent() {
+        let bridge = fixture().await;
+        let db = &bridge.db;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let owner: String = sqlx::query_scalar("SELECT id FROM users LIMIT 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        let ws=vcore_remote::create_workspace(db,&bridge.key.unwrap(),&owner,serde_json::from_value(json!({
+            "name":"fixture","transport":"exe","baseUrl":format!("http://{}",listener.local_addr().unwrap()),"token":"fixture"
+        })).unwrap()).await.unwrap().0;
+        sqlx::query("INSERT INTO cowork_threads(id,title,owner_id,created_at,updated_at) VALUES ('chat','chat',?,'now','now')").bind(&owner).execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO remote_threads(thread,remote,folder) VALUES('chat',?,'D:/repo')")
+            .bind(&ws.id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let app=Router::new().route("/api/read",axum::routing::get(|axum::extract::Query(q):axum::extract::Query<HashMap<String,String>>|async move {
+            assert_eq!(q["path"],"D:/repo/test.txt");
+            Json(json!({"content":"from remote"}))
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let result = bridge
+            .call(
+                &(ws.id, "D:/repo".into()),
+                &json!({"name":"read_file","arguments":{"path":"test.txt"}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["content"], "from remote");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn installed_acp_discovers_bridge_without_inference() {
+        if std::env::var_os("VCORE_TEST_AGY_ACP").is_none() {
+            return;
+        }
+        let bridge = fixture().await;
+        let (tx, _rx) = mpsc::channel(4);
+        let req: LlmRequest = serde_json::from_value(
+            json!({"providerType":"antigravity","apiType":"chat-completions",
+            "modelId":"gemini-helium-low","apiKey":"","messages":[],"systemPrompt":"","tools":[]}),
+        )
+        .unwrap();
+        bridge
+            .run(("fixture".into(), "D:/repo".into()), req, tx)
+            .await
+            .unwrap();
+    }
+}

@@ -42,6 +42,7 @@ try {
     createRoot(document.querySelector('#root')).render(
       createElement(RunControls, {
         settings: { alwaysAllowedTools: ['edit'] },
+        remoteAgy: { name: 'Fixture', openTerminal: () => window.calls.push('open-terminal') },
         lab: {
           models: ['alpha', 'beta'].map((id) => ({
             id,
@@ -231,6 +232,96 @@ try {
   await activity.locator('summary').nth(1).click();
   await activity.getByText('Reviewer', { exact: true }).click();
   await activity.getByText('Verify changes').waitFor();
+  await click('Antigravity · Remote Native');
+  await click('Open remote terminal');
+  assert.equal(await page.evaluate(() => window.calls.at(-1)), 'open-terminal');
+  await page.getByTitle('Remote Native', { exact: true }).click();
+  await click('Local + Remote MCP');
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { agyLocalMcp: true });
+  const commands = await page.evaluate(async () => {
+    const { createRoot, createElement } = await import('/test-entry.js');
+    const { RemoteAgySetup, setupCommand } = await import('/src/components/RemoteAgySetup.tsx');
+    const el = document.createElement('div');
+    document.body.append(el);
+    createRoot(el).render(
+      createElement(RemoteAgySetup, {
+        host: { name: 'Win fixture', transport: 'exe' },
+        online: true,
+        start: (action) => window.calls.push(action),
+      }),
+    );
+    return ['ssh', 'exe'].map((kind) => ['check', 'install', 'login'].map((action) => setupCommand(kind, action)));
+  });
+  await click('Antigravity setup · Win fixture');
+  await click('Check status');
+  await click('Install AGY');
+  await click('Sign in');
+  assert.deepEqual(await page.evaluate(() => window.calls.slice(-3)), ['check', 'install', 'login']);
+  for (const [check, install, login] of commands) {
+    assert.match(check, /login --status/);
+    assert.match(install, /https:\/\/antigravity\.google\/cli\/install\.(ps1|sh)/);
+    assert.match(login, /login --no-browser/);
+    assert.doesNotMatch(login, /Invoke-Expression|curl /);
+  }
+  for (const transport of ['exe', 'ssh']) {
+    await page.evaluate(async (transport) => {
+      const { createRoot, createElement } = await import('/test-entry.js');
+      const { TerminalPanel } = await import('/src/components/TerminalPanel.tsx');
+      const { vcoreApi } = await import('/src/lib/api.ts');
+      vcoreApi.listTasks = async () => ({ tasks: [], inputs: [] });
+      vcoreApi.listShells = vcoreApi.listTerminalSessions = async () => [];
+      window.inputs = [];
+      window.WebSocket = class extends EventTarget {
+        static OPEN = 1;
+        readyState = 1;
+        constructor(url) {
+          super();
+          this.url = url;
+          setTimeout(() => {
+            this.dispatchEvent(new Event('open'));
+            if (transport === 'exe')
+              for (let i = 0; i < 2; i++)
+                this.dispatchEvent(
+                  new MessageEvent('message', { data: JSON.stringify({ type: 'ready', sessionId: url }) }),
+                );
+          }, 10);
+        }
+        send(data) {
+          const msg = JSON.parse(data);
+          if (msg.type === 'input') window.inputs.push([this.url, msg.data]);
+        }
+        close() {}
+      };
+      const el = document.createElement('div');
+      el.id = 'terminal-' + transport;
+      document.body.append(el);
+      window.terminalRoot = createRoot(el);
+      window.terminalRoot.render(
+        createElement(TerminalPanel, {
+          threadId: 'fixture',
+          focus: null,
+          serverOnline: true,
+          defaultRemote: 'host',
+          remoteWorkspaces: [{ id: 'host', transport, name: 'Terminal fixture' }],
+        }),
+      );
+    }, transport);
+    const terminal = page.locator('#terminal-' + transport);
+    await terminal.getByText('Antigravity setup · Terminal fixture').click({ timeout: 5000 });
+    await terminal.getByText('Sign in', { exact: true }).click();
+    await page.waitForFunction(() => window.inputs.length > 0, null, { timeout: 5000 });
+    const inputs = await page.evaluate(() => {
+      window.terminalRoot.unmount();
+      return window.inputs;
+    });
+    assert.equal(inputs.length, 1);
+    const params = new URL(inputs[0][0]).searchParams;
+    assert.equal(params.get('ws'), 'host');
+    assert.equal(params.get('threadId'), 'fixture');
+    assert.equal(params.has('session'), false);
+    assert.equal(params.get('shell'), transport === 'exe' ? 'powershell.exe' : 'bash');
+    assert.equal(inputs[0][1], commands[transport === 'exe' ? 1 : 0][2] + '\r');
+  }
   assert.deepEqual(errors, []);
   console.log('Run controls passed.');
 } finally {

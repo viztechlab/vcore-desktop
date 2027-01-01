@@ -86,6 +86,15 @@ Install and sign in to the official CLI on the target under the account that run
 - Windows requires the authenticated HTTPS agent with streaming exec, PowerShell and write access to the selected folder. Exec has no stdin. A random .vcore-agy-*.ndjson file temporarily holds the turn, including any replayed history. The helper removes it before launching the CLI. A second cleanup request runs on drop. Use trusted folders only. If interrupted during upload, check for a leftover file. The Windows agent caps a run at 30 minutes.
 - Stop closes the local stream. Check the remote machine after a network interruption before starting a replacement job. A disconnect cannot guarantee that all external effects stopped.
 
+### Set up a direct remote workspace
+
+In a private remote thread, open Context > Agent run > Antigravity. The selection is stored per thread and applies to the Antigravity provider.
+
+- Remote Native (default) runs AGY on the target. Open remote terminal > Antigravity setup and check the host name. Check status prints the version and login state. Install AGY runs Google's installer only if the CLI is missing. SSH needs Bash and curl. Windows uses PowerShell through the HTTPS agent. Sign in starts agy login --no-browser. Approve the link in your browser and enter any code only at the remote terminal prompt. Do not share the terminal or paste codes into chat. Each action opens a fresh tab. Never resend setup input on reconnect or on repeated terminal ready events.
+- Local + Remote MCP uses the local CLI and local sign-in. The remote machine only needs its normal VCORE workspace connection. Remote content and tool results are sent to the local agent. Use this mode only when that access is appropriate. Commands run with the remote account's rights and can reach outside the project.
+
+The local mode starts agy acp --sandbox in a temporary directory for each turn. Register vcore_remote through session/new with a per-turn bearer token on loopback. Wait for tools/list before sending the conversation. Do not rely on a scratch mcp_config.json being loaded or change the user's global MCP configuration. A new session replays conversation history. The timeline shows bridge calls, not every internal AGY step. File and Git reads, writes, edits and commands use the existing remote workspace transport and chat permissions. Recheck the binding after approval. A failed bridge must never trigger a local project retry.
+
 ## Regression checks
 
 Run from the repository root in PowerShell.

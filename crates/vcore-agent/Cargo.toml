@@ -23,5 +23,4 @@ vcore-llm = { path = "../vcore-llm" }
 vcore-tools = { path = "../vcore-tools" }
 vcore-remote = { path = "../vcore-remote" }
 
-[dev-dependencies]
 axum.workspace = true

@@ -404,3 +404,7 @@ Desktop renders Antigravity stream-json observations inside the existing chat-vi
 Desktop adds optional per-task Git worktrees, combined patch review, direct model benchmarks and per-chat pricing to the context panel. These extend the web session context and source control panels. Applying a reviewed batch leaves the parent index untouched and does not create a commit.
 
 Desktop extends the web session-context-panel.tsx and chat-view.tsx with run settings, opt-in verification retries, saved approval revocation, active chat links, step replay and run comparison. Metrics use persisted message metadata. An absent step cap has no numeric denominator. The isolated worktree button creates a new private desktop chat from Git HEAD, separate from the web source-control-panel.tsx branch switcher. See [Agent harness](AGENT_HARNESS.md) for limits, verification and recovery behavior.
+
+### Desktop Antigravity setup
+
+Desktop adds per-thread Remote Native and Local + Remote MCP choices to Agent run. Its direct remote terminal offers Check status, Install AGY and Sign in. The web terminal and session context panel do not manage the desktop CLI. Keep setup commands tied to a fresh tab on the chosen host. A Windows WebSocket open event alone does not mean the remote shell is ready.

@@ -1522,8 +1522,11 @@ impl AgyStream {
     }
 }
 
-/// Run the prompt through the local `agy` CLI in headless mode with per-thread session
-/// resume and workspace `cwd`, streaming `TextDelta` chunks in real time.
+#[path = "agy_acp.rs"]
+mod acp;
+pub use acp::stream_workspace_mcp;
+
+/// Run one native headless turn with the CLI's own conversation history.
 pub async fn stream_antigravity_cli(
     req: LlmRequest,
     tx: mpsc::Sender<LlmEvent>,

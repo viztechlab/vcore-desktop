@@ -35,6 +35,7 @@ import {
   vcoreApi,
   WorkspaceTask,
 } from '../lib/api';
+import { RemoteAgySetup, setupCommand, type SetupAction } from './RemoteAgySetup';
 import { Combobox } from './ui/Combobox';
 import { matchesShortcut, readShortcuts } from '../lib/shortcuts';
 
@@ -228,6 +229,15 @@ export function TerminalPanel({
   useEffect(() => {
     if (activeTabId) sessionStorage.setItem(selectedKey, activeTabId);
   }, [activeTabId, selectedKey]);
+  const setup = useRef(new Map<string,{host:string;transport:string;action:SetupAction}>());
+  const setupHost = remoteWorkspaces.find(w=>w.id===defaultRemote && ['ssh','exe'].includes(w.transport));
+  function startSetup(action: SetupAction) {
+    if(!setupHost || !serverOnline || !threadId) return;
+    const id='agy-'+crypto.randomUUID();
+    setup.current.set(id,{host:setupHost.id,transport:setupHost.transport,action});
+    setTabs(prev=>[...prev,{id,title:'Antigravity',remoteId:setupHost.id,shell:setupHost.transport==='exe'?'powershell.exe':'bash',startedAt:Math.floor(Date.now()/1000)}]);
+    setActiveTabId(id);
+  }
   const remoteSessions = useRef(new Map<string, string>());
   const mountRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -496,8 +506,17 @@ export function TerminalPanel({
     ws.addEventListener('close', () => {
       if (alive) setStatus('Disconnected');
     });
+    function sendSetup(transport:string) {
+      if(!alive || !tab?.remoteId || remoteSessions.current.has(tab.id)) return;
+      const job=setup.current.get(tab.id);
+      if(!job || job.host!==tab.remoteId || job.transport!==transport) return;
+      setup.current.delete(tab.id);
+      ws.send(JSON.stringify({type:'input',data:setupCommand(transport,job.action)+'\r'}));
+      term.focus();
+    }
     ws.addEventListener('open', () => {
       if (!alive) return;
+      sendSetup('ssh');
       setStatus('Connected');
       fit.fit();
       ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
@@ -513,6 +532,7 @@ export function TerminalPanel({
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'ready') {
+            sendSetup('exe');
             const sidRaw = msg.sessionId ?? msg.id;
             if (sidRaw) {
               const sid = String(sidRaw);
@@ -650,6 +670,7 @@ export function TerminalPanel({
       }
       releaseLabel(labelScope(closing.remoteId, threadId), closing.sessionId);
     }
+    setup.current.delete(id);
     if (closing?.remoteId) remoteSessions.current.delete(id);
     serial.current++;
     setTabs((prev) => prev.filter((t) => t.id !== id));
@@ -808,6 +829,7 @@ export function TerminalPanel({
       className="relative flex-1 flex flex-col min-h-0 min-w-0 text-[11px]"
       style={{ background: 'var(--bg-code)' }}
     >
+      {setupHost && <RemoteAgySetup host={setupHost} online={serverOnline} start={startSetup}/>}
       <div
         className="relative flex flex-wrap items-center gap-1 border-b p-1.5"
         style={{ borderColor: 'var(--border-muted)', background: 'var(--bg-subtle)' }}

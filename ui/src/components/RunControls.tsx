@@ -1,3 +1,4 @@
+import { RemoteAgyMode, type RemoteMode } from './RemoteAgySetup';
 import { AgentLab, money, type Lab } from './AgentLab';
 import { compareModels, reviewRun, type RunTrace as Trace } from '../lib/run-review';
 import { useRef, useState } from 'react';
@@ -20,6 +21,7 @@ export interface Controls {
   review: () => void;
   refresh: () => Promise<void>;
   running: boolean;
+  remoteAgy?: RemoteMode;
   lab?: Lab;
   worktree?: () => Promise<void>;
   activity: { id: string; title: string; waiting: boolean }[];
@@ -37,6 +39,7 @@ export function RunControls({
   refresh,
   worktree,
   lab,
+  remoteAgy,
   activity,
   open,
 }: Controls & { messages: MessageDto[] }) {
@@ -88,6 +91,9 @@ export function RunControls({
           </span>
         )}
       </div>
+      {remoteAgy && (
+        <RemoteAgyMode remote={remoteAgy} local={settings.agyLocalMcp === true} running={running} save={save} />
+      )}
       {trace?.usage?.cost && (
         <details>
           <summary className="cursor-pointer">Estimated run cost · {money(trace.usage.cost.usd)}</summary>

@@ -530,6 +530,9 @@ async fn terminal_ticket(
     if let Some(v) = folder {
         params.append_pair("folder", v);
     }
+    if query.session.is_none() && query.shell.as_deref()==Some("powershell.exe") {
+        params.append_pair("shell","powershell.exe");
+    }
     drop(params);
     Ok(url.into())
 }

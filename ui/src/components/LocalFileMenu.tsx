@@ -23,7 +23,7 @@ export function LocalFileMenu({
   onPreview,
 }: {
   menu: LocalFileMenuState | null;
-  /** Resolved root of the thread's local workspace, used for Copy absolute path. */
+  /** Resolved root of the thread's local workspace, used for Copy full path. */
   workspacePath?: string | null;
   onClose: () => void;
   onOpen: (path: string) => void;
@@ -155,7 +155,7 @@ export function LocalFileMenu({
         }}
       >
         <Copy size={12} className="shrink-0 opacity-75" />
-        Copy absolute path
+        Copy full path
       </button>
     </div>,
     document.body,
