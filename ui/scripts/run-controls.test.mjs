@@ -174,6 +174,63 @@ try {
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), [['alpha', 'beta'], 'Say yes', 'yes']);
   await page.getByLabel('Benchmark prompt').fill('Changed');
   await page.getByText('Match', { exact: true }).waitFor({ state: 'hidden' });
+  await page.evaluate(async () => {
+    const { createRoot, createElement } = await import('/test-entry.js');
+    const { ToolCallsGroup } = await import('/src/components/ToolCallsGroup.tsx');
+    const { buildDesktopTurnFeed } = await import('/src/components/TurnWorkFold.tsx');
+    const el = document.createElement('div');
+    el.id = 'activity';
+    document.body.append(el);
+    const root = createRoot(el);
+    const step = {
+      id: 'a',
+      name: 'agy_step',
+      args: {
+        location: 'Windows / Fixture',
+        tool: 'replace_file_content',
+        stepIndex: 2,
+        parameters: { TargetFile: 'src/test.ts', TargetContent: 'before', ReplacementContent: 'after' },
+      },
+      status: 'running',
+    };
+    const completed = {
+      ...step,
+      status: 'ok',
+      durationMs: 300,
+      result: { output: 'Applied successfully', usage: { input_tokens: 12, output_tokens: 3 } },
+    };
+    const child = {
+      id: 'b',
+      name: 'agy_step',
+      args: { location: 'Windows / Fixture', tool: 'subagent', stepIndex: 3 },
+      status: 'ok',
+      result: { subagents: [{ name: 'Reviewer', role: 'Verify changes' }] },
+    };
+    const message = {
+      id: 'm',
+      senderType: 'assistant',
+      status: 'streaming',
+      content: 'Final answer',
+      toolCallsJson: [step],
+    };
+    const feed = buildDesktopTurnFeed([message], { m: [completed] });
+    if (!feed.some((item) => item.kind === 'message' && item.message.id === 'm'))
+      throw new Error('Final text hidden');
+    window.showActivity = (calls, live) =>
+      root.render(createElement(ToolCallsGroup, { toolCalls: calls, live, openChange: () => {} }));
+    window.showActivity([step], true);
+    window.finishActivity = () => window.showActivity(JSON.parse(JSON.stringify([completed, child])), true);
+  });
+  const activity = page.locator('#activity');
+  await activity.locator('summary').first().click();
+  await activity.getByText(/replace_file_content .* Running/).waitFor();
+  await page.evaluate(() => window.finishActivity());
+  await activity.getByText('Fragment diff').waitFor();
+  await activity.getByText('Applied successfully').waitFor();
+  await activity.getByText(/300 ms .*15 tokens/).waitFor();
+  await activity.locator('summary').nth(1).click();
+  await activity.getByText('Reviewer', { exact: true }).click();
+  await activity.getByText('Verify changes').waitFor();
   assert.deepEqual(errors, []);
   console.log('Run controls passed.');
 } finally {

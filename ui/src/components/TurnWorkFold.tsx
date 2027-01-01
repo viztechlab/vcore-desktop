@@ -83,6 +83,8 @@ function deriveLiveActivity(
   thinkingActive: boolean,
   latestThinking?: string,
 ): LiveActivityState {
+  const native = tools.find(t => t.name === 'agy_step' && t.status === 'running');
+  if (native) return { kind: 'working', label: 'Antigravity', heading: activityHeadline([native]) };
   if (hasRunningQuestion(tools)) {
     return { kind: 'waiting-answer', label: 'Waiting for your answer' };
   }
@@ -171,7 +173,9 @@ function toolsOfMessage(m: MessageDto, liveTools?: Record<string, UiToolCall[]>)
   if (!live.length) return persisted;
   if (!persisted.length) return live;
   const seen = new Set(persisted.map((p) => p.id));
-  return [...persisted, ...live.filter((l) => !seen.has(l.id))];
+  const merged = persisted.map(p => p.name === 'agy_step' && p.status === 'running'
+    ? live.find(t => t.id === p.id) ?? p : p);
+  return [...merged, ...live.filter((l) => !seen.has(l.id))];
 }
 
 export function extractTurnFileChanges(entries: Array<{ messageId: string; tools: UiToolCall[] }>): TurnFileChange[] {
@@ -272,7 +276,7 @@ export function buildDesktopTurnFeed(
     );
     const hasPriorToolWork =
       group.length > 1 ||
-      group.some((g) => toolsOfMessage(g, liveTools).some((t) => t.name !== 'update_focus'));
+      group.some((g) => toolsOfMessage(g, liveTools).some((t) => t.name !== 'update_focus' && t.name !== 'agy_step'));
     if (isLive) {
       // While the turn is still running, ONLY the latest message can be a live
       // answer bubble - never fall back to an earlier step, never pull out a
@@ -284,7 +288,7 @@ export function buildDesktopTurnFeed(
       const cleanLastText = stripInternalControlTags(last?.content);
       const lastHasStepCalls = last
         ? toolsOfMessage(last, liveTools).some(
-            (t) => !(t.name === 'vcore_render' && t.status === 'ok'),
+            (t) => t.name !== 'agy_step' && !(t.name === 'vcore_render' && t.status === 'ok'),
           )
         : false;
       const looksLikeFinalStream =
@@ -395,7 +399,7 @@ export function TurnWorkFold({
   const [userOpen, setUserOpen] = useState<boolean | undefined>(() =>
     readFoldChoice(FOLD_STATE_KEYS.turnWork, turnKey),
   );
-  const open = userOpen ?? (live && (prefs.conversationSteps === 'verbose' || (thinkingActive && prefs.showThinkingBlocks && prefs.expandThinkingWhileStreaming)));
+  const open = userOpen ?? (live && (tools.some(t => t.name === 'agy_step') || prefs.conversationSteps === 'verbose' || (thinkingActive && prefs.showThinkingBlocks && prefs.expandThinkingWhileStreaming)));
 
   // While the turn is RUNNING the work box is stuck to its newest row: opening
   // the fold jumps straight to the latest step (bottom) instead of the oldest

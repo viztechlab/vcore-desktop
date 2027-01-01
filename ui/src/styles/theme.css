@@ -65,6 +65,9 @@
   --accent-hover: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.09);
   --accent-fg: #131314;
+  /* Keyboard focus ring for dialog actions; follows the active theme accent. */
+  --focus-ring: color-mix(in srgb, var(--accent) 82%, transparent);
+  --focus-ring-soft: color-mix(in srgb, var(--accent) 22%, transparent);
   --brand: #4b4e57;
   --brand-hover: #5a5e68;
   --brand-text: #e4e4e7;
@@ -131,6 +134,8 @@
   --accent-hover: #27272a;
   --accent-soft: rgba(0, 0, 0, 0.07);
   --accent-fg: #ffffff;
+  --focus-ring: color-mix(in srgb, var(--accent) 82%, transparent);
+  --focus-ring-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --brand: #3f3f46;
   --brand-hover: #52525b;
   --brand-text: #18181b;
@@ -191,6 +196,20 @@ html[data-pilot-window] #root {
 
 button {
   cursor: pointer;
+}
+
+/* Keyboard focus in dialogs: arrow keys move focus, so the ring must read
+   clearly against the popover surface and follow the active theme accent. */
+[role="dialog"] button:focus-visible,
+[role="dialog"] [role="menuitem"]:focus-visible,
+[role="dialog"] summary:focus-visible,
+[role="dialog"] a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--focus-ring-soft);
+}
+[role="dialog"] button:focus-visible:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
 }
 
 select option {

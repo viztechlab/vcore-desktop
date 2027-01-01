@@ -2836,7 +2836,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 let hook = match ev {
                     AgentEvent::MessageNew { thread_id, message_id, .. } =>
                         Some(("agent.step.started", json!({"threadId":thread_id,"messageId":message_id}))),
-                    AgentEvent::Tool { thread_id, message_id, tool_call_id, name, status, duration_ms, .. } if status == "ok" || status == "error" =>
+                    AgentEvent::Tool { thread_id, message_id, tool_call_id, name, status, duration_ms, .. } if name != "agy_step" && (status == "ok" || status == "error") =>
                         Some(("agent.tool.finished", json!({"threadId":thread_id,"messageId":message_id,"toolCallId":tool_call_id,"tool":name,"status":status,"durationMs":duration_ms}))),
                     AgentEvent::Done { thread_id, message_id } =>
                         Some(("agent.run.finished", json!({"threadId":thread_id,"messageId":message_id}))),

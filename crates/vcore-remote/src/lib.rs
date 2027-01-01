@@ -1,3 +1,4 @@
+pub mod agy;
 pub mod workspace;
 pub mod jobs;
 pub mod frame_pacer;

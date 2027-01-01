@@ -5693,6 +5693,7 @@ name = "vcore-agent"
 version = "0.1.6"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.22.1",
  "chrono",
  "serde",

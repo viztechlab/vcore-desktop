@@ -286,7 +286,7 @@ export function AppearanceSettings() {
           type="button"
           onClick={() =>
             patchPrefs({
-              themeMode: 'dark',
+              themeMode: 'system',
               darkCustom: null,
               lightCustom: null,
               contrast: 'default',

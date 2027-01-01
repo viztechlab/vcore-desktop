@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ExternalLink, FolderOpen } from 'lucide-react';
+import { Copy, ExternalLink, Eye, FolderOpen } from 'lucide-react';
+import { copyToClipboard } from './explorer-support';
 
 export interface LocalFileMenuState {
   x: number;
@@ -15,14 +16,19 @@ export interface LocalFileMenuState {
  */
 export function LocalFileMenu({
   menu,
+  workspacePath,
   onClose,
   onOpen,
   onReveal,
+  onPreview,
 }: {
   menu: LocalFileMenuState | null;
+  /** Resolved root of the thread's local workspace, used for Copy absolute path. */
+  workspacePath?: string | null;
   onClose: () => void;
   onOpen: (path: string) => void;
   onReveal: (path: string) => void;
+  onPreview?: (path: string) => void;
 }) {
   useEffect(() => {
     if (!menu) return;
@@ -50,10 +56,16 @@ export function LocalFileMenu({
 
   if (!menu) return null;
 
-  const width = 214;
-  const height = 76;
+  const width = 230;
+  const height = 172;
   const left = Math.max(6, Math.min(menu.x, window.innerWidth - width - 6));
   const top = Math.max(6, Math.min(menu.y, window.innerHeight - height - 6));
+  const absolutePath = (p: string) => {
+    const base = (workspacePath ?? '').replace(/[\\/]+$/, '');
+    if (!base) return p;
+    const sep = base.includes('\\') ? '\\' : '/';
+    return `${base}${sep}${p.replace(/[\\/]+/g, sep).replace(/^[\\/]+/, '')}`;
+  };
   const item =
     'w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12px] bg-transparent border-0 cursor-pointer hover:bg-[var(--bg-hover)]';
 
@@ -90,6 +102,21 @@ export function LocalFileMenu({
         <ExternalLink size={12} className="shrink-0 opacity-75" />
         Open File
       </button>
+      {onPreview && (
+        <button
+          type="button"
+          role="menuitem"
+          className={item}
+          onClick={() => {
+            const path = menu.path;
+            onClose();
+            onPreview(path);
+          }}
+        >
+          <Eye size={12} className="shrink-0 opacity-75" />
+          Open in Preview Panel
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
@@ -102,6 +129,33 @@ export function LocalFileMenu({
       >
         <FolderOpen size={12} className="shrink-0 opacity-75" />
         Reveal in File Explorer
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className={item}
+        onClick={() => {
+          const path = menu.path;
+          onClose();
+          void copyToClipboard(path);
+        }}
+      >
+        <Copy size={12} className="shrink-0 opacity-75" />
+        Copy relative path
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className={item}
+        disabled={!workspacePath}
+        onClick={() => {
+          const path = absolutePath(menu.path);
+          onClose();
+          void copyToClipboard(path);
+        }}
+      >
+        <Copy size={12} className="shrink-0 opacity-75" />
+        Copy absolute path
       </button>
     </div>,
     document.body,

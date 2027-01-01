@@ -252,6 +252,8 @@ pub struct UsageStats {
 pub enum LlmEvent {
     TextDelta { delta: String },
     ThinkingDelta { delta: String },
+    /// Observation from a native harness. Never dispatch this as a tool request.
+    HarnessStep { step: Value },
     /// Completed Anthropic thinking / redacted_thinking block (with signature)
     /// for verbatim replay on subsequent tool turns.
     ThinkingBlock { block: Value },

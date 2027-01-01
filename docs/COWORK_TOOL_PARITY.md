@@ -399,6 +399,8 @@ Web mirrors the Desktop activity labels, 2.2 s shimmer, status word transition, 
 Web renders running image, webfetch/http_request file download, motion_render and structured percentage progress independently of Turn Fold and its inner tool details. Desktop already exposes image placeholders outside the fold. Check download, render and generic progress parity in TurnWorkFold.
 ## Native agent run controls
 
+Desktop renders Antigravity stream-json observations inside the existing chat-view.tsx style turn fold and tool group. Running steps expand by default unless the user has chosen a fold state. Each record retains its execution location and may include a tool output, patch, subagent list, timings and token counts. See [Agent harness](AGENT_HARNESS.md) for transport requirements and limits.
+
 Desktop adds optional per-task Git worktrees, combined patch review, direct model benchmarks and per-chat pricing to the context panel. These extend the web session context and source control panels. Applying a reviewed batch leaves the parent index untouched and does not create a commit.
 
 Desktop extends the web session-context-panel.tsx and chat-view.tsx with run settings, opt-in verification retries, saved approval revocation, active chat links, step replay and run comparison. Metrics use persisted message metadata. An absent step cap has no numeric denominator. The isolated worktree button creates a new private desktop chat from Git HEAD, separate from the web source-control-panel.tsx branch switcher. See [Agent harness](AGENT_HARNESS.md) for limits, verification and recovery behavior.

@@ -1,3 +1,4 @@
+import { AgyStep } from './AgyStep';
 import { ActivityHeadline } from './ActivityHeadline';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPatch } from 'diff';
@@ -523,7 +524,7 @@ export function ToolCallsGroup({
   const [prefs] = usePreferences();
   const [, bump] = useState(0);
   const override = readFoldChoice(FOLD_STATE_KEYS.activityGroup, foldId);
-  const showMore = override ?? (live && prefs.conversationSteps === 'verbose');
+  const showMore = override ?? (live && (prefs.conversationSteps === 'verbose' || toolCalls.some(t => t.name === 'agy_step')));
 
   if (!toolCalls.length) return null;
 
@@ -565,7 +566,9 @@ export function ToolCallsGroup({
               startedAt={thoughtStartedAt}
             />
           )}
-          {toolCalls.map((tc) => (
+          {toolCalls.map((tc) => tc.name === 'agy_step' ? (
+            <AgyStep key={tc.id} tc={tc} openChange={openChange} />
+          ) : (
             <ToolCallRow key={tc.id} tc={tc} openChange={openChange} live={live}
               verbose={prefs.conversationSteps === 'verbose'} showSummary={toolCalls.length > 1} />
           ))}

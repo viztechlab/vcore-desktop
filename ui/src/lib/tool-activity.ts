@@ -202,6 +202,10 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 export function toolLabel(tc: ActivityToolCallLike): string {
+  if (tc.name === 'agy_step') {
+    const name = String(parseToolArgs(tc).tool ?? 'Step').replace(/[_-]+/g, ' ');
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
   const known = TOOL_LABELS[tc.name];
   if (known) return known;
   const friendly = tc.name
@@ -228,6 +232,12 @@ export interface ToolSubject {
 /** The secondary text beside a tool's title (file path, command, query...). */
 export function toolSubject(tc: ActivityToolCallLike): ToolSubject | null {
   const args = parseToolArgs(tc);
+  if (tc.name === 'agy_step') {
+    const p = (args.parameters ?? {}) as Record<string, unknown>;
+    const text = firstString(p.CommandLine, p.Command, p.TargetFile, p.AbsolutePath, p.DirectoryPath, p.SearchPath,
+      p.Query, p.Pattern, p.command, p.path, p.file_path, p.query, p.url);
+    return text ? { text, mono: true } : null;
+  }
   const path = firstString(args.path, args.file_path, args.file, args.filename, args.dir, args.from);
   switch (tc.name) {
     case 'read_file':
@@ -321,6 +331,11 @@ function countLabel(count: number, one: string, many: string): string {
  * "Edited TurnWorkFold.tsx · Ran 1 command · Explored 2 files, 1 search".
  */
 export function summarizeActivityLabel(calls: ReadonlyArray<ActivityToolCallLike>, thinkingCount = 0): string {
+  if (calls.length && calls.every(t => t.name === 'agy_step')) {
+    const failed = calls.filter(t => isFailedToolStatus(t.status)).length;
+    return 'Antigravity · ' + calls.length + (calls.length === 1 ? ' step' : ' steps') +
+      (failed ? ' · ' + failed + ' failed' : '') + ' · ' + String(parseToolArgs(calls[0]).location);
+  }
   const changedFiles = new Set<string>();
   let changedWithoutPath = 0;
   const readFiles = new Set<string>();
@@ -638,6 +653,10 @@ export function activityHeadline(tools: ActivityToolCallLike[], focus?: string, 
     if(isRunningToolStatus(tool.status)) { latest=tool; break; }
   }
   const args = latest ? parseToolArgs(latest) : {};
+  if (latest?.name === 'agy_step') {
+    const subject = toolSubject(latest)?.text;
+    return clipText([String(args.location), toolLabel(latest), subject].filter(Boolean).join(' · '), 120);
+  }
   const detail = firstString(args.summary,args.toolSummary,args.description);
   if (latest && isRunningToolStatus(latest.status)) {
     if(detail) return clipText(detail,120);

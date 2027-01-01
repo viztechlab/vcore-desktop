@@ -1,5 +1,7 @@
 #[path = "compaction.rs"]
 mod compaction;
+#[path = "agy_activity.rs"]
+mod agy_activity;
 
 use crate::media_proxy::{prepare_messages, MediaCache};
 use crate::prompt::build_prompt_parts;
@@ -572,8 +574,10 @@ impl AgentRunner {
 
         let remote=vcore_remote::workspace::binding(&self.db,&cfg.thread_id).await?;
         let mut registry_inner = BuiltinRegistry::new();
+        let mut agy_location=String::from("Local");
         if let Some((id,_))=&remote {
             let ws=vcore_remote::get_workspace(&self.db,id).await?;
+            agy_location=format!("{} / {}",if ws.transport=="exe" {"Windows"} else {"SSH"},ws.name);
             registry_inner.remote_schema(ws.transport=="exe" || ws.agent_capabilities["agentInstalled"]==true);
         }
         if self.pilot_verify { registry_inner.enable_pilot_verification(); }
@@ -966,7 +970,7 @@ impl AgentRunner {
                 None => estimate_history_tokens(&system, &history,
                     estimate_tool_schema_tokens(&registry.active_definitions(&cfg.mode, &searched_tools))),
             };
-            if estimate >= compaction::ceiling(context_window) && !history.is_empty()
+            if cfg.provider_type!="antigravity" && estimate >= compaction::ceiling(context_window) && !history.is_empty()
                 && !history.last().is_some_and(compaction::is_checkpoint)
             {
                 let comp_id = tokio::select! {
@@ -1090,6 +1094,7 @@ impl AgentRunner {
             let mut stream_finish_reason = String::from("stop");
             let mut latest_usage: Option<UsageStats> = None;
             let mut tool_order: Vec<String> = Vec::new();
+            let mut agy=agy_activity::Timeline::default();
             let mut tool_names: HashMap<String, String> = HashMap::new();
             let mut tool_arg_bufs: HashMap<String, String> = HashMap::new();
             let mut last_err: Option<anyhow::Error> = None;
@@ -1132,6 +1137,10 @@ impl AgentRunner {
                     restore_scope(&mut prepared_messages, &scope, &history);
                     let mut custom_headers = backend.custom_headers.clone();
                     if backend.provider_type == "antigravity" {
+                        let _ = tx.send(AgentEvent::Focus {
+                            thread_id: cfg.thread_id.clone(),
+                            focus: format!("Antigravity / {agy_location}"),
+                        }).await;
                         let map = custom_headers.get_or_insert_with(HashMap::new);
                         map.insert(
                             "x-vcore-cwd".to_string(),
@@ -1139,7 +1148,7 @@ impl AgentRunner {
                         );
                         map.insert(
                             "x-vcore-permission-mode".to_string(),
-                            cfg.permission_mode.clone(),
+                            if cfg.mode=="agent" { cfg.permission_mode.clone() } else { "deny-readonly".into() },
                         );
                     }
                     let req = LlmRequest {
@@ -1170,7 +1179,17 @@ impl AgentRunner {
                     let llm_client = self.llm.clone();
                     let custom_llm = self.custom_llm.clone();
                     let llm_cancel = cancel.clone();
+                    let agy_remote=remote.clone();
+                    let agy_db=self.db.clone();
+                    let agy_key=self.remote_key;
+                    let unsupported_agy=self.workspace_call.is_some() || team || !cfg.is_admin;
                     let llm_task = tokio::spawn(async move {
+                        if req.provider_type=="antigravity" {
+                            anyhow::ensure!(!unsupported_agy, "Use Antigravity in your own private local or remote workspace.");
+                            if let Some(binding)=agy_remote{
+                                return agy_activity::remote_turn(&agy_db,agy_key,binding,req,llm_tx).await;
+                            }
+                        }
                         if let Some(hook) = custom_llm {
                             if req.provider_type == "opencode_local" {
                                 return hook(req, llm_tx, llm_cancel).await;
@@ -1205,6 +1224,15 @@ impl AgentRunner {
                                         }
                                         acc_thinking.push_str(&delta);
                                         let _ = tx.send(AgentEvent::Thinking { thread_id: cfg.thread_id.clone(), message_id: msg_id.clone(), delta }).await;
+                                    }
+                                    LlmEvent::HarnessStep {step} => {
+                                        if let Some(i)=agy.update(step,&agy_location,&msg_id) {
+                                            agy.emit(i,&tx,&cfg.thread_id,&msg_id).await;
+                                            if let Err(error) = agy.persist(&self.db,&msg_id).await {
+                                                llm_task.abort();
+                                                return Err(error);
+                                            }
+                                        }
                                     }
                                     LlmEvent::ThinkingBlock { block } => {
                                         acc_thinking_blocks.push(block);
@@ -1249,8 +1277,10 @@ impl AgentRunner {
                     }
 
                     if attempt_err.is_none() {
-                        if let Ok(Err(e)) = llm_task.await {
-                            attempt_err = Some(e);
+                        match llm_task.await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => attempt_err = Some(e),
+                            Err(e) => attempt_err = Some(anyhow!("Model stream interrupted: {e}")),
                         }
                     } else {
                         let _ = llm_task.await;
@@ -1265,7 +1295,7 @@ impl AgentRunner {
                             let emitted_anything = acc_text.len() > start_text_len || tool_order.len() > start_tools_len;
                             let kind = classify_llm_error(&e.to_string());
                             last_err = Some(e);
-                            if emitted_anything {
+                            if emitted_anything || backend.provider_type=="antigravity" {
                                 // Mid-stream failure: cannot safely replay onto another backend.
                                 break 'attempt_loop;
                             }
@@ -1334,6 +1364,7 @@ impl AgentRunner {
                 }
             }
 
+            agy.finish(&tx,&cfg.thread_id,&msg_id,&self.db).await?;
             if !succeeded && !cancel.is_cancelled() {
                 let err = last_err.unwrap_or_else(|| anyhow!("All configured backends failed"));
                 sqlx::query("UPDATE cowork_messages SET content = ?, status = 'failed', error_message = ? WHERE id = ?")
@@ -1460,7 +1491,7 @@ impl AgentRunner {
                 Value::Object(obj).to_string()
             };
 
-            let running_records: Vec<Value> = executed_calls
+            let mut running_records: Vec<Value> = executed_calls
                 .iter()
                 .map(|tc| {
                     json!({
@@ -1474,6 +1505,7 @@ impl AgentRunner {
                 .collect();
             // Kept for cancellation cleanup after `executed_calls` is consumed by the loop.
             let all_calls = executed_calls.clone();
+            running_records.extend(agy.records.iter().cloned());
             let tc_json = if running_records.is_empty() {
                 None
             } else {
@@ -1853,7 +1885,7 @@ impl AgentRunner {
                 }
             }
 
-            let mut tool_records: Vec<Value> = Vec::new();
+            let mut tool_records: Vec<Value> = agy.records;
             let mut pending_tool_media: Vec<(String, String, Option<String>)> = Vec::new();
             let mut results = Vec::new();
             for tc in executed_calls {
@@ -2888,6 +2920,7 @@ impl AgentRunner {
 
             let empty_searched: HashSet<String> = HashSet::new();
             let binding=vcore_remote::workspace::binding(&self.db,&parent_ctx.thread_id).await?;
+            anyhow::ensure!(backend.provider_type!="antigravity","Delegate native tasks within Antigravity.");
             let sub_tools: Vec<vcore_llm::ToolDefinition> = registry
                 .active_definitions(sub_mode, &empty_searched)
                 .into_iter()
@@ -3385,6 +3418,7 @@ fn replay_persisted_tool_calls(
     let mut tool_msgs: Vec<ChatMessage> = Vec::with_capacity(calls.len());
 
     for (idx, tc) in calls.iter().enumerate() {
+        if tc["observation"]==true || tc["name"]=="agy_step" { continue; }
         let name = tc
             .get("name")
             .and_then(Value::as_str)

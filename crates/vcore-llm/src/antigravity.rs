@@ -3,7 +3,7 @@
 //!
 //! Uses only the documented headless CLI commands:
 //! - `agy --version`
-//! - `agy -p ... --output-format stream-json --disable-slash-commands [--conversation <id>]`
+//! - `agy --input-format stream-json --output-format stream-json --disable-slash-commands [--conversation <id>]`
 //! - `agy usage --json`
 //!
 //! Never probes internal desktop services or reads private credentials.
@@ -1420,6 +1420,108 @@ fn extract_stream_json_usage(val: &Value) -> Option<UsageStats> {
     })
 }
 
+// Keep history out of argv, including on Windows where CreateProcessW caps it at 32767 UTF-16 units.
+fn configure_print(cmd: &mut Command, permission: &str) {
+    cmd.args(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"])
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    match permission {
+        "allow" => { cmd.arg("--dangerously-skip-permissions"); }
+        "auto" => { cmd.args(["--mode", "auto"]); }
+        "deny-readonly" | "readonly" | "sandbox" => { cmd.args(["--mode", "plan", "--sandbox"]); }
+        _ => {}
+    }
+}
+
+async fn write_turn(mut input: impl tokio::io::AsyncWrite + Unpin, prompt: String) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let event = serde_json::json!({"event":"user","message":{"content":prompt}});
+    let mut line = serde_json::to_vec(&event)?;
+    line.push(b'\n');
+    input.write_all(&line).await?;
+    input.shutdown().await?;
+    Ok(())
+}
+
+fn configure_turn(cmd: &mut Command, req: &LlmRequest, cached_conv: Option<&str>) {
+    let model_id = req.model_id.trim();
+    if !model_id.is_empty() && !model_id.eq_ignore_ascii_case("default") && !model_id.eq_ignore_ascii_case("auto") {
+        let model_arg = apply_thinking_level_suffix(model_id, req.thinking_level.as_deref());
+        cmd.arg("--model").arg(model_arg);
+    }
+    if let Some(conv_id) = cached_conv {
+        cmd.arg("--conversation").arg(conv_id);
+    }
+    let permission = req.custom_headers.as_ref()
+        .and_then(|h| h.get("x-vcore-permission-mode"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    configure_print(cmd, &permission);
+
+    if let Some(ms) = req.timeout_ms.filter(|&v| v > 0) {
+        let secs = (ms / 1000).max(5);
+        cmd.arg("--print-timeout").arg(format!("{secs}s"));
+    }
+
+}
+
+pub struct AgyStream {
+    key: Option<String>,
+    pub saw_output: bool,
+    pub finished: bool,
+}
+
+impl AgyStream {
+    fn new(key: Option<String>) -> Self {
+        Self { key, saw_output: false, finished: false }
+    }
+
+    pub fn remote(req: &LlmRequest, scope: &str) -> Result<(Self, Vec<String>, String)> {
+        let key = req.prompt_cache_key.as_ref().map(|k|format!("remote:{scope}:{k}"));
+        let resume = key.as_deref().and_then(get_cached_session);
+        let prompt = format_messages_for_cli(req, resume.is_some());
+        anyhow::ensure!(!prompt.trim().is_empty(), "Missing remote Antigravity prompt");
+        let mut cmd = Command::new("agy");
+        configure_turn(&mut cmd, req, resume.as_deref());
+        let args = cmd.as_std().get_args().map(|v|v.to_string_lossy().into_owned()).collect();
+        let line = serde_json::json!({"event":"user","message":{"content":prompt}}).to_string() + "\n";
+        Ok((Self::new(key),args,line))
+    }
+
+    pub async fn line(&mut self, line: &str, tx: &mpsc::Sender<LlmEvent>) -> Result<()> {
+        if line.is_empty() {return Ok(());}
+        let Ok(val) = serde_json::from_str::<Value>(line) else {
+            self.saw_output = true;
+            tx.send(LlmEvent::TextDelta { delta:format!("{line}\n") }).await?;
+            return Ok(());
+        };
+        if let Some(error) = stream_error(&val) {return Err(anyhow!(error));}
+        self.finished |= val["result"].is_object();
+        let (conv_id, text) = extract_stream_json_delta(&val, self.saw_output);
+        if let (Some(key), Some(cid)) = (self.key.as_deref(), conv_id.as_deref()) {
+            set_cached_session(key, cid);
+        }
+        if let Some(step) = val.get("step_update") {
+            if step["step_index"].is_u64() && (step["step_type"]=="tool" || step["subagent_info"].is_object()
+                || (step["state"]=="DONE" && step["usage"].is_object())) {
+                tx.send(LlmEvent::HarnessStep { step:step.clone() }).await?;
+            }
+        }
+        if let Some(usage) = extract_stream_json_usage(&val) {
+            tx.send(LlmEvent::Usage { usage }).await?;
+        }
+        if let Some(thought) = extract_stream_json_thinking(&val) {
+            tx.send(LlmEvent::ThinkingDelta { delta:thought }).await?;
+        } else if let Some(delta) = text.filter(|s|!s.is_empty()) {
+            self.saw_output |= !delta.trim().is_empty();
+            tx.send(LlmEvent::TextDelta { delta }).await?;
+        }
+        Ok(())
+    }
+}
+
 /// Run the prompt through the local `agy` CLI in headless mode with per-thread session
 /// resume and workspace `cwd`, streaming `TextDelta` chunks in real time.
 pub async fn stream_antigravity_cli(
@@ -1448,41 +1550,7 @@ pub async fn stream_antigravity_cli(
     }
 
     let mut cmd = Command::new(&agy_path);
-    let model_id = req.model_id.trim();
-    if !model_id.is_empty() && !model_id.eq_ignore_ascii_case("default") && !model_id.eq_ignore_ascii_case("auto") {
-        let model_arg = apply_thinking_level_suffix(model_id, req.thinking_level.as_deref());
-        cmd.arg("--model").arg(model_arg);
-    }
-    if let Some(conv_id) = cached_conv.as_deref() {
-        cmd.arg("--conversation").arg(conv_id);
-    }
-    cmd.arg("-p")
-        .arg(&prompt)
-        .kill_on_drop(true)
-        .arg("--output-format")
-        .arg("stream-json")
-        .arg("--disable-slash-commands")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    // Sync VCORE permission mode (`allow` -> skip permissions, `deny-readonly` -> sandbox).
-    if let Some(perm) = req
-        .custom_headers
-        .as_ref()
-        .and_then(|h| h.get("x-vcore-permission-mode"))
-        .map(|s| s.trim().to_ascii_lowercase())
-    {
-        match perm.as_str() {
-            "allow" | "auto" | "bypass" => {
-                cmd.arg("--dangerously-skip-permissions");
-            }
-            "deny-readonly" | "readonly" | "sandbox" => {
-                cmd.arg("--sandbox");
-            }
-            _ => {}
-        }
-    }
+    configure_turn(&mut cmd, &req, cached_conv.as_deref());
 
     // Prefer explicit `x-vcore-cwd` from the agent runner, falling back to system prompt extraction.
     let explicit_cwd = req
@@ -1496,11 +1564,6 @@ pub async fn stream_antigravity_cli(
         cmd.current_dir(cwd);
     }
 
-    if let Some(ms) = req.timeout_ms.filter(|&v| v > 0) {
-        let secs = (ms / 1000).max(5);
-        cmd.arg("--print-timeout").arg(format!("{secs}s"));
-    }
-
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000);
@@ -1510,6 +1573,9 @@ pub async fn stream_antigravity_cli(
         .spawn()
         .map_err(|e| anyhow!("Failed to launch Antigravity CLI ({}): {e}", agy_path.display()))?;
 
+    let stdin = child.stdin.take().ok_or_else(|| anyhow!("Antigravity CLI did not open stdin."))?;
+    // Drain both output pipes while writing. The CLI can emit startup events before reading.
+    let input_task = tokio::spawn(write_turn(stdin, prompt));
     let stdout = child
         .stdout
         .take()
@@ -1525,7 +1591,7 @@ pub async fn stream_antigravity_cli(
     });
 
     let mut lines = BufReader::new(stdout).lines();
-    let mut saw_output = false;
+    let mut stream = AgyStream::new(thread_key.map(str::to_owned));
     let mut cli_error = None;
 
     while let Some(line) = lines.next_line().await? {
@@ -1533,45 +1599,8 @@ pub async fn stream_antigravity_cli(
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-            if let Some(error) = stream_error(&val) {
-                cli_error = Some(error);
-                continue;
-            }
-            let (conv_id, text) = extract_stream_json_delta(&val, saw_output);
-            if let (Some(key), Some(cid)) = (thread_key, conv_id.as_deref()) {
-                set_cached_session(key, cid);
-            }
-            if let Some(usage) = extract_stream_json_usage(&val) {
-                let _ = tx.send(LlmEvent::Usage { usage }).await;
-            }
-            if let Some(thought) = extract_stream_json_thinking(&val) {
-                if tx.send(LlmEvent::ThinkingDelta { delta: thought }).await.is_err() {
-                    let _ = child.kill().await;
-                    return Ok(());
-                }
-                continue;
-            }
-            if let Some(delta) = text.filter(|s| !s.is_empty()) {
-                saw_output |= !delta.trim().is_empty();
-                if tx.send(LlmEvent::TextDelta { delta }).await.is_err() {
-                    let _ = child.kill().await;
-                    return Ok(());
-                }
-            }
-        } else {
-            // Fallback for plain text lines if CLI output is non-JSON.
-            saw_output = true;
-            if tx
-                .send(LlmEvent::TextDelta {
-                    delta: format!("{line}\n"),
-                })
-                .await
-                .is_err()
-            {
-                let _ = child.kill().await;
-                return Ok(());
-            }
+        if let Err(error) = stream.line(trimmed, &tx).await {
+            cli_error = Some(error.to_string());
         }
     }
 
@@ -1580,6 +1609,7 @@ pub async fn stream_antigravity_cli(
         .await
         .map_err(|e| anyhow!("Failed waiting for Antigravity CLI: {e}"))?;
     let err_txt = stderr_task.await.unwrap_or_default();
+    let input_result = input_task.await?;
 
     if !status.success() || cli_error.is_some() {
         // Clear stale conversation ID if resuming failed so the next turn starts fresh.
@@ -1598,7 +1628,8 @@ pub async fn stream_antigravity_cli(
         return Err(anyhow!("Antigravity CLI error: {detail}"));
     }
 
-    if !saw_output {
+    input_result.map_err(|e| anyhow!("Could not send the prompt to Antigravity CLI: {e}"))?;
+    if !stream.saw_output {
         if !err_txt.is_empty() {
             return Err(anyhow!("Antigravity CLI error: {err_txt}"));
         }
@@ -1619,6 +1650,43 @@ mod tests {
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
+
+    #[tokio::test]
+    async fn agy_native_tool_is_only_an_observation_and_usage_is_final() {
+        let (tx,mut rx)=mpsc::channel(8);
+        let mut stream=AgyStream::new(None);
+        let tool=serde_json::json!({"event":"step_update","step_update":{
+            "step_index":4,"step_type":"tool","state":"DONE","tool_name":"run_command",
+            "usage":{"input_tokens":3},"tool_info":{"error":{"message":"denied"}}}});
+        stream.line(&tool.to_string(),&tx).await.unwrap();
+        assert!(matches!(rx.recv().await,Some(LlmEvent::HarnessStep{step}) if step["tool_info"]["error"]["message"]=="denied"));
+        assert!(rx.try_recv().is_err());
+        let result=serde_json::json!({"result":{"response":"Done","usage":{"input_tokens":5}}});
+        stream.line(&result.to_string(),&tx).await.unwrap();
+        assert!(matches!(rx.recv().await,Some(LlmEvent::Usage{usage}) if usage.input_tokens==5));
+        assert!(matches!(rx.recv().await,Some(LlmEvent::TextDelta{delta}) if delta=="Done"));
+        assert!(stream.finished && stream.saw_output);
+    }
+
+    #[tokio::test]
+    async fn agy_long_history_is_one_stdin_turn_and_auto_keeps_permissions() {
+        let mut cmd = Command::new("agy");
+        configure_print(&mut cmd, "auto");
+        let args: Vec<_> = cmd.as_std().get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(args, ["--input-format", "stream-json", "--output-format", "stream-json",
+            "--disable-slash-commands", "--mode", "auto"]);
+        let prompt = "line\n\"quoted\" \u{3042} \u{1f600}\r\n".repeat(6000);
+        let (writer, mut reader) = tokio::io::duplex(1024);
+        let send = tokio::spawn(write_turn(writer, prompt.clone()));
+        let mut wire = String::new();
+        reader.read_to_string(&mut wire).await.unwrap();
+        send.await.unwrap().unwrap();
+        assert_eq!(wire.lines().count(), 1);
+        assert!(wire.ends_with('\n'));
+        let event: Value = serde_json::from_str(&wire).unwrap();
+        assert_eq!(event["event"], "user");
+        assert_eq!(event["message"]["content"], prompt);
+    }
 
     #[test]
     fn agy_stream_emits_only_agent_deltas_and_uses_final_totals() {

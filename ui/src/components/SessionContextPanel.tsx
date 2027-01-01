@@ -529,7 +529,6 @@ export function SessionContextPanel({
           </div>
         </div>
 
-        {controls && <RunControls {...controls} messages={messages} />}
         {/* Context usage */}
         <div className="mt-3 rounded-lg border border-[var(--border-muted)] bg-[var(--bg)]/40 px-3 py-2.5">
           <div className="flex items-baseline justify-between">
@@ -792,6 +791,7 @@ export function SessionContextPanel({
         ) : null}
 
         {/* Raw messages */}
+        {controls && <RunControls {...controls} messages={messages} />}
         <div className="mt-4">
           <div className="text-[0.6875rem] text-[var(--text-muted)]">Raw Messages</div>
           {rawEntries.length === 0 ? (

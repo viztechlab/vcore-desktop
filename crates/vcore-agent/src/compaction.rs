@@ -370,6 +370,7 @@ impl AgentRunner {
         overflow: bool,
         background: bool,
     ) -> Result<Summary> {
+        anyhow::ensure!(backend.provider_type!="antigravity","Use native AGY conversation management or select an API model for compaction.");
         let previous = history.first().filter(|m| is_checkpoint(m));
         let first = usize::from(previous.is_some());
         anyhow::ensure!(history.len() > first, "Nothing to compact yet");
@@ -696,6 +697,84 @@ mod tests {
     async fn seed(runner: &AgentRunner, id: &str, role: &str, text: &str) {
         sqlx::query("INSERT INTO cowork_messages(id,thread_id,sender_type,sender_name,content,created_at,status) VALUES (?,'compact',?,'test',?,?,'sent')")
             .bind(id).bind(role).bind(text).bind(Utc::now().to_rfc3339()).execute(runner.db.pool()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn remote_agy_stream_persists_observations_and_cleans_up_on_stop() {
+        use axum::{Json,Router,routing::post};
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+        for stop in [false,true] {
+            let (runner,mut cfg)=fixture().await;
+            let db=runner.db.clone();
+            cfg.provider_type="antigravity".into();
+            cfg.permission_mode="auto".into();
+            cfg.is_admin=true;
+            let key=[7;32];
+            let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let owner:String=sqlx::query_scalar("SELECT owner_id FROM cowork_threads WHERE id='compact'").fetch_one(db.pool()).await.unwrap();
+            let ws=vcore_remote::create_workspace(&db,&key,&owner,serde_json::from_value(json!({
+                "name":"Fixture","transport":"exe","baseUrl":format!("http://{}",listener.local_addr().unwrap()),"token":"test"
+            })).unwrap()).await.unwrap().0;
+            sqlx::query("INSERT INTO remote_threads(thread,remote,folder) VALUES ('compact',?,'D:/repo')")
+                .bind(ws.id).execute(db.pool()).await.unwrap();
+            seed(&runner,"request","user","Read the remote fixture").await;
+            let cleaned=Arc::new(Notify::new());
+            let deleted=cleaned.clone();
+            let started=Arc::new(Notify::new());
+            let ready=started.clone();
+            let app=Router::new().route("/api/write",post(|Json(body):Json<Value>|async move {
+                assert!(body["path"].as_str().unwrap().starts_with("D:/repo/.vcore-agy-"));
+                assert!(body["base64"].is_string());
+                Json(json!({"written":true}))
+            })).route("/api/delete",post(move ||async move {deleted.notify_one();Json(json!({"deleted":true}))}))
+            .route("/api/exec",post(move |Json(body):Json<Value>|async move {
+                assert_eq!(body["cwd"],"D:/repo");
+                assert_eq!(body["stream"],true);
+                assert!(!body["command"].as_str().unwrap().contains("Read the remote fixture"));
+                ready.notify_one();
+                if stop {tokio::time::sleep(std::time::Duration::from_secs(30)).await;}
+                let mut wire=String::new();
+                for event in [
+                    json!({"step_update":{"step_type":"tool","step_index":3,"state":"ACTIVE","tool_name":"run_command"}}),
+                    json!({"step_update":{"step_type":"tool","step_index":3,"state":"DONE","tool_info":{"output":"hello"},"duration_seconds":0.3}}),
+                    json!({"step_update":{"step_type":"tool","step_index":4,"state":"DONE","subagent_info":{"subagents":[{"type_name":"review","role":"review changes"}]}}}),
+                    json!({"result":{"response":"Done.","status":"SUCCESS","usage":{"input_tokens":33,"output_tokens":2}}})
+                ]{
+                    let text=event.to_string()+"\n";
+                    for data in [&text[..5],&text[5..]]{
+                        wire+=&(json!({"stream":"stdout","data":data}).to_string()+"\n");
+                    }
+                }
+                wire+"{\"type\":\"exit\",\"exit\":0}\n"
+            }));
+            let server=tokio::spawn(async move{axum::serve(listener,app).await.unwrap()});
+            let (tx,mut rx)=mpsc::channel(128);
+            let cancel=CancellationToken::new();
+            let token=cancel.clone();
+            let run=tokio::spawn(async move{runner.with_remote_key(key).run(cfg,token,tx).await});
+            if stop {
+                tokio::time::timeout(std::time::Duration::from_secs(5),started.notified()).await.unwrap();
+                cancel.cancel();
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(8),run).await.unwrap().unwrap().unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5),cleaned.notified()).await.unwrap();
+            server.abort();
+            if !stop {
+                let mut statuses=Vec::new();
+                while let Some(event)=rx.recv().await{
+                    if let AgentEvent::Tool{status,..}=event {statuses.push(status);}
+                }
+                assert_eq!(statuses,["running","ok","ok"]);
+                let (content,raw):(String,String)=sqlx::query_as("SELECT content,tool_calls_json FROM cowork_messages WHERE sender_type='assistant'").fetch_one(db.pool()).await.unwrap();
+                assert_eq!(content,"Done.");
+                let saved:Value=serde_json::from_str(&raw).unwrap();
+                assert_eq!(saved[0]["result"]["output"],"hello");
+                assert_eq!(saved[0]["args"]["location"],"Windows / Fixture");
+                assert_eq!(saved[1]["result"]["subagents"][0]["name"],"review");
+                assert!(replay_persisted_tool_calls(&raw,0).is_none());
+            }
+        }
     }
 
     #[tokio::test]

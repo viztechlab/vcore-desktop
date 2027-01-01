@@ -68,6 +68,24 @@ The preview compares the current files with each checkout's starting commit usin
 
 **Model rates** saves USD prices per million tokens for this chat, keyed by backend and model. Enter both input and output rates. Zero is a valid price. Missing cache prices use the input rate. A changed model needs new rates. The recorded estimate covers reported native response rounds including subagents. It excludes ancillary services, compaction, failed retries and provider-specific fees. Missing usage or pricing makes the total unavailable. Each recorded step contains cumulative usage for its run. Use the last snapshot per run to avoid counting earlier steps twice. A run interrupted during a task may omit usage since the last snapshot. Compare runs shows the subtotal for priced snapshots and the number of runs covered. Benchmark costs appear separately in the results.
 
+## Antigravity CLI
+
+The first turn after switching providers can include replayed tool outputs. On Windows even a short new message can exceed the CreateProcessW command line limit (error 206). Use the [official headless protocol](https://antigravity.google/docs/cli/headless/) with stream-json input and output. Write one JSON user event to stdin, close the pipe and drain both output streams concurrently. Keep prompts out of argv. Auto uses the CLI's auto mode. Only an explicit Allow all requests unconditional tool approval. Plan and sandbox flags do not establish an OS-level read-only boundary.
+
+Keep Antigravity in control of its own tools and authentication. The [Google FAQ](https://antigravity.google/docs/faq/) permits supported CLI wrappers and delegated agent tasks. Do not expose individual entitlements to other users, export credentials or use the CLI as a raw inference proxy.
+
+### Live activity and remote execution
+
+For a private chat using the Antigravity provider, open the turn activity in ChatStage. The location shows Local, Windows or SSH and the workspace name when remote. Expand a step to inspect its parameters, output, error, subagents and reported usage. Time and token counts appear when the CLI supplies them. A fragment diff compares only the reported replacement strings. Full diffs require a reported patch or a confirmed new file. An agent may run a shell command without supplying any diff. A child session shows its reported role and conversation ID. Its internal steps are only available if exposed by AGY.
+
+Native steps are observations. Never feed them through VCORE tool dispatch or replay them as model tool calls. The timeline merges ACTIVE and DONE updates by message and step index. Per-step usage is informational. Only the final result contributes to billing. The first 512 steps are recorded with bounded previews. Treat the chat database like a terminal transcript because arguments and output may contain private data.
+
+Install and sign in to the official CLI on the target under the account that runs SSH or the Windows agent. The direct remote folder decides execution and conversation scope. A remote error must not retry the task locally. Linked peers, guest runs and team channels cannot start a native AGY turn. Choose an API model for VCORE compaction. AGY maintains its own conversation.
+
+- Linux requires SSH, Python 3 and agy on PATH or under ~/.local/bin or ~/.agy/bin. The supervisor holds the SSH input open while delivering EOF to AGY. Closing the transport signals cancellation.
+- Windows requires the authenticated HTTPS agent with streaming exec, PowerShell and write access to the selected folder. Exec has no stdin. A random .vcore-agy-*.ndjson file temporarily holds the turn, including any replayed history. The helper removes it before launching the CLI. A second cleanup request runs on drop. Use trusted folders only. If interrupted during upload, check for a leftover file. The Windows agent caps a run at 30 minutes.
+- Stop closes the local stream. Check the remote machine after a network interruption before starting a replacement job. A disconnect cannot guarantee that all external effects stopped.
+
 ## Regression checks
 
 Run from the repository root in PowerShell.

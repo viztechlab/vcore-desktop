@@ -229,7 +229,14 @@ export function writeRoomView(roomId: string, view: RoomViewState | null): void 
 }
 
 export function readTheme(): 'dark' | 'light' {
-  return readRaw(KEYS.theme) === 'light' ? 'light' : 'dark';
+  const stored = readRaw(KEYS.theme);
+  if (stored === 'light') return 'light';
+  if (stored === 'dark') return 'dark';
+  // Fresh installs default to System: follow the OS until the user picks one.
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  return 'dark';
 }
 
 export function writeTheme(theme: 'dark' | 'light'): void {

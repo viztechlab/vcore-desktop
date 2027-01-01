@@ -435,7 +435,7 @@ function mergeToolCalls(m: MessageDto, live: LiveToolChip[] | undefined): UiTool
         // Live progress args (which carry args.progress) beat the persisted
         // snapshot, which only holds the original tool arguments.
         args: mapped.args ?? p.args,
-        result: p.result ?? mapped.result,
+        result: p.name === 'agy_step' ? mapped.result ?? p.result : p.result ?? mapped.result,
         startedAt: mapped.startedAt ?? p.startedAt,
       });
     }),

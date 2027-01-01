@@ -1622,7 +1622,8 @@ export function App() {
           void vcoreApi.listPlans(activeThreadId).then(rows => { if (current()) setPlans(rows); }).catch(() => {});
         if (/^note_(create|delete)$/.test(p.name))
           void vcoreApi.listNotes(activeThreadId).then(rows => { if (current()) setNotes(rows); }).catch(() => {});
-        if (/^(apply_patch|git|edit|write_file|move_file|delete_file|terminal_run)$/.test(p.name))
+        if (/^(apply_patch|git|edit|write_file|move_file|delete_file|terminal_run)$/.test(p.name) ||
+            (p.name === 'agy_step' && /write|edit|replace|command|delete|patch/.test(String((p.args as { tool?: string })?.tool))))
           window.dispatchEvent(new Event('vcore:git-refresh'));
         if (p.name === 'apply_patch' || p.name === 'git')
           setPreviewRefresh(prev => ({ ...prev, [activeThreadId]: (prev[activeThreadId] ?? 0) + 1 }));
@@ -5299,9 +5300,11 @@ export function App() {
 
       <LocalFileMenu
         menu={localFileMenu}
+        workspacePath={workspaceResolvedPath}
         onClose={() => setLocalFileMenu(null)}
         onOpen={(path) => runLocalFileMenuAction(path, 'open')}
         onReveal={(path) => runLocalFileMenuAction(path, 'reveal')}
+        onPreview={(path) => openPreviewFile(path)}
       />
 
       <NewDirectMessageModal

@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import {
   readExecMode,
   readPermMode,
-  readTheme,
   writeExecMode,
   writePermMode,
   writeTheme,
@@ -141,7 +140,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   savedThemes: [],
   darkCustom: null,
   lightCustom: null,
-  themeMode: 'dark',
+  themeMode: 'system',
   contrast: 'default',
   uiFont: 'inter',
   codeFont: 'jetbrains',
@@ -262,7 +261,6 @@ const MANAGED_THEME_VARS = [
 export function readPreferences(): AppPreferences {
   const base: AppPreferences = {
     ...DEFAULT_PREFERENCES,
-    themeMode: readTheme(),
     defaultExecMode: readExecMode(),
     defaultPermMode: readPermMode(),
   };
