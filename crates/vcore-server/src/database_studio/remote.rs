@@ -668,9 +668,10 @@ pub(super) async fn tx_query(owner: &str, tx_id: &str, args: &Value) -> Result<V
         .get_mut(tx_id)
         .ok_or_else(|| anyhow!("Transaction is no longer active."))?;
     tx.last_used = Instant::now();
+    let row_limit = super::query_row_limit(args);
     let mut out = match &mut tx.conn {
-        RemoteTxConn::Pg(c) => collect_rows!(&mut **c, sql, MAX_ROWS),
-        RemoteTxConn::My(c) => collect_rows!(&mut **c, sql, MAX_ROWS),
+        RemoteTxConn::Pg(c) => collect_rows!(&mut **c, sql, row_limit),
+        RemoteTxConn::My(c) => collect_rows!(&mut **c, sql, row_limit),
     };
     out["inTransaction"] = json!(true);
     Ok(out)
@@ -935,7 +936,7 @@ pub(super) async fn dispatch(args: &Value) -> Result<Value> {
         return windows(args, "").await;
     }
     ensure!(
-        matches!(op, "test" | "query" | "schema" | "databases"),
+        matches!(op, "test" | "query" | "schema" | "databases" | "explain"),
         "Invalid operation."
     );
     if op == "query" {
@@ -1030,16 +1031,17 @@ pub(super) async fn dispatch(args: &Value) -> Result<Value> {
     } else {
         field(args, "sql")
     };
+    let row_limit = super::query_row_limit(args);
     let mut out = match kind {
         "postgres" => {
             let pool = get_pg_pool(src).await?;
             let mut conn = pool.acquire().await?;
-            collect_rows!(&mut *conn, query, MAX_ROWS)
+            collect_rows!(&mut *conn, query, row_limit)
         }
         "mysql" => {
             let pool = get_mysql_pool(src).await?;
             let mut conn = pool.acquire().await?;
-            collect_rows!(&mut *conn, query, MAX_ROWS)
+            collect_rows!(&mut *conn, query, row_limit)
         }
         "sqlserver" | "odbc" => {
             let mut resolved_args = args.clone();
@@ -1173,7 +1175,12 @@ mod win_worker {
         }
         let payload = format!(
             "{}\n",
-            json!({"op": args["op"], "src": args["source"], "sql": sql})
+            json!({
+                "op": args["op"],
+                "src": args["source"],
+                "sql": sql,
+                "maxRows": super::query_row_limit(args)
+            })
         );
         let worker = slot.as_mut().unwrap();
         if let Err(e) = worker.stdin.write_all(payload.as_bytes()).await {
@@ -1196,10 +1203,51 @@ mod win_worker {
             *slot = None;
             bail!("Windows database provider exited unexpectedly.");
         }
-        let v: Value = serde_json::from_str(line.trim())
+        let mut v: Value = serde_json::from_str(line.trim())
             .map_err(|_| anyhow!("Windows database provider did not return valid JSON."))?;
         if let Some(error) = v["error"].as_str() {
             bail!("{error}");
+        }
+        // PowerShell 5.1 ConvertTo-Json can unwrap 1-element arrays into objects/scalars;
+        // normalize `results`, `columns`, `rows`, and `dsns` to JSON arrays defensively.
+        if let Some(obj) = v.as_object_mut() {
+            if let Some(res) = obj.get_mut("results") {
+                if !res.is_array() {
+                    let single = res.take();
+                    *res = if single.is_null() { json!([]) } else { json!([single]) };
+                }
+                if let Some(arr) = res.as_array_mut() {
+                    for item in arr.iter_mut() {
+                        if let Some(rs) = item.as_object_mut() {
+                            if let Some(cols) = rs.get_mut("columns") {
+                                if !cols.is_array() {
+                                    let c = cols.take();
+                                    *cols = if c.is_null() { json!([]) } else { json!([c]) };
+                                }
+                            }
+                            if let Some(rows) = rs.get_mut("rows") {
+                                if !rows.is_array() {
+                                    let r = rows.take();
+                                    *rows = if r.is_null() { json!([]) } else { json!([r]) };
+                                } else if let Some(row_arr) = rows.as_array_mut() {
+                                    for row in row_arr.iter_mut() {
+                                        if !row.is_array() {
+                                            let cell = row.take();
+                                            *row = json!([cell]);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(dsns) = obj.get_mut("dsns") {
+                if !dsns.is_array() {
+                    let d = dsns.take();
+                    *dsns = if d.is_null() { json!([]) } else { json!([d]) };
+                }
+            }
         }
         Ok(v)
     }

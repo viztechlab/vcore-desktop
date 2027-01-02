@@ -369,8 +369,8 @@
   left: 50%;
   transform: translateX(-50%);
   width: 1px;
-  background: rgba(255, 255, 255, 0.52);
-  box-shadow: 0 0 5px 0.5px rgba(255, 255, 255, 0.16);
+  background: var(--splitter-hover);
+  box-shadow: 0 0 4px 0.5px var(--splitter-glow);
   opacity: 0;
   transition: opacity 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
   pointer-events: none;
@@ -379,10 +379,6 @@
 .rs-splitter:active::after,
 .rs-splitter.dragging::after {
   opacity: 1;
-}
-[data-theme="light"] .rs-splitter::after {
-  background: rgba(15, 23, 42, 0.35);
-  box-shadow: 0 0 4px 0.5px rgba(15, 23, 42, 0.10);
 }
 .rs-splitter-grip {
   display: none;

@@ -241,6 +241,8 @@ async fn shares_create(
 ) -> Result<Json<ShareGrantDto>, AppError> {
     if req.resource_type == "artifact" {
         require_artifact_owner(&state, &headers, &req.resource_id).await?;
+    } else if req.resource_type == "ai_backend" || req.resource_type == "ai_provider_group" {
+        require_ai_backend_owner(&state, &headers, &req.resource_type, &req.resource_id).await?;
     }
     let grant = create_share(&state.db, req)
         .await
@@ -258,14 +260,60 @@ async fn require_artifact_owner(state: &AppState, headers: &axum::http::HeaderMa
     Ok(())
 }
 
+async fn require_ai_backend_owner(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    resource_type: &str,
+    resource_id: &str,
+) -> Result<(), AppError> {
+    if state.config.read().await.mode == vcore_core::AppMode::Local {
+        return Ok(());
+    }
+    let user = crate::artifacts::actor(state, headers).await?;
+    let is_admin = user.is_admin;
+    let owner: Option<String> = if resource_type == "ai_provider_group" {
+        sqlx::query_scalar("SELECT owner_user_id FROM ai_provider_groups WHERE id = ?")
+            .bind(resource_id)
+            .fetch_optional(state.db.pool())
+            .await?
+            .flatten()
+    } else {
+        sqlx::query_scalar(
+            "SELECT COALESCE(b.owner_user_id, g.owner_user_id) FROM ai_backend_configs b \
+             LEFT JOIN ai_provider_groups g ON g.id = b.group_id WHERE b.id = ?",
+        )
+        .bind(resource_id)
+        .fetch_optional(state.db.pool())
+        .await?
+        .flatten()
+    };
+    let ok = match owner.as_deref().filter(|s| !s.is_empty()) {
+        Some(o) => o == user.id.as_str(),
+        None => is_admin,
+    };
+    if !ok {
+        return Err(AppError::forbidden("Only the owner may change AI backend sharing"));
+    }
+    Ok(())
+}
+
 async fn shares_delete(
     headers: axum::http::HeaderMap,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    if let Some(artifact) = sqlx::query_scalar::<_, String>("SELECT resource_id FROM cowork_share_grants WHERE id=? AND resource_type='artifact'")
-        .bind(&id).fetch_optional(state.db.pool()).await? {
-        require_artifact_owner(&state, &headers, &artifact).await?;
+    if let Some((rtype, rid)) = sqlx::query_as::<_, (String, String)>(
+        "SELECT resource_type, resource_id FROM cowork_share_grants WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(state.db.pool())
+    .await?
+    {
+        if rtype == "artifact" {
+            require_artifact_owner(&state, &headers, &rid).await?;
+        } else if rtype == "ai_backend" || rtype == "ai_provider_group" {
+            require_ai_backend_owner(&state, &headers, &rtype, &rid).await?;
+        }
     }
     delete_share(&state.db, &id)
         .await

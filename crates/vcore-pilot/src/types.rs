@@ -36,7 +36,7 @@ pub struct PilotSettings {
     pub enabled: bool,
     #[serde(default = "default_true")]
     pub allow_vcore_system: bool,
-    /// Global shortcut string, e.g. `Ctrl+Space`.
+    /// Global shortcut string, e.g. `Ctrl+Shift+Space`.
     #[serde(default = "default_shortcut")]
     pub shortcut: String,
     /// Selected VCORE AI backend/provider ID for vision/action tasks (None = default vision backend).
@@ -91,7 +91,7 @@ fn default_true() -> bool {
     true
 }
 fn default_shortcut() -> String {
-    "Ctrl+Space".to_string()
+    "Ctrl+Shift+Space".to_string()
 }
 fn default_voice_mode() -> String {
     "vcore-stt".to_string()

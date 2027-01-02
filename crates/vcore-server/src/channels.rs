@@ -1153,7 +1153,7 @@ mod tests {
         sqlx::query("UPDATE ai_backend_configs SET is_active=0,is_default=0")
             .execute(host.db.pool())
             .await?;
-        let _ = crate::ai_backend::create_provider(State(host.clone()),Json(serde_json::from_value(json!({
+        let _ = crate::ai_backend::create_provider(State(host.clone()), axum::http::HeaderMap::new(), Json(serde_json::from_value(json!({
               "name":"Test host","providerType":"openai","apiType":"chat-completions","apiKey":"test","baseUrl":base,
               "modelId":"owner-only-model","isActive":true,"isDefault":true
             }))?)).await.map_err(|e|anyhow::anyhow!(e.1))?;

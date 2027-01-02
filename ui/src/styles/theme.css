@@ -77,6 +77,8 @@
   --border: #26282d;
   --border-strong: #373a42;
   --border-hover: #525660;
+  --splitter-hover: rgba(148, 163, 184, 0.42);
+  --splitter-glow: rgba(148, 163, 184, 0.14);
   --success: #81c995;
   --warning: #fdd663;
   --error: #f28b82;
@@ -146,6 +148,8 @@
   --border: #e4e4e7;
   --border-strong: #d4d4d8;
   --border-hover: #a1a1aa;
+  --splitter-hover: rgba(100, 116, 139, 0.34);
+  --splitter-glow: rgba(100, 116, 139, 0.10);
   --btn-primary-bg: #18181b;
   --btn-primary-hover: #27272a;
   --btn-primary-fg: #ffffff;
@@ -440,8 +444,8 @@ select option {
   left: 50%;
   transform: translateX(-50%);
   width: 1px;
-  background: rgba(255, 255, 255, 0.52);
-  box-shadow: 0 0 5px 0.5px rgba(255, 255, 255, 0.16);
+  background: var(--splitter-hover);
+  box-shadow: 0 0 4px 0.5px var(--splitter-glow);
   opacity: 0;
   transition: opacity 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
   pointer-events: none;
@@ -450,9 +454,25 @@ select option {
 .panel-splitter:active::after {
   opacity: 1;
 }
-[data-theme="light"] .panel-splitter::after {
-  background: rgba(15, 23, 42, 0.35);
-  box-shadow: 0 0 4px 0.5px rgba(15, 23, 42, 0.10);
+/* Main sidebar splitter: hugs the adjacent rounded-[12px] workspace card
+   so the hover highlight curves smoothly around its top-left and bottom-left corners. */
+.panel-splitter-curved {
+  width: 7px;
+  margin: 0 -3px 0 -4px;
+}
+.panel-splitter-curved::after {
+  left: 4px;
+  transform: none;
+  width: 14px;
+  top: 0;
+  bottom: 0;
+  background: transparent;
+  border: 1px solid var(--splitter-hover);
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+  box-shadow: none;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 62%, transparent 100%);
 }
 
 /* Smooth GPU-composited avatar spinner ring (immune to React re-renders) */

@@ -1,4 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -25,13 +35,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { Combobox } from '../components/ui/Combobox';
 import { Action, Choice, Dialog } from './Controls';
 import { Chart } from './Charts';
 import {
   browse,
+  DEFAULT_PAGE_SIZE,
   eqPredicate,
   literal,
   objectKey,
+  PAGE_SIZES,
   qualified,
   quote,
   text,
@@ -53,6 +66,9 @@ import {
 } from './sql-utils';
 
 type Density = 'compact' | 'cozy';
+type CellPos = { r: number; c: number };
+type CellRange = { anchor: CellPos; focus: CellPos };
+type SelBounds = { r1: number; r2: number; c1: number; c2: number };
 
 type StagedEdit = {
   /** Keyed by original row index -> Map<colIndex, newValue> */
@@ -66,6 +82,11 @@ const emptyStage = (): StagedEdit => ({
   deletes: new Set(),
   inserts: [],
 });
+
+const PAGE_SIZE_OPTIONS = PAGE_SIZES.map((n) => ({
+  value: String(n),
+  label: `${n.toLocaleString()} / page`,
+}));
 
 function isJsonLike(v: Cell): boolean {
   if (typeof v !== 'string') return false;
@@ -102,11 +123,33 @@ function measureColumnWidths(columns: string[], rows: Cell[][]): number[] {
   });
 }
 
+function formatTsvCell(v: Cell): string {
+  if (v === null || v === undefined) return '';
+  const raw = typeof v === 'object' ? text(v) : String(v);
+  if (/[\t\r\n"]/.test(raw)) {
+    return '"' + raw.replaceAll('"', '""') + '"';
+  }
+  return raw;
+}
+
+function isCellEmpty(v: Cell): boolean {
+  return v === null || v === undefined || v === '';
+}
+
+function fmtStat(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n)
+    ? n.toLocaleString()
+    : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
 type Props = {
   source: Source;
   object?: DbObject;
   editableObject?: DbObject;
   page: number;
+  pageSize?: number;
+  onPageSizeChange?: (size: number) => void;
   output: Output;
   plan: boolean;
   disabled: boolean;
@@ -115,17 +158,26 @@ type Props = {
   initialFilters?: FilterRule[];
   initialFilterMode?: 'builder' | 'raw';
   change: (sql: string, singleRow?: boolean) => void;
-  browse: (sql: string, page: number, where: string, sort: string, filters?: FilterRule[], filterMode?: 'builder' | 'raw') => void;
+  browse: (
+    sql: string,
+    page: number,
+    where: string,
+    sort: string,
+    filters?: FilterRule[],
+    filterMode?: 'builder' | 'raw',
+  ) => void;
   openRelated?: (targetTable: string, col: string, value: Cell) => void;
   exportRows: (grid: Grid) => void;
   onPinChart?: (cfg: { chartKind: ChartKind; labelCol: number; metricCol: number; agg: AggKind }) => void;
 };
 
-export function GridView({
+export const GridView = memo(function GridView({
   source,
   object,
   editableObject,
   page,
+  pageSize = DEFAULT_PAGE_SIZE,
+  onPageSizeChange,
   output,
   plan,
   disabled,
@@ -147,6 +199,7 @@ export function GridView({
     localStorage.getItem('vcore.db.density') === 'cozy' ? 'cozy' : 'compact',
   );
   const [filter, setFilter] = useState('');
+  const deferredFilter = useDeferredValue(filter);
   const [clientSort, setClientSort] = useState<{ col: number; desc: boolean }>({ col: -1, desc: false });
   const [offset, setOffset] = useState(0);
 
@@ -175,16 +228,38 @@ export function GridView({
   const [editingCell, setEditingCell] = useState<{ rowKey: string; colIdx: number; value: string } | null>(null);
   const [previewSql, setPreviewSql] = useState('');
 
+  // Excel-style rectangular cell range selection (O(1) memory & render cost)
+  const [cellSel, setCellSel] = useState<CellRange | null>(null);
+  const draggingSelRef = useRef(false);
+
   // Cell inspector drawer & context menu
   const [inspectCell, setInspectCell] = useState<{ col: string; value: Cell; row: Cell[] } | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; rowIdx: number; row: Cell[]; colIdx: number; isInsert?: string } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    rowIdx: number;
+    row: Cell[];
+    colIdx: number;
+    visRowIdx?: number;
+    visColPos?: number;
+    isInsert?: string;
+  } | null>(null);
   const ctxRef = useRef<HTMLDivElement | null>(null);
   const [toast, setToast] = useState('');
 
-  // Virtualization scroll tracking
+  // Virtualization scroll tracking (rAF-coalesced)
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(420);
+
+  const onGridScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (scrollRef.current) setScrollTop(scrollRef.current.scrollTop);
+    });
+  }, []);
 
   const columnKeys = useMemo(() => columns.map((c, i) => `${c}#${i}`), [columns]);
   const planRows = useMemo(
@@ -197,8 +272,19 @@ export function GridView({
     if (!el) return;
     const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 420));
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    };
   }, [view]);
+
+  useEffect(() => {
+    const stopDrag = () => {
+      draggingSelRef.current = false;
+    };
+    window.addEventListener('mouseup', stopDrag);
+    return () => window.removeEventListener('mouseup', stopDrag);
+  }, []);
 
   useEffect(() => {
     if (!colMenuOpen && !ctxMenu) return;
@@ -226,7 +312,7 @@ export function GridView({
 
   function flash(msg: string) {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2000);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2200);
   }
 
   const resultKeys = output.results.map((_, i) => 'Set ' + (i + 1));
@@ -235,7 +321,7 @@ export function GridView({
   // Parse active server sort column & direction when browsing a table
   const serverSortInfo = useMemo(() => {
     if (!currentSort) return { col: '', desc: false };
-    const m = currentSort.trim().match(/^["`]?([^"`\s]+)["`]?\s*(DESC|ASC)?$/i);
+    const m = currentSort.trim().match(/^["`[]?([^"`[\]\s]+)["`\]]?\s*(DESC|ASC)?$/i);
     return m ? { col: m[1], desc: (m[2] || '').toUpperCase() === 'DESC' } : { col: '', desc: false };
   }, [currentSort]);
 
@@ -274,9 +360,10 @@ export function GridView({
   // Indexed rows preserving original row index for staged edits
   const indexedRows = useMemo(() => {
     const base = (grid?.rows || []).map((r, origIdx) => ({ r, origIdx }));
-    const filtered = !filter
+    const q = deferredFilter.trim().toLowerCase();
+    const filtered = !q
       ? base
-      : base.filter(({ r }) => r.some((v) => text(v).toLowerCase().includes(filter.toLowerCase())));
+      : base.filter(({ r }) => r.some((v) => text(v).toLowerCase().includes(q)));
     if (!paged && clientSort.col >= 0) {
       filtered.sort(
         (a, b) =>
@@ -285,10 +372,38 @@ export function GridView({
       );
     }
     return filtered;
-  }, [grid, filter, paged, clientSort]);
+  }, [grid, deferredFilter, paged, clientSort]);
 
-  const first = paged ? page * 100 : offset;
-  const pageSlice = paged ? indexedRows : indexedRows.slice(offset, offset + 100);
+  const first = paged ? page * pageSize : offset;
+  const pageSlice = useMemo(
+    () => (paged ? indexedRows : indexedRows.slice(offset, offset + pageSize)),
+    [paged, indexedRows, offset, pageSize],
+  );
+
+  // Clamped & normalized rectangular selection bounds
+  const selBounds = useMemo<SelBounds | null>(() => {
+    if (!cellSel || !pageSlice.length || !visibleColIndices.length) return null;
+    const maxR = pageSlice.length - 1;
+    const maxC = visibleColIndices.length - 1;
+    const ar = Math.min(maxR, Math.max(0, cellSel.anchor.r));
+    const ac = Math.min(maxC, Math.max(0, cellSel.anchor.c));
+    const fr = Math.min(maxR, Math.max(0, cellSel.focus.r));
+    const fc = Math.min(maxC, Math.max(0, cellSel.focus.c));
+    return {
+      r1: Math.min(ar, fr),
+      r2: Math.max(ar, fr),
+      c1: Math.min(ac, fc),
+      c2: Math.max(ac, fc),
+    };
+  }, [cellSel, pageSlice.length, visibleColIndices.length]);
+
+  const focusPos = useMemo<CellPos | null>(() => {
+    if (!cellSel || !pageSlice.length || !visibleColIndices.length) return null;
+    return {
+      r: Math.min(pageSlice.length - 1, Math.max(0, cellSel.focus.r)),
+      c: Math.min(visibleColIndices.length - 1, Math.max(0, cellSel.focus.c)),
+    };
+  }, [cellSel, pageSlice.length, visibleColIndices.length]);
 
   // Row virtualization math
   const rowH = density === 'compact' ? 25 : 30;
@@ -302,10 +417,47 @@ export function GridView({
 
   const pendingCount = staged.updates.size + staged.deletes.size + staged.inserts.length;
 
-  function effectiveCell(origIdx: number, colIdx: number, original: Cell): Cell {
-    const rowMap = staged.updates.get(origIdx);
-    return rowMap && rowMap.has(colIdx) ? rowMap.get(colIdx)! : original;
-  }
+  const effectiveCell = useCallback(
+    (origIdx: number, colIdx: number, original: Cell): Cell => {
+      const rowMap = staged.updates.get(origIdx);
+      return rowMap && rowMap.has(colIdx) ? rowMap.get(colIdx)! : original;
+    },
+    [staged.updates],
+  );
+
+  // Excel-style live selection summary (count, sum, avg for multi-cell ranges)
+  const selStats = useMemo(() => {
+    if (!selBounds) return null;
+    const rowsCount = selBounds.r2 - selBounds.r1 + 1;
+    const colsCount = selBounds.c2 - selBounds.c1 + 1;
+    const totalCells = rowsCount * colsCount;
+    if (totalCells <= 1) return null;
+    let numCount = 0;
+    let sum = 0;
+    const capped = totalCells > 100_000;
+    if (!capped) {
+      for (let r = selBounds.r1; r <= selBounds.r2; r += 1) {
+        const entry = pageSlice[r];
+        if (!entry) continue;
+        for (let c = selBounds.c1; c <= selBounds.c2; c += 1) {
+          const ci = visibleColIndices[c];
+          const v = effectiveCell(entry.origIdx, ci, entry.r[ci]);
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            numCount += 1;
+            sum += v;
+          }
+        }
+      }
+    }
+    return {
+      rowsCount,
+      colsCount,
+      totalCells,
+      numCount,
+      sum,
+      avg: numCount > 0 ? sum / numCount : 0,
+    };
+  }, [selBounds, pageSlice, visibleColIndices, effectiveCell]);
 
   function stageUpdate(origIdx: number, colIdx: number, newVal: Cell, original: Cell) {
     setStaged((prev) => {
@@ -397,7 +549,14 @@ export function GridView({
     if (paged && object) {
       const nextDesc = serverSortInfo.col === colName && !serverSortInfo.desc;
       const nextSort = `${quote(source, colName)} ${nextDesc ? 'DESC' : 'ASC'}`;
-      load(browse(source, object, 0, currentWhere || '', nextSort), 0, currentWhere || '', nextSort, rules, filterMode);
+      load(
+        browse(source, object, 0, currentWhere || '', nextSort, pageSize),
+        0,
+        currentWhere || '',
+        nextSort,
+        rules,
+        filterMode,
+      );
     } else {
       setClientSort((prev) => ({ col: colIdx, desc: prev.col === colIdx && !prev.desc }));
     }
@@ -405,7 +564,14 @@ export function GridView({
 
   function applyWhere(nextWhere: string, nextRules = rules, nextMode = filterMode) {
     if (!object) return;
-    load(browse(source, object, 0, nextWhere, currentSort || ''), 0, nextWhere, currentSort || '', nextRules, nextMode);
+    load(
+      browse(source, object, 0, nextWhere, currentSort || '', pageSize),
+      0,
+      nextWhere,
+      currentSort || '',
+      nextRules,
+      nextMode,
+    );
   }
 
   function loadPage(p: number, reset = false) {
@@ -416,7 +582,7 @@ export function GridView({
       setRawWhere('');
       setRules([{ id: uuid(), logic: 'AND', column: object.cols[0]?.name || '', operator: '=', value: '' }]);
     }
-    load(browse(source, object, p, w, s), p, w, s, reset ? undefined : rules, filterMode);
+    load(browse(source, object, p, w, s, pageSize), p, w, s, reset ? undefined : rules, filterMode);
   }
 
   function startColResize(e: MouseEvent, colIdx: number) {
@@ -424,13 +590,24 @@ export function GridView({
     e.stopPropagation();
     const startX = e.clientX;
     const origW = colWidths[colIdx] || 120;
+    let rafId: number | null = null;
+    let pendingW = origW;
+    const flush = () => {
+      rafId = null;
+      const nextW = pendingW;
+      setColWidths((prev) => (prev[colIdx] === nextW ? prev : prev.map((v, i) => (i === colIdx ? nextW : v))));
+    };
     const onMove = (mv: globalThis.MouseEvent) => {
-      const w = Math.max(54, Math.min(560, origW + (mv.clientX - startX)));
-      setColWidths((prev) => prev.map((v, i) => (i === colIdx ? w : v)));
+      pendingW = Math.max(54, Math.min(560, origW + (mv.clientX - startX)));
+      if (rafId === null) rafId = requestAnimationFrame(flush);
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        flush();
+      }
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -443,6 +620,234 @@ export function GridView({
       flash(`Copied as ${fmt.toUpperCase()}`);
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function copySelectionTsv(withHeaders: boolean) {
+    if (!pageSlice.length || !visibleColIndices.length) return;
+    const bounds: SelBounds = selBounds ?? {
+      r1: 0,
+      r2: pageSlice.length - 1,
+      c1: 0,
+      c2: visibleColIndices.length - 1,
+    };
+    const lines: string[] = [];
+    if (withHeaders) {
+      const hdr: string[] = [];
+      for (let c = bounds.c1; c <= bounds.c2; c += 1) {
+        hdr.push(formatTsvCell(columns[visibleColIndices[c]] ?? ''));
+      }
+      lines.push(hdr.join('\t'));
+    }
+    for (let r = bounds.r1; r <= bounds.r2; r += 1) {
+      const entry = pageSlice[r];
+      if (!entry) continue;
+      const cells: string[] = [];
+      for (let c = bounds.c1; c <= bounds.c2; c += 1) {
+        const ci = visibleColIndices[c];
+        cells.push(formatTsvCell(effectiveCell(entry.origIdx, ci, entry.r[ci])));
+      }
+      lines.push(cells.join('\t'));
+    }
+    void navigator.clipboard?.writeText(lines.join('\n'));
+    const count = (bounds.r2 - bounds.r1 + 1) * (bounds.c2 - bounds.c1 + 1);
+    const unit = count === 1 ? '1 cell' : `${count.toLocaleString()} cells`;
+    flash(`Copied ${unit}${withHeaders ? ' with headers' : ''}`);
+  }
+
+  function getSelectedRowSlice(fallbackRow: Cell[]): Cell[][] {
+    if (!selBounds) return [fallbackRow];
+    const rows: Cell[][] = [];
+    for (let r = selBounds.r1; r <= selBounds.r2; r += 1) {
+      const entry = pageSlice[r];
+      if (entry) {
+        rows.push(entry.r.map((v, ci) => effectiveCell(entry.origIdx, ci, v)));
+      }
+    }
+    return rows.length ? rows : [fallbackRow];
+  }
+
+  // Compute left sticky offsets for pinned columns
+  const pinnedOffsets = useMemo(() => {
+    const map = new Map<number, number>();
+    let left = 38; // row number column width
+    for (const ci of visibleColIndices) {
+      if (pinnedCols.has(ci)) {
+        map.set(ci, left);
+        left += colWidths[ci] || 120;
+      }
+    }
+    return map;
+  }, [visibleColIndices, pinnedCols, colWidths]);
+
+  const pinnedTotalWidth = useMemo(() => {
+    let total = 38;
+    for (const ci of visibleColIndices) {
+      if (pinnedCols.has(ci)) total += colWidths[ci] || 120;
+    }
+    return total;
+  }, [visibleColIndices, pinnedCols, colWidths]);
+
+  // Auto-scroll virtual viewport so a target cell is visible vertically & horizontally
+  function revealCell(r: number, c: number) {
+    const el = scrollRef.current;
+    if (!el) return;
+    const headerH = rowH + 2;
+    const cellTop = (staged.inserts.length + r) * rowH;
+    const cellBottom = cellTop + rowH;
+    const viewTop = el.scrollTop;
+    const viewBottom = el.scrollTop + el.clientHeight - headerH;
+    if (cellTop < viewTop) {
+      el.scrollTop = cellTop;
+      setScrollTop(cellTop);
+    } else if (cellBottom > viewBottom) {
+      const nextTop = Math.max(0, cellBottom - (el.clientHeight - headerH));
+      el.scrollTop = nextTop;
+      setScrollTop(nextTop);
+    }
+
+    const ci = visibleColIndices[c];
+    if (ci !== undefined && !pinnedCols.has(ci)) {
+      let colLeft = 38;
+      for (let i = 0; i < c; i += 1) {
+        colLeft += colWidths[visibleColIndices[i]] || 120;
+      }
+      const colW = colWidths[ci] || 120;
+      const colRight = colLeft + colW;
+      const visibleLeft = el.scrollLeft + pinnedTotalWidth;
+      const visibleRight = el.scrollLeft + el.clientWidth;
+      if (colLeft < visibleLeft) {
+        el.scrollLeft = Math.max(0, colLeft - pinnedTotalWidth);
+      } else if (colRight > visibleRight) {
+        el.scrollLeft = Math.max(0, colRight - el.clientWidth);
+      }
+    }
+  }
+
+  // Excel-style edge jump for Ctrl+Arrow and Ctrl+Shift+Arrow
+  function jumpEdge(r: number, c: number, dr: number, dc: number): CellPos {
+    const maxR = pageSlice.length - 1;
+    const maxC = visibleColIndices.length - 1;
+    if (maxR < 0 || maxC < 0) return { r: 0, c: 0 };
+
+    const cellAt = (rr: number, cc: number): Cell => {
+      const entry = pageSlice[rr];
+      const ci = visibleColIndices[cc];
+      return entry && ci !== undefined ? effectiveCell(entry.origIdx, ci, entry.r[ci]) : null;
+    };
+
+    let nr = r + dr;
+    let nc = c + dc;
+    if (nr < 0 || nr > maxR || nc < 0 || nc > maxC) return { r, c };
+
+    const startNonEmpty = !isCellEmpty(cellAt(r, c));
+    const nextNonEmpty = !isCellEmpty(cellAt(nr, nc));
+
+    if (startNonEmpty && nextNonEmpty) {
+      // Advance along contiguous non-empty block until last non-empty cell before a gap or edge
+      while (nr + dr >= 0 && nr + dr <= maxR && nc + dc >= 0 && nc + dc <= maxC) {
+        if (isCellEmpty(cellAt(nr + dr, nc + dc))) break;
+        nr += dr;
+        nc += dc;
+      }
+      return { r: nr, c: nc };
+    }
+
+    // Starting on empty or immediately before a gap: jump across empty cells to next non-empty or edge
+    while (nr >= 0 && nr <= maxR && nc >= 0 && nc <= maxC) {
+      if (!isCellEmpty(cellAt(nr, nc))) return { r: nr, c: nc };
+      const tr = nr + dr;
+      const tc = nc + dc;
+      if (tr < 0 || tr > maxR || tc < 0 || tc > maxC) return { r: nr, c: nc };
+      nr = tr;
+      nc = tc;
+    }
+    return {
+      r: Math.min(maxR, Math.max(0, nr)),
+      c: Math.min(maxC, Math.max(0, nc)),
+    };
+  }
+
+  function handleGridKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (editingCell) return;
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    const maxR = pageSlice.length - 1;
+    const maxC = visibleColIndices.length - 1;
+    if (maxR < 0 || maxC < 0) return;
+
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key;
+
+    if (mod && (key === 'c' || key === 'C')) {
+      e.preventDefault();
+      copySelectionTsv(e.shiftKey);
+      return;
+    }
+    if (mod && (key === 'a' || key === 'A')) {
+      e.preventDefault();
+      setCellSel({ anchor: { r: 0, c: 0 }, focus: { r: maxR, c: maxC } });
+      return;
+    }
+    if (key === 'Escape') {
+      if (cellSel) {
+        e.preventDefault();
+        setCellSel(null);
+      }
+      return;
+    }
+
+    const curAnchor = cellSel?.anchor ?? { r: 0, c: 0 };
+    const curFocus = focusPos ?? { r: 0, c: 0 };
+
+    if ((key === 'Enter' || key === 'F2') && editable && cellSel) {
+      const entry = pageSlice[curFocus.r];
+      const ci = visibleColIndices[curFocus.c];
+      if (entry && ci !== undefined && !staged.deletes.has(entry.origIdx)) {
+        e.preventDefault();
+        openCellEditor('row:' + entry.origIdx, ci, effectiveCell(entry.origIdx, ci, entry.r[ci]));
+      }
+      return;
+    }
+
+    let nextFocus: CellPos | null = null;
+    if (key === 'ArrowDown') {
+      nextFocus = mod
+        ? jumpEdge(curFocus.r, curFocus.c, 1, 0)
+        : { r: Math.min(maxR, curFocus.r + 1), c: curFocus.c };
+    } else if (key === 'ArrowUp') {
+      nextFocus = mod
+        ? jumpEdge(curFocus.r, curFocus.c, -1, 0)
+        : { r: Math.max(0, curFocus.r - 1), c: curFocus.c };
+    } else if (key === 'ArrowRight') {
+      nextFocus = mod
+        ? jumpEdge(curFocus.r, curFocus.c, 0, 1)
+        : { r: curFocus.r, c: Math.min(maxC, curFocus.c + 1) };
+    } else if (key === 'ArrowLeft') {
+      nextFocus = mod
+        ? jumpEdge(curFocus.r, curFocus.c, 0, -1)
+        : { r: curFocus.r, c: Math.max(0, curFocus.c - 1) };
+    } else if (key === 'Home') {
+      nextFocus = mod ? { r: 0, c: 0 } : { r: curFocus.r, c: 0 };
+    } else if (key === 'End') {
+      nextFocus = mod ? { r: maxR, c: maxC } : { r: curFocus.r, c: maxC };
+    } else if (key === 'PageDown') {
+      const step = Math.max(1, Math.floor(viewportH / rowH) - 1);
+      nextFocus = { r: Math.min(maxR, curFocus.r + step), c: curFocus.c };
+    } else if (key === 'PageUp') {
+      const step = Math.max(1, Math.floor(viewportH / rowH) - 1);
+      nextFocus = { r: Math.max(0, curFocus.r - step), c: curFocus.c };
+    }
+
+    if (nextFocus) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        setCellSel({ anchor: curAnchor, focus: nextFocus });
+      } else {
+        setCellSel({ anchor: nextFocus, focus: nextFocus });
+      }
+      revealCell(nextFocus.r, nextFocus.c);
     }
   }
 
@@ -480,19 +885,6 @@ export function GridView({
     setEditingCell(null);
   }
 
-  // Compute left sticky offsets for pinned columns
-  const pinnedOffsets = useMemo(() => {
-    const map = new Map<number, number>();
-    let left = 38; // row number column width
-    for (const ci of visibleColIndices) {
-      if (pinnedCols.has(ci)) {
-        map.set(ci, left);
-        left += colWidths[ci] || 120;
-      }
-    }
-    return map;
-  }, [visibleColIndices, pinnedCols, colWidths]);
-
   const filteredRawRows = useMemo(() => indexedRows.map((x) => x.r), [indexedRows]);
 
   return (
@@ -526,8 +918,8 @@ export function GridView({
         <div className="db-scroll db-body">
           {output.results.map((g, i) => (
             <p key={resultKeys[i]}>
-              Statement {i + 1} · {g.rows.length} rows returned · {Math.max(0, g.affected)} affected
-              {g.truncated ? ' · Truncated at 1,000 rows (use Export to stream full results)' : ''}
+              Statement {i + 1} · {g.rows.length.toLocaleString()} rows returned · {Math.max(0, g.affected)} affected
+              {g.truncated ? ` · Truncated at ${pageSize.toLocaleString()} rows (adjust page size or use Export)` : ''}
             </p>
           ))}
         </div>
@@ -560,6 +952,7 @@ export function GridView({
                   setPinnedCols(new Set());
                   setStaged(emptyStage());
                   setSelectedRows(new Set());
+                  setCellSel(null);
                   setEditingCell(null);
                 }}
               />
@@ -571,6 +964,7 @@ export function GridView({
               onChange={(e) => {
                 setFilter(e.target.value);
                 setOffset(0);
+                setCellSel(null);
               }}
             />
             {paged && (
@@ -669,10 +1063,23 @@ export function GridView({
             </div>
             <Action
               icon={Copy}
-              title="Copy loaded rows (TSV)"
-              click={() => copyWithFormat('tsv', filteredRawRows)}
+              label="Copy"
+              title="Copy selected cells without headers (Ctrl+C)"
+              click={() => copySelectionTsv(false)}
             />
-            <span className="db-grid-status" title={editable && targetObj ? `Editable table: ${objectKey(targetObj)} (double-click cells to edit)` : 'Read-only (local DB, join/view, or missing primary key)'}>
+            <Action
+              label="w/ headers"
+              title="Copy selected cells with headers (Ctrl+Shift+C)"
+              click={() => copySelectionTsv(true)}
+            />
+            <span
+              className="db-grid-status"
+              title={
+                editable && targetObj
+                  ? `Editable table: ${objectKey(targetObj)} (double-click or press Enter/F2 to edit)`
+                  : 'Read-only (local DB, join/view, or missing primary key)'
+              }
+            >
               {editable && targetObj ? (
                 <>
                   <Database size={11} /> {objectKey(targetObj)}
@@ -840,13 +1247,27 @@ export function GridView({
 
           <div
             ref={scrollRef}
+            tabIndex={0}
             className={'db-scroll db-grid ' + (density === 'compact' ? 'db-grid-compact' : 'db-grid-cozy')}
-            onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+            onScroll={onGridScroll}
+            onKeyDown={handleGridKeyDown}
           >
             <table>
               <thead>
                 <tr>
-                  <th className="db-gutter-col">
+                  <th
+                    className="db-gutter-col"
+                    title={editable ? 'Select all visible rows' : 'Click to select all cells (Ctrl+A)'}
+                    onClick={() => {
+                      if (!editable && pageSlice.length && visibleColIndices.length) {
+                        setCellSel({
+                          anchor: { r: 0, c: 0 },
+                          focus: { r: pageSlice.length - 1, c: visibleColIndices.length - 1 },
+                        });
+                        scrollRef.current?.focus({ preventScroll: true });
+                      }
+                    }}
+                  >
                     {editable ? (
                       <input
                         type="checkbox"
@@ -865,7 +1286,7 @@ export function GridView({
                       '#'
                     )}
                   </th>
-                  {visibleColIndices.map((ci) => {
+                  {visibleColIndices.map((ci, colPos) => {
                     const colName = columns[ci];
                     const isSorted = paged
                       ? serverSortInfo.col === colName
@@ -874,6 +1295,8 @@ export function GridView({
                     const pinLeft = pinnedOffsets.get(ci);
                     const isPk = pkCols.has(colName.toLowerCase());
                     const isFk = fkByCol.has(colName);
+                    const colSelected =
+                      selBounds !== null && colPos >= selBounds.c1 && colPos <= selBounds.c2;
                     return (
                       <th
                         key={`${colName}:${ci}`}
@@ -883,7 +1306,12 @@ export function GridView({
                           maxWidth: colWidths[ci] || 120,
                           ...(pinLeft !== undefined ? { left: pinLeft, zIndex: 3 } : {}),
                         }}
-                        className={pinLeft !== undefined ? 'db-col-pinned' : ''}
+                        className={[
+                          pinLeft !== undefined ? 'db-col-pinned' : '',
+                          colSelected ? 'db-th-sel' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
                       >
                         <button type="button" onClick={() => handleHeaderClick(ci)} title={colName}>
                           {isPk && <KeyRound size={10} className="db-icon-pk" />}
@@ -936,7 +1364,14 @@ export function GridView({
                           onClick={() => openCellEditor(rKey, ci, val)}
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            setCtxMenu({ x: e.clientX, y: e.clientY, rowIdx: -1, row: ins.values, colIdx: ci, isInsert: ins.id });
+                            setCtxMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              rowIdx: -1,
+                              row: ins.values,
+                              colIdx: ci,
+                              isInsert: ins.id,
+                            });
                           }}
                         >
                           {isEd ? (
@@ -977,6 +1412,8 @@ export function GridView({
                   const isDeleted = staged.deletes.has(origIdx);
                   const isSelected = selectedRows.has(origIdx);
                   const rowEdits = staged.updates.get(origIdx);
+                  const rowInSel =
+                    selBounds !== null && displayIdx >= selBounds.r1 && displayIdx <= selBounds.r2;
                   return (
                     <tr
                       key={origIdx}
@@ -991,8 +1428,8 @@ export function GridView({
                       }
                     >
                       <td
-                        className="db-gutter-col"
-                        onClick={() => {
+                        className={'db-gutter-col' + (rowInSel ? ' db-gutter-sel' : '')}
+                        onClick={(e) => {
                           if (editable) {
                             setSelectedRows((prev) => {
                               const next = new Set(prev);
@@ -1000,12 +1437,28 @@ export function GridView({
                               else next.add(origIdx);
                               return next;
                             });
-                          } else {
-                            setInspectCell({ col: columns[0] || '', value: r[0] ?? null, row: r });
+                          } else if (visibleColIndices.length) {
+                            const lastC = visibleColIndices.length - 1;
+                            if (e.shiftKey && cellSel) {
+                              setCellSel({
+                                anchor: { r: cellSel.anchor.r, c: 0 },
+                                focus: { r: displayIdx, c: lastC },
+                              });
+                            } else {
+                              setCellSel({
+                                anchor: { r: displayIdx, c: 0 },
+                                focus: { r: displayIdx, c: lastC },
+                              });
+                            }
+                            scrollRef.current?.focus({ preventScroll: true });
                           }
                         }}
                         onDoubleClick={() => setInspectCell({ col: columns[0] || '', value: r[0] ?? null, row: r })}
-                        title={editable ? 'Click to select row, double-click to inspect' : 'Inspect row'}
+                        title={
+                          editable
+                            ? 'Click to select row for delete, double-click to inspect'
+                            : 'Click to select row (Shift+Click for range), double-click to inspect'
+                        }
                       >
                         {editable ? (
                           <input
@@ -1019,7 +1472,7 @@ export function GridView({
                           first + displayIdx + 1
                         )}
                       </td>
-                      {visibleColIndices.map((ci) => {
+                      {visibleColIndices.map((ci, colPos) => {
                         const origVal = r[ci];
                         const val = effectiveCell(origIdx, ci, origVal);
                         const isDirty = rowEdits?.has(ci) || false;
@@ -1029,6 +1482,16 @@ export function GridView({
                         const isNum = typeof val === 'number';
                         const isBool = typeof val === 'boolean';
                         const fk = fkByCol.get(columns[ci]);
+
+                        const inSel =
+                          selBounds !== null &&
+                          displayIdx >= selBounds.r1 &&
+                          displayIdx <= selBounds.r2 &&
+                          colPos >= selBounds.c1 &&
+                          colPos <= selBounds.c2;
+                        const isFocus =
+                          focusPos !== null && focusPos.r === displayIdx && focusPos.c === colPos;
+
                         return (
                           <td
                             key={ci}
@@ -1041,16 +1504,58 @@ export function GridView({
                               pinLeft !== undefined ? 'db-col-pinned' : '',
                               isDirty ? 'db-cell-dirty' : '',
                               isNum ? 'db-cell-num' : '',
+                              inSel ? 'db-cell-sel' : '',
+                              isFocus ? 'db-cell-focus' : '',
+                              inSel && displayIdx === selBounds!.r1 ? 'db-sel-top' : '',
+                              inSel && displayIdx === selBounds!.r2 ? 'db-sel-bottom' : '',
+                              inSel && colPos === selBounds!.c1 ? 'db-sel-left' : '',
+                              inSel && colPos === selBounds!.c2 ? 'db-sel-right' : '',
                             ]
                               .filter(Boolean)
                               .join(' ')}
+                            onMouseDown={(e) => {
+                              if (e.button !== 0 || isEd) return;
+                              if ((e.target as HTMLElement).closest('button, input')) return;
+                              scrollRef.current?.focus({ preventScroll: true });
+                              if (e.shiftKey && cellSel) {
+                                setCellSel({ anchor: cellSel.anchor, focus: { r: displayIdx, c: colPos } });
+                              } else {
+                                setCellSel({
+                                  anchor: { r: displayIdx, c: colPos },
+                                  focus: { r: displayIdx, c: colPos },
+                                });
+                                draggingSelRef.current = true;
+                              }
+                            }}
+                            onMouseEnter={() => {
+                              if (!draggingSelRef.current) return;
+                              setCellSel((prev) => {
+                                if (!prev) return prev;
+                                if (prev.focus.r === displayIdx && prev.focus.c === colPos) return prev;
+                                return { anchor: prev.anchor, focus: { r: displayIdx, c: colPos } };
+                              });
+                            }}
                             onDoubleClick={() => {
                               if (editable && !isDeleted) openCellEditor(rKey, ci, val);
                               else setInspectCell({ col: columns[ci], value: val, row: r });
                             }}
                             onContextMenu={(e) => {
                               e.preventDefault();
-                              setCtxMenu({ x: e.clientX, y: e.clientY, rowIdx: origIdx, row: r, colIdx: ci });
+                              if (!inSel) {
+                                setCellSel({
+                                  anchor: { r: displayIdx, c: colPos },
+                                  focus: { r: displayIdx, c: colPos },
+                                });
+                              }
+                              setCtxMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                rowIdx: origIdx,
+                                row: r,
+                                colIdx: ci,
+                                visRowIdx: displayIdx,
+                                visColPos: colPos,
+                              });
                             }}
                           >
                             {isEd ? (
@@ -1064,15 +1569,21 @@ export function GridView({
                                   if (e.key === 'Enter') {
                                     e.preventDefault();
                                     finishCellEdit(true);
+                                    scrollRef.current?.focus({ preventScroll: true });
                                   } else if (e.key === 'Escape') {
                                     e.preventDefault();
                                     finishCellEdit(false);
+                                    scrollRef.current?.focus({ preventScroll: true });
                                   } else if (e.key === 'Tab') {
                                     e.preventDefault();
                                     finishCellEdit(true);
-                                    const pos = visibleColIndices.indexOf(ci);
-                                    const nextCi = visibleColIndices[pos + (e.shiftKey ? -1 : 1)];
+                                    const nextPos = colPos + (e.shiftKey ? -1 : 1);
+                                    const nextCi = visibleColIndices[nextPos];
                                     if (nextCi !== undefined) {
+                                      setCellSel({
+                                        anchor: { r: displayIdx, c: nextPos },
+                                        focus: { r: displayIdx, c: nextPos },
+                                      });
                                       openCellEditor(rKey, nextCi, effectiveCell(origIdx, nextCi, r[nextCi]));
                                     }
                                   }
@@ -1131,23 +1642,59 @@ export function GridView({
 
           <div className="db-bar db-pager">
             <span>
-              {indexedRows.length ? first + 1 : 0} - {first + pageSlice.length}{' '}
-              {paged ? 'on this page' : 'of ' + indexedRows.length}
-              {grid?.truncated ? ' · Truncated (1,000 cap)' : ''}
-              {editable ? ' · Double-click cell to edit' : ''}
+              {indexedRows.length ? (first + 1).toLocaleString() : 0} - {(first + pageSlice.length).toLocaleString()}{' '}
+              {paged ? 'on this page' : 'of ' + indexedRows.length.toLocaleString()}
+              {grid?.truncated ? ` · Truncated (${pageSize.toLocaleString()} cap)` : ''}
+              {editable ? ' · Double-click / F2 to edit' : ''}
             </span>
+            {selStats && (
+              <span className="db-sel-stats">
+                {selStats.totalCells.toLocaleString()} cells ({selStats.rowsCount.toLocaleString()}x
+                {selStats.colsCount})
+                {selStats.numCount > 0 &&
+                  ` · Sum: ${fmtStat(selStats.sum)} · Avg: ${fmtStat(selStats.avg)}`}
+              </span>
+            )}
             <span className="grow" />
+            {onPageSizeChange && (
+              <Combobox
+                size="sm"
+                ariaLabel="Rows per page"
+                className="w-28 shrink-0"
+                value={String(pageSize)}
+                options={PAGE_SIZE_OPTIONS}
+                onChange={(v) => {
+                  const nextSize = Number(v);
+                  if (Number.isFinite(nextSize) && nextSize > 0) {
+                    setOffset(0);
+                    setCellSel(null);
+                    onPageSizeChange(nextSize);
+                  }
+                }}
+              />
+            )}
             <Action
               icon={ChevronLeft}
               title="Previous page"
               disabled={disabled || first === 0}
-              click={() => (paged ? loadPage(page - 1) : setOffset(Math.max(0, offset - 100)))}
+              click={() => {
+                setCellSel(null);
+                if (paged) loadPage(page - 1);
+                else setOffset(Math.max(0, offset - pageSize));
+              }}
             />
             <Action
               icon={ChevronRight}
               title="Next page"
-              disabled={disabled || (paged ? (grid?.rows.length || 0) < 100 : indexedRows.length <= offset + 100)}
-              click={() => (paged ? loadPage(page + 1) : setOffset(offset + 100))}
+              disabled={
+                disabled ||
+                (paged ? (grid?.rows.length || 0) < pageSize : indexedRows.length <= offset + pageSize)
+              }
+              click={() => {
+                setCellSel(null);
+                if (paged) loadPage(page + 1);
+                else setOffset(offset + pageSize);
+              }}
             />
           </div>
         </>
@@ -1158,10 +1705,28 @@ export function GridView({
           ref={ctxRef}
           className="db-ctx-menu oc-surface-floating"
           style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 220),
-            top: Math.min(ctxMenu.y, window.innerHeight - 310),
+            left: Math.min(ctxMenu.x, window.innerWidth - 230),
+            top: Math.min(ctxMenu.y, window.innerHeight - 380),
           }}
         >
+          <button
+            type="button"
+            onClick={() => {
+              copySelectionTsv(false);
+              setCtxMenu(null);
+            }}
+          >
+            <Copy size={12} /> Copy <small className="db-ctx-kbd">Ctrl+C</small>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              copySelectionTsv(true);
+              setCtxMenu(null);
+            }}
+          >
+            <Copy size={12} /> Copy with headers <small className="db-ctx-kbd">Ctrl+Shift+C</small>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1175,6 +1740,54 @@ export function GridView({
           >
             <Copy size={12} /> Copy cell value
           </button>
+          {ctxMenu.visRowIdx !== undefined && ctxMenu.visColPos !== undefined && (
+            <>
+              <div className="db-ctx-sep" />
+              <button
+                type="button"
+                onClick={() => {
+                  setCellSel({
+                    anchor: { r: ctxMenu.visRowIdx!, c: 0 },
+                    focus: { r: ctxMenu.visRowIdx!, c: Math.max(0, visibleColIndices.length - 1) },
+                  });
+                  setCtxMenu(null);
+                  scrollRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                Select entire row
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCellSel({
+                    anchor: { r: 0, c: ctxMenu.visColPos! },
+                    focus: { r: Math.max(0, pageSlice.length - 1), c: ctxMenu.visColPos! },
+                  });
+                  setCtxMenu(null);
+                  scrollRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                Select entire column
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCellSel({
+                    anchor: { r: 0, c: 0 },
+                    focus: {
+                      r: Math.max(0, pageSlice.length - 1),
+                      c: Math.max(0, visibleColIndices.length - 1),
+                    },
+                  });
+                  setCtxMenu(null);
+                  scrollRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                Select all <small className="db-ctx-kbd">Ctrl+A</small>
+              </button>
+            </>
+          )}
+          <div className="db-ctx-sep" />
           <button
             type="button"
             onClick={() => {
@@ -1188,22 +1801,19 @@ export function GridView({
             <Eye size={12} /> Inspect cell / JSON
           </button>
           {paged && object && (
-            <>
-              <div className="db-ctx-sep" />
-              <button
-                type="button"
-                onClick={() => {
-                  const col = columns[ctxMenu.colIdx];
-                  const val = ctxMenu.row[ctxMenu.colIdx];
-                  const w = eqPredicate(source, col, val);
-                  setRawWhere(w);
-                  applyWhere(w);
-                  setCtxMenu(null);
-                }}
-              >
-                <Filter size={12} /> Filter by this value
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => {
+                const col = columns[ctxMenu.colIdx];
+                const val = ctxMenu.row[ctxMenu.colIdx];
+                const w = eqPredicate(source, col, val);
+                setRawWhere(w);
+                applyWhere(w);
+                setCtxMenu(null);
+              }}
+            >
+              <Filter size={12} /> Filter by this value
+            </button>
           )}
           {fkByCol.has(columns[ctxMenu.colIdx]) && openRelated && ctxMenu.row[ctxMenu.colIdx] !== null && (
             <button
@@ -1218,26 +1828,50 @@ export function GridView({
             </button>
           )}
           <div className="db-ctx-sep" />
-          <button type="button" onClick={() => { copyWithFormat('insert', [ctxMenu.row]); setCtxMenu(null); }}>
-            Copy row as SQL INSERT
-          </button>
-          <button type="button" onClick={() => { copyWithFormat('update', [ctxMenu.row]); setCtxMenu(null); }}>
-            Copy row as SQL UPDATE
+          <button
+            type="button"
+            onClick={() => {
+              copyWithFormat('insert', getSelectedRowSlice(ctxMenu.row));
+              setCtxMenu(null);
+            }}
+          >
+            Copy row(s) as SQL INSERT
           </button>
           <button
             type="button"
             onClick={() => {
-              copyWithFormat('in', filteredRawRows.slice(0, 200), ctxMenu.colIdx);
+              copyWithFormat('update', getSelectedRowSlice(ctxMenu.row));
+              setCtxMenu(null);
+            }}
+          >
+            Copy row(s) as SQL UPDATE
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              copyWithFormat('in', getSelectedRowSlice(ctxMenu.row).slice(0, 500), ctxMenu.colIdx);
               setCtxMenu(null);
             }}
           >
             Copy column as SQL IN (...)
           </button>
-          <button type="button" onClick={() => { copyWithFormat('json', [ctxMenu.row]); setCtxMenu(null); }}>
-            Copy row as JSON
+          <button
+            type="button"
+            onClick={() => {
+              copyWithFormat('json', getSelectedRowSlice(ctxMenu.row));
+              setCtxMenu(null);
+            }}
+          >
+            Copy row(s) as JSON
           </button>
-          <button type="button" onClick={() => { copyWithFormat('markdown', [ctxMenu.row]); setCtxMenu(null); }}>
-            Copy row as Markdown
+          <button
+            type="button"
+            onClick={() => {
+              copyWithFormat('markdown', getSelectedRowSlice(ctxMenu.row));
+              setCtxMenu(null);
+            }}
+          >
+            Copy row(s) as Markdown
           </button>
           {editable && (
             <>
@@ -1332,4 +1966,4 @@ export function GridView({
       )}
     </section>
   );
-}
+});

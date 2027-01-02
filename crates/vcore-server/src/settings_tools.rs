@@ -280,14 +280,14 @@ async fn primary_user_id(state: &AppState) -> Result<String> {
 }
 
 async fn providers_list(state: &AppState) -> Result<Vec<ProviderDto>> {
-    Ok(ai_backend::list_providers(State(state.clone()))
+    Ok(ai_backend::list_providers(State(state.clone()), axum::http::HeaderMap::new())
         .await
         .map_err(msg)?
         .0)
 }
 
 async fn groups_list(state: &AppState) -> Result<Vec<ProviderGroupDto>> {
-    Ok(ai_backend::list_provider_groups(State(state.clone()))
+    Ok(ai_backend::list_provider_groups(State(state.clone()), axum::http::HeaderMap::new())
         .await
         .map_err(msg)?
         .0)
@@ -551,7 +551,7 @@ async fn create_area(state: &AppState, area: &str, data: &serde_json::Map<String
         "providers" => {
             let req: ai_backend::UpsertProviderReq = serde_json::from_value(payload)
                 .context("Invalid provider fields (expected camelCase)")?;
-            let p = ai_backend::create_provider(State(state.clone()), Json(req))
+            let p = ai_backend::create_provider(State(state.clone()), axum::http::HeaderMap::new(), Json(req))
                 .await
                 .map_err(msg)?
                 .0;
@@ -564,7 +564,7 @@ async fn create_area(state: &AppState, area: &str, data: &serde_json::Map<String
         "provider-groups" => {
             let req: ai_backend::UpsertGroupReq = serde_json::from_value(payload)
                 .context("Invalid provider group fields (expected camelCase)")?;
-            let g = ai_backend::create_provider_group(State(state.clone()), Json(req))
+            let g = ai_backend::create_provider_group(State(state.clone()), axum::http::HeaderMap::new(), Json(req))
                 .await
                 .map_err(msg)?
                 .0;
@@ -613,7 +613,7 @@ async fn update_area(
             let id = id.ok_or_else(|| bad("id is required to update a provider."))?;
             let req: ai_backend::UpsertProviderReq = serde_json::from_value(payload)
                 .context("Invalid provider fields (expected camelCase)")?;
-            let p = ai_backend::update_provider(State(state.clone()), Path(id.to_string()), Json(req))
+            let p = ai_backend::update_provider(State(state.clone()), axum::http::HeaderMap::new(), Path(id.to_string()), Json(req))
                 .await
                 .map_err(msg)?
                 .0;
@@ -623,7 +623,7 @@ async fn update_area(
             let id = id.ok_or_else(|| bad("id is required to update a provider group."))?;
             let req: ai_backend::UpsertGroupReq = serde_json::from_value(payload)
                 .context("Invalid provider group fields (expected camelCase)")?;
-            let g = ai_backend::update_provider_group(State(state.clone()), Path(id.to_string()), Json(req))
+            let g = ai_backend::update_provider_group(State(state.clone()), axum::http::HeaderMap::new(), Path(id.to_string()), Json(req))
                 .await
                 .map_err(msg)?
                 .0;
@@ -720,12 +720,12 @@ async fn delete_area(state: &AppState, area: &str, id: Option<&str>) -> Result<V
     let id = id.ok_or_else(|| bad("id is required for delete."))?;
     match area {
         "providers" => {
-            let _ = ai_backend::delete_provider(State(state.clone()), Path(id.to_string()))
+            let _ = ai_backend::delete_provider(State(state.clone()), axum::http::HeaderMap::new(), Path(id.to_string()))
                 .await
                 .map_err(msg)?;
         }
         "provider-groups" => {
-            let _ = ai_backend::delete_provider_group(State(state.clone()), Path(id.to_string()))
+            let _ = ai_backend::delete_provider_group(State(state.clone()), axum::http::HeaderMap::new(), Path(id.to_string()))
                 .await
                 .map_err(msg)?;
         }

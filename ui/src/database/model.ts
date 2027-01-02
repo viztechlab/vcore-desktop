@@ -224,6 +224,7 @@ export async function historyClear(connId: string): Promise<void> {
 export const objectKey = (o: DbObject) => [o.schema, o.name].filter(Boolean).join('.');
 
 export function quote(s: Source, n: string) {
+  if (s.kind === 'sqlserver') return '[' + n.replaceAll(']', ']]') + ']';
   const q = s.kind === 'mysql' ? '`' : '"';
   return q + n.replaceAll(q, q + q) + q;
 }
@@ -258,7 +259,27 @@ export function eqPredicate(s: Source, col: string, v: Cell): string {
   return v === null ? q + ' IS NULL' : q + ' = ' + literal(v);
 }
 
-export function browse(s: Source, o: DbObject, page = 0, where = '', sort = '', pageSize = 100) {
+export const PAGE_SIZES = [100, 500, 1000, 5000, 10000, 25000, 50000] as const;
+export const DEFAULT_PAGE_SIZE = 10000;
+
+export function readPageSize(): number {
+  try {
+    const raw = Number(localStorage.getItem('vcore.db.pageSize'));
+    if ((PAGE_SIZES as readonly number[]).includes(raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_PAGE_SIZE;
+}
+
+export function browse(
+  s: Source,
+  o: DbObject,
+  page = 0,
+  where = '',
+  sort = '',
+  pageSize = DEFAULT_PAGE_SIZE,
+) {
   const fields = '*';
   const ms = s.kind === 'sqlserver',
     odbc = s.kind === 'odbc';

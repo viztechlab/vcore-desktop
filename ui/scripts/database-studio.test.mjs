@@ -111,7 +111,18 @@ try {
             window.queries.push(args);
             return {
               ms: 2,
-              results: [{ columns: ['id', 'title'], rows: [[1, 'First thread']], affected: 0, truncated: false }],
+              results: [
+                {
+                  columns: ['id', 'title', 'score'],
+                  rows: [
+                    [1, 'First thread', 10],
+                    [2, 'Second thread', 20],
+                    [3, 'Third thread', 30],
+                  ],
+                  affected: 0,
+                  truncated: false,
+                },
+              ],
             };
           default:
             throw Error('Unexpected operation ' + args.op);
@@ -153,6 +164,22 @@ try {
   await wait('cowork_threads');
   assert.equal(await page.evaluate(() => window.queries.length), 0);
 
+  // Explorer search mode pill: defaults to Objects, cycles Objects -> Columns -> All
+  const modeBtn = page.getByRole('button', { name: /Search mode:/ });
+  assert.equal((await modeBtn.innerText()).trim(), 'Objects');
+  const filterBox = page.getByPlaceholder('Filter objects...');
+  await filterBox.fill('title');
+  await page.locator('.db-tree .db-leaf').first().waitFor({ state: 'detached' });
+  await modeBtn.click();
+  assert.equal((await modeBtn.innerText()).trim(), 'Columns');
+  await wait('cowork_threads');
+  await modeBtn.click();
+  assert.equal((await modeBtn.innerText()).trim(), 'All');
+  await page.getByRole('button', { name: 'Clear filter', exact: true }).click();
+  await modeBtn.click();
+  assert.equal((await modeBtn.innerText()).trim(), 'Objects');
+  await wait('cowork_projects');
+
   // Single-click selects object without opening query; right-click opens SSMS-style context menu
   await page.getByText('cowork_threads', { exact: true }).first().click();
   assert.equal(await page.evaluate(() => window.queries.length), 0);
@@ -160,8 +187,36 @@ try {
   await click('Edit Top 200 Rows');
   await wait('First thread');
   assert.match(await page.evaluate(() => window.queries[0].sql), /^SELECT \* FROM "cowork_threads"/);
+  assert.equal(await page.evaluate(() => window.queries[0].maxRows), 10000);
   const rowHeight = await page.locator('.db-grid tbody tr td').first().evaluate((el) => el.getBoundingClientRect().height);
   assert(rowHeight <= 27, `Expected compact grid row <= 27px, got ${rowHeight}`);
+
+  // Excel-style cell selection: click cell -> Ctrl+Shift+Down + Ctrl+Shift+Right -> Ctrl+C / Ctrl+Shift+C
+  await page.evaluate(() => {
+    window.__copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (txt) => {
+          window.__copied = txt;
+        },
+      },
+    });
+  });
+  await page.locator('.db-grid tbody tr').first().locator('td').nth(1).click();
+  await page.keyboard.press('Control+Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Control+c');
+  const copiedNoHeader = await page.evaluate(() => window.__copied);
+  assert.equal(copiedNoHeader, '1\tFirst thread\n2\tSecond thread\n3\tThird thread');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await page.keyboard.press('Control+Shift+C');
+  const copiedWithHeader = await page.evaluate(() => window.__copied);
+  assert.equal(
+    copiedWithHeader,
+    'id\ttitle\tscore\n1\tFirst thread\t10\n2\tSecond thread\t20\n3\tThird thread\t30',
+  );
+  await wait('9 cells (3x3) · Sum: 66 · Avg: 11');
 
   // Stored procedure right-click context menu -> Execute Stored Procedure...
   await wait('sp_archive_threads');
@@ -257,10 +312,7 @@ try {
   assert(!(await page.evaluate(() => JSON.stringify(localStorage).includes('fixture-only-password'))));
   await page.locator('.cm-content').click();
   await page.keyboard.insertText('SELECT 1;');
-  await click('Run selection or tab (Ctrl+Enter)');
-  await wait('Run reviewed SQL');
-  assert.equal(await page.evaluate(() => window.queries.length), 1);
-  await click('Run reviewed SQL');
+  await click('Run selection or entire script (F5 / Ctrl+Enter)');
   await wait('First thread');
   assert.equal(await page.evaluate(() => window.queries[1].source.kind), 'postgres');
 

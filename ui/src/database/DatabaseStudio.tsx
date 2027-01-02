@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Columns2,
   Copy,
@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Combobox } from '../components/ui/Combobox';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { Action, Dialog } from './Controls';
 import { Connections } from './Connections';
 import { DbEngineIcon } from './DbIcons';
@@ -52,8 +53,16 @@ export default function DatabaseStudio({ chat }: { chat?: StudioChat }) {
       .then(setInfo)
       .catch((e) => fail(errorText(e)));
   }, []);
+  const secretSet = useMemo(
+    () =>
+      new Set(
+        (info?.storedSecrets || [])
+          .filter((x) => x.kind === 'password')
+          .map((x) => x.connId),
+      ),
+    [info?.storedSecrets],
+  );
   if (!info) return <div className="p-5">{error || 'Connecting to the active profile...'}</div>;
-  const secretSet = new Set((info.storedSecrets || []).filter((x) => x.kind === 'password').map((x) => x.connId));
   return (
     <Studio
       windows={info.windows}
@@ -81,7 +90,7 @@ type LayoutPrefs = {
   editorHeight?: number;
 };
 
-function Studio({
+const Studio = memo(function Studio({
   storage,
   windows,
   mode,
@@ -107,22 +116,49 @@ function Studio({
   });
   const left = layout.left ?? true;
   const ai = layout.ai ?? true;
-  function updateLayout(patch: Partial<LayoutPrefs>) {
-    setLayout((prev) => {
-      const next = { ...prev, ...patch };
-      void statePut(layoutKey, next);
-      return next;
-    });
-  }
-  const toggleLeft = (v: boolean) => updateLayout({ left: v });
-  const toggleAI = (v: boolean) => updateLayout({ ai: v });
+  const updateLayout = useCallback(
+    (patch: Partial<LayoutPrefs>) => {
+      setLayout((prev) => {
+        const next = { ...prev, ...patch };
+        void statePut(layoutKey, next);
+        return next;
+      });
+    },
+    [layoutKey],
+  );
+  const toggleLeft = useCallback((v: boolean) => updateLayout({ left: v }), [updateLayout]);
+  const toggleAI = useCallback((v: boolean) => updateLayout({ ai: v }), [updateLayout]);
+  const handleResize = useCallback(
+    (key: '--db-left' | '--db-right' | '--db-editor', px: number) =>
+      updateLayout(
+        key === '--db-left'
+          ? { leftWidth: px }
+          : key === '--db-right'
+            ? { rightWidth: px }
+            : { editorHeight: px },
+      ),
+    [updateLayout],
+  );
 
-  const defaultLocal: Source =
-    mode === 'join' ? { ...local, name: 'My Personal DB' } : local;
+  const defaultLocal: Source = useMemo(
+    () => (mode === 'join' ? { ...local, name: 'My Personal DB' } : local),
+    [mode],
+  );
+  const activeSourceKey = storage + '.activeSourceId';
   const [saved, setSaved] = useState<Source[]>(() =>
     hydrateSecretFlags(read<Source[]>(storage, []), secretIds),
   );
-  const [source, setSource] = useState<Source>(defaultLocal);
+  const [source, setSource] = useState<Source>(() => {
+    const initialList = hydrateSecretFlags(read<Source[]>(storage, []), secretIds);
+    const lastId = read<string>(activeSourceKey, '');
+    const found = lastId ? initialList.find((x) => x.id === lastId) : undefined;
+    if (found && (isFile(found) || found.password !== undefined || found.hasPassword || found.integrated)) {
+      return found;
+    }
+    return defaultLocal;
+  });
+  const savedRef = useCommittedRef(saved);
+  const sourceRef = useCommittedRef(source);
   const [dialog, show] = useState('');
   const [notice, report] = useState('');
   const [pending, wait] = useState(false);
@@ -144,79 +180,106 @@ function Studio({
 
   useEffect(() => {
     let alive = true;
-    void stateGet<Source[]>(storage + '.connections', []).then((fromDb) => {
-      if (!alive || !fromDb.length) return;
-      setSaved(hydrateSecretFlags(fromDb, secretIds));
+    void Promise.all([
+      stateGet<Source[]>(storage + '.connections', []),
+      stateGet<string>(activeSourceKey, ''),
+    ]).then(([fromDb, lastId]) => {
+      if (!alive) return;
+      const listNext = fromDb.length ? hydrateSecretFlags(fromDb, secretIds) : savedRef.current;
+      if (fromDb.length) setSaved(listNext);
+      if (lastId && lastId !== sourceRef.current.id) {
+        const found = listNext.find((x) => x.id === lastId);
+        if (found && (isFile(found) || found.password !== undefined || found.hasPassword || found.integrated)) {
+          setSource(found);
+        }
+      }
     });
     return () => {
       alive = false;
     };
-  }, [storage, secretIds]);
+  }, [storage, secretIds, activeSourceKey, savedRef, sourceRef]);
 
-  function activate(s: Source) {
-    setSource(s);
-    show('');
-    report('');
-  }
+  const activate = useCallback(
+    (s: Source) => {
+      setSource(s);
+      void statePut(activeSourceKey, s.id);
+      show('');
+      report('');
+    },
+    [activeSourceKey],
+  );
 
-  function persistConnections(next: Source[]) {
-    const sanitized = next.map((x) => ({ ...x, password: undefined }));
-    void statePut(storage + '.connections', sanitized);
-    try {
-      localStorage.setItem(storage, JSON.stringify(sanitized));
-    } catch {
-      // Rust state DB is authoritative.
-    }
-  }
-
-  function connect(s: Source) {
-    const prior = saved.find((x) => x.id === s.id);
-    if (
-      prior &&
-      (['host', 'port', 'database', 'path', 'user', 'dsn', 'integrated'] as const).some((k) => prior[k] !== s[k])
-    ) {
-      void poolClose(prior.id);
-      s = { ...s, id: uuid() };
-    }
-    const wantsSave = !!s.rememberPassword;
-    let hasPwd = !!s.hasPassword;
-    if (!isFile(s) && !s.integrated) {
-      if (wantsSave && s.password) {
-        void secretSave(s.id, s.password, 'password');
-        hasPwd = true;
-      } else if (!wantsSave) {
-        void secretDelete(s.id);
-        hasPwd = false;
+  const persistConnections = useCallback(
+    (next: Source[]) => {
+      const sanitized = next.map((x) => ({ ...x, password: undefined }));
+      void statePut(storage + '.connections', sanitized);
+      try {
+        localStorage.setItem(storage, JSON.stringify(sanitized));
+      } catch {
+        // Rust state DB is authoritative.
       }
-    }
-    const finalSource: Source = { ...s, hasPassword: hasPwd };
-    const next = [...saved.filter((x) => x.id !== prior?.id), finalSource];
-    persistConnections(next);
-    setSaved(next);
-    activate(finalSource);
-  }
+    },
+    [storage],
+  );
 
-  function remove(s: Source) {
-    void secretDelete(s.id);
-    void poolClose(s.id);
-    const next = saved.filter((x) => x.id !== s.id);
-    persistConnections(next);
-    setSaved(next);
-    activate(defaultLocal);
-  }
+  const connect = useCallback(
+    (s: Source) => {
+      const curSaved = savedRef.current;
+      const prior = curSaved.find((x) => x.id === s.id);
+      if (
+        prior &&
+        (['host', 'port', 'database', 'path', 'user', 'dsn', 'integrated'] as const).some((k) => prior[k] !== s[k])
+      ) {
+        void poolClose(prior.id);
+        s = { ...s, id: uuid() };
+      }
+      const wantsSave = !!s.rememberPassword;
+      let hasPwd = !!s.hasPassword;
+      if (!isFile(s) && !s.integrated) {
+        if (wantsSave && s.password) {
+          void secretSave(s.id, s.password, 'password');
+          hasPwd = true;
+        } else if (!wantsSave) {
+          void secretDelete(s.id);
+          hasPwd = false;
+        }
+      }
+      const finalSource: Source = { ...s, hasPassword: hasPwd };
+      const next = [...curSaved.filter((x) => x.id !== prior?.id), finalSource];
+      persistConnections(next);
+      setSaved(next);
+      activate(finalSource);
+    },
+    [savedRef, persistConnections, activate],
+  );
 
-  function select(id: string) {
-    if (id === 'new') {
-      show('new');
-      return;
-    }
-    const s = saved.find((x) => x.id === id) || defaultLocal;
-    if (isFile(s) || s.password !== undefined || s.hasPassword || s.integrated) activate(s);
-    else {
-      setTarget(s);
-      show('edit');
-    }
-  }
+  const remove = useCallback(
+    (s: Source) => {
+      void secretDelete(s.id);
+      void poolClose(s.id);
+      const next = savedRef.current.filter((x) => x.id !== s.id);
+      persistConnections(next);
+      setSaved(next);
+      activate(defaultLocal);
+    },
+    [savedRef, persistConnections, activate, defaultLocal],
+  );
+
+  const select = useCallback(
+    (id: string) => {
+      if (id === 'new') {
+        show('new');
+        return;
+      }
+      const s = savedRef.current.find((x) => x.id === id) || defaultLocal;
+      if (isFile(s) || s.password !== undefined || s.hasPassword || s.integrated) activate(s);
+      else {
+        setTarget(s);
+        show('edit');
+      }
+    },
+    [savedRef, defaultLocal, activate],
+  );
 
   async function job(op: 'copy' | 'backup' | 'backups') {
     wait(true);
@@ -247,20 +310,36 @@ function Studio({
     }
   }
 
+  const allSources = useMemo(() => [defaultLocal, ...saved], [defaultLocal, saved]);
+  const connectionOptions = useMemo(
+    () => [
+      ...allSources.map((s) => ({
+        value: s.id,
+        label: s.name,
+        icon: <DbEngineIcon engine={s.engine} kind={s.kind} size={15} />,
+        sublabel: s.engine,
+        badge: s.id === 'local' && mode === 'join' ? 'PERSONAL' : s.env?.toUpperCase(),
+      })),
+      { value: 'new', label: 'Add connection', icon: <Plus size={13} /> },
+    ],
+    [allSources, mode],
+  );
+
   const launch = (name: string) => actions.current?.(name);
   const envTag = source.env || (source.kind === 'local' ? 'local' : 'dev');
 
+  const studioStyle = useMemo(
+    () =>
+      ({
+        ...(layout.leftWidth ? { '--db-left': `${layout.leftWidth}px` } : {}),
+        ...(layout.rightWidth ? { '--db-right': `${layout.rightWidth}px` } : {}),
+        ...(layout.editorHeight ? { '--db-editor': `${layout.editorHeight}px` } : {}),
+      }) as CSSProperties,
+    [layout.leftWidth, layout.rightWidth, layout.editorHeight],
+  );
+
   return (
-    <div
-      className={'db-studio' + (envTag === 'prod' ? ' db-env-prod' : '')}
-      style={
-        {
-          ...(layout.leftWidth ? { '--db-left': `${layout.leftWidth}px` } : {}),
-          ...(layout.rightWidth ? { '--db-right': `${layout.rightWidth}px` } : {}),
-          ...(layout.editorHeight ? { '--db-editor': `${layout.editorHeight}px` } : {}),
-        } as CSSProperties
-      }
-    >
+    <div className={'db-studio' + (envTag === 'prod' ? ' db-env-prod' : '')} style={studioStyle}>
       <div className="db-bar db-toolbar">
         <Action icon={PanelLeft} title="Toggle explorer" active={left} click={() => toggleLeft(!left)} />
         <Combobox
@@ -269,16 +348,7 @@ function Studio({
           className="w-44 shrink-0"
           searchable={saved.length > 4}
           value={source.id}
-          options={[
-            ...[defaultLocal, ...saved].map((s) => ({
-              value: s.id,
-              label: s.name,
-              icon: <DbEngineIcon engine={s.engine} kind={s.kind} size={15} />,
-              sublabel: s.engine,
-              badge: s.id === 'local' && mode === 'join' ? 'PERSONAL' : s.env?.toUpperCase(),
-            })),
-            { value: 'new', label: 'Add connection', icon: <Plus size={13} /> },
-          ]}
+          options={connectionOptions}
           onChange={select}
         />
         <Action icon={Plus} title="Add connection" click={() => show('new')} />
@@ -337,21 +407,15 @@ function Studio({
         key={`${source.id}|${source.database || ''}|${source.host || ''}|${String(source.writable)}`}
         source={source}
         storage={storage + '.' + source.id}
-        sources={[defaultLocal, ...saved]}
+        sources={allSources}
         actions={actions}
         left={left}
         ai={ai}
+        leftWidth={layout.leftWidth || 240}
+        rightWidth={layout.rightWidth || 380}
         chat={chat}
         setAI={toggleAI}
-        onResize={(key, px) =>
-          updateLayout(
-            key === '--db-left'
-              ? { leftWidth: px }
-              : key === '--db-right'
-                ? { rightWidth: px }
-                : { editorHeight: px },
-          )
-        }
+        onResize={handleResize}
         onSwitchSource={select}
       />
       {['new', 'edit'].includes(dialog) && (
@@ -429,4 +493,4 @@ function Studio({
       )}
     </div>
   );
-}
+});

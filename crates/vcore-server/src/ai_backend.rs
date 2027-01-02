@@ -448,16 +448,75 @@ pub(crate) fn row_to_provider_dto(row: &SqliteRow) -> ProviderDto {
                     .context_window
                     .or_else(|| detect_model_profile(&mid).map(|p| p.context_window))
             }),
+        owner_user_id: row
+            .try_get::<Option<String>, _>("effective_owner_user_id")
+            .ok()
+            .flatten()
+            .or_else(|| row.try_get::<Option<String>, _>("owner_user_id").ok().flatten()),
+        owner_name: row.try_get::<Option<String>, _>("owner_name").ok().flatten(),
+        is_shared_with_me: false,
+        can_edit: true,
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),
     }
 }
 
+async fn resolve_backend_actor(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Option<(String, bool)> {
+    match crate::artifacts::actor(state, headers).await {
+        Ok(user) => Some((user.id, user.is_admin)),
+        Err(_) => None,
+    }
+}
+
+fn is_backend_owner(owner_user_id: Option<&str>, actor: Option<&(String, bool)>) -> bool {
+    let Some((uid, is_admin)) = actor else {
+        // Local unauthenticated fallback (tests / single-user local mode)
+        return true;
+    };
+    match owner_user_id {
+        Some(owner) if !owner.is_empty() => owner == uid.as_str(),
+        // Legacy / seeded rows with NULL owner belong to the Host / admin user
+        _ => *is_admin,
+    }
+}
+
+async fn shared_backend_ids(
+    pool: &sqlx::SqlitePool,
+    user_id: &str,
+) -> Result<(HashSet<String>, HashSet<String>), AppError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT resource_type, resource_id FROM cowork_share_grants \
+         WHERE resource_type IN ('ai_backend', 'ai_provider_group') \
+           AND (subject_type = 'everyone' OR (subject_type = 'user' AND subject_id = ?))",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    let mut backends = HashSet::new();
+    let mut groups = HashSet::new();
+    for (rtype, rid) in rows {
+        if rtype == "ai_provider_group" {
+            groups.insert(rid);
+        } else {
+            backends.insert(rid);
+        }
+    }
+    Ok((backends, groups))
+}
+
 async fn fetch_provider_by_id(state: &AppState, id: &str) -> Result<ProviderDto, AppError> {
     let row = sqlx::query(
         "SELECT b.*, g.cli_default_mode, g.name AS group_name, g.oauth_json_encrypted AS group_oauth_json_encrypted, \
-         g.oauth_account AS group_oauth_account, g.oauth_expires_at AS group_oauth_expires_at \
-         FROM ai_backend_configs b LEFT JOIN ai_provider_groups g ON g.id = b.group_id WHERE b.id = ?",
+         g.oauth_account AS group_oauth_account, g.oauth_expires_at AS group_oauth_expires_at, \
+         COALESCE(b.owner_user_id, g.owner_user_id) AS effective_owner_user_id, \
+         COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
+         FROM ai_backend_configs b \
+         LEFT JOIN ai_provider_groups g ON g.id = b.group_id \
+         LEFT JOIN cowork_users u ON u.id = COALESCE(b.owner_user_id, g.owner_user_id) \
+         WHERE b.id = ?",
     )
     .bind(id)
     .fetch_optional(state.db.pool())
@@ -466,22 +525,62 @@ async fn fetch_provider_by_id(state: &AppState, id: &str) -> Result<ProviderDto,
     Ok(row_to_provider_dto(&row))
 }
 
-pub(crate) async fn list_providers(State(state): State<AppState>) -> Result<Json<Vec<ProviderDto>>, AppError> {
+pub(crate) async fn list_providers(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<ProviderDto>>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
+    let is_local = {
+        let cfg = state.config.read().await;
+        cfg.mode == vcore_core::AppMode::Local
+    };
+    let (shared_backends, shared_groups) = match &actor {
+        Some((uid, _)) if !is_local => shared_backend_ids(state.db.pool(), uid).await?,
+        _ => (HashSet::new(), HashSet::new()),
+    };
     let rows = sqlx::query(
         "SELECT b.*, g.cli_default_mode, g.name AS group_name, g.oauth_json_encrypted AS group_oauth_json_encrypted, \
-         g.oauth_account AS group_oauth_account, g.oauth_expires_at AS group_oauth_expires_at \
-         FROM ai_backend_configs b LEFT JOIN ai_provider_groups g ON g.id = b.group_id \
+         g.oauth_account AS group_oauth_account, g.oauth_expires_at AS group_oauth_expires_at, \
+         COALESCE(b.owner_user_id, g.owner_user_id) AS effective_owner_user_id, \
+         COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
+         FROM ai_backend_configs b \
+         LEFT JOIN ai_provider_groups g ON g.id = b.group_id \
+         LEFT JOIN cowork_users u ON u.id = COALESCE(b.owner_user_id, g.owner_user_id) \
          ORDER BY b.is_default DESC, b.is_active DESC, b.created_at ASC",
     )
     .fetch_all(state.db.pool())
     .await?;
-    Ok(Json(rows.iter().map(row_to_provider_dto).collect()))
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut dto = row_to_provider_dto(row);
+        if is_local {
+            dto.can_edit = true;
+            dto.is_shared_with_me = false;
+            out.push(dto);
+            continue;
+        }
+        let owned = is_backend_owner(dto.owner_user_id.as_deref(), actor.as_ref());
+        let shared = shared_backends.contains(&dto.id)
+            || dto
+                .group_id
+                .as_deref()
+                .is_some_and(|gid| shared_groups.contains(gid));
+        if owned || shared {
+            dto.can_edit = owned;
+            dto.is_shared_with_me = !owned;
+            out.push(dto);
+        }
+    }
+    Ok(Json(out))
 }
 
 pub(crate) async fn create_provider(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<UpsertProviderReq>,
 ) -> Result<Json<ProviderDto>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
+    let owner_user_id = actor.as_ref().map(|(uid, _)| uid.clone());
     let name = req
         .name
         .as_deref()
@@ -554,12 +653,20 @@ pub(crate) async fn create_provider(
     {
         if let Some(src_id) = clean_opt_str(req.copy_secrets_from.clone()) {
             let src_row = sqlx::query(
-                "SELECT api_key_encrypted, oauth_json_encrypted, oauth_account, oauth_expires_at FROM ai_backend_configs WHERE id = ?",
+                "SELECT b.api_key_encrypted, b.oauth_json_encrypted, b.oauth_account, b.oauth_expires_at, \
+                 COALESCE(b.owner_user_id, g.owner_user_id) AS effective_owner_user_id \
+                 FROM ai_backend_configs b LEFT JOIN ai_provider_groups g ON g.id = b.group_id WHERE b.id = ?",
             )
             .bind(&src_id)
             .fetch_optional(state.db.pool())
             .await?;
             if let Some(row) = src_row {
+                let src_owner: Option<String> = row.try_get("effective_owner_user_id").ok().flatten();
+                if !is_backend_owner(src_owner.as_deref(), actor.as_ref()) {
+                    return Err(AppError::forbidden(
+                        "Cannot copy credentials from a shared AI backend you do not own",
+                    ));
+                }
                 if api_key_encrypted.is_none() {
                     api_key_encrypted = row.try_get("api_key_encrypted").ok().flatten();
                 }
@@ -589,9 +696,20 @@ pub(crate) async fn create_provider(
     }
 
     if is_default {
-        sqlx::query("UPDATE ai_backend_configs SET is_default = 0")
+        if let Some((uid, is_admin)) = &actor {
+            sqlx::query(
+                "UPDATE ai_backend_configs SET is_default = 0 \
+                 WHERE owner_user_id = ? OR (? = 1 AND owner_user_id IS NULL)",
+            )
+            .bind(uid)
+            .bind(if *is_admin { 1_i64 } else { 0_i64 })
             .execute(state.db.pool())
             .await?;
+        } else {
+            sqlx::query("UPDATE ai_backend_configs SET is_default = 0")
+                .execute(state.db.pool())
+                .await?;
+        }
     }
 
     let fallback_json = req
@@ -616,9 +734,9 @@ pub(crate) async fn create_provider(
             video_gen_proxy_backend_id, max_tokens, context_window, temperature, top_p, seed,
             thinking, thinking_level, thinking_profile, debug_reasoning, fallback_backend_ids_json,
             orchestrator_config_json, retry_count, timeout_ms, default_instruction, comments,
-            is_active, is_default, created_at, updated_at
+            is_active, is_default, owner_user_id, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -663,6 +781,7 @@ pub(crate) async fn create_provider(
     .bind(clean_opt_str(req.comments))
     .bind(if req.is_active.unwrap_or(true) { 1 } else { 0 })
     .bind(if is_default { 1 } else { 0 })
+    .bind(&owner_user_id)
     .bind(&now)
     .bind(&now)
     .execute(state.db.pool())
@@ -673,17 +792,36 @@ pub(crate) async fn create_provider(
 
 pub(crate) async fn update_provider(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<UpsertProviderReq>,
 ) -> Result<Json<ProviderDto>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
     let cur = fetch_provider_by_id(&state, &id).await?;
+    let is_local = state.config.read().await.mode == vcore_core::AppMode::Local;
+    if !is_local && !is_backend_owner(cur.owner_user_id.as_deref(), actor.as_ref()) {
+        return Err(AppError::forbidden(
+            "Only the owner can modify this AI backend",
+        ));
+    }
     let now = Utc::now().to_rfc3339();
 
     let is_default = req.is_default.unwrap_or(cur.is_default);
     if is_default {
-        sqlx::query("UPDATE ai_backend_configs SET is_default = 0")
+        if let Some((uid, is_admin)) = &actor {
+            sqlx::query(
+                "UPDATE ai_backend_configs SET is_default = 0 \
+                 WHERE owner_user_id = ? OR (? = 1 AND owner_user_id IS NULL)",
+            )
+            .bind(uid)
+            .bind(if *is_admin { 1_i64 } else { 0_i64 })
             .execute(state.db.pool())
             .await?;
+        } else {
+            sqlx::query("UPDATE ai_backend_configs SET is_default = 0")
+                .execute(state.db.pool())
+                .await?;
+        }
     }
 
     let effective_provider_type =
@@ -849,8 +987,23 @@ pub(crate) async fn update_provider(
 
 pub(crate) async fn delete_provider(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
+    let is_local = state.config.read().await.mode == vcore_core::AppMode::Local;
+    if !is_local {
+        let cur = fetch_provider_by_id(&state, &id).await?;
+        if !is_backend_owner(cur.owner_user_id.as_deref(), actor.as_ref()) {
+            return Err(AppError::forbidden(
+                "Only the owner can delete this AI backend",
+            ));
+        }
+    }
+    sqlx::query("DELETE FROM cowork_share_grants WHERE resource_type = 'ai_backend' AND resource_id = ?")
+        .bind(&id)
+        .execute(state.db.pool())
+        .await?;
     sqlx::query("DELETE FROM ai_backend_configs WHERE id = ?")
         .bind(&id)
         .execute(state.db.pool())
@@ -1674,6 +1827,10 @@ fn row_to_group_dto(row: &SqliteRow) -> ProviderGroupDto {
         custom_headers: hraw.and_then(|s| serde_json::from_str(&s).ok()),
         is_active: row.try_get::<i64, _>("is_active").unwrap_or(1) != 0,
         model_count: row.try_get("model_count").unwrap_or(0),
+        owner_user_id: row.try_get::<Option<String>, _>("owner_user_id").ok().flatten(),
+        owner_name: row.try_get::<Option<String>, _>("owner_name").ok().flatten(),
+        is_shared_with_me: false,
+        can_edit: true,
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),
     }
@@ -1681,7 +1838,9 @@ fn row_to_group_dto(row: &SqliteRow) -> ProviderGroupDto {
 
 async fn fetch_group_by_id(state: &AppState, id: &str) -> Result<ProviderGroupDto, AppError> {
     let row = sqlx::query(
-        "SELECT g.*, (SELECT COUNT(*) FROM ai_backend_configs b WHERE b.group_id = g.id) AS model_count FROM ai_provider_groups g WHERE g.id = ?",
+        "SELECT g.*, (SELECT COUNT(*) FROM ai_backend_configs b WHERE b.group_id = g.id) AS model_count, \
+         COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
+         FROM ai_provider_groups g LEFT JOIN cowork_users u ON u.id = g.owner_user_id WHERE g.id = ?",
     )
     .bind(id)
     .fetch_optional(state.db.pool())
@@ -1690,18 +1849,48 @@ async fn fetch_group_by_id(state: &AppState, id: &str) -> Result<ProviderGroupDt
     Ok(row_to_group_dto(&row))
 }
 
-pub(crate) async fn list_provider_groups(State(state): State<AppState>) -> Result<Json<Vec<ProviderGroupDto>>, AppError> {
+pub(crate) async fn list_provider_groups(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Vec<ProviderGroupDto>>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
+    let is_local = state.config.read().await.mode == vcore_core::AppMode::Local;
+    let (_, shared_groups) = match &actor {
+        Some((uid, _)) if !is_local => shared_backend_ids(state.db.pool(), uid).await?,
+        _ => (HashSet::new(), HashSet::new()),
+    };
     let rows = sqlx::query(
-        "SELECT g.*, (SELECT COUNT(*) FROM ai_backend_configs b WHERE b.group_id = g.id) AS model_count FROM ai_provider_groups g ORDER BY g.created_at ASC",
+        "SELECT g.*, (SELECT COUNT(*) FROM ai_backend_configs b WHERE b.group_id = g.id) AS model_count, \
+         COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
+         FROM ai_provider_groups g LEFT JOIN cowork_users u ON u.id = g.owner_user_id \
+         ORDER BY g.created_at ASC",
     )
     .fetch_all(state.db.pool())
     .await?;
-    Ok(Json(rows.iter().map(row_to_group_dto).collect()))
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut dto = row_to_group_dto(row);
+        if is_local {
+            dto.can_edit = true;
+            dto.is_shared_with_me = false;
+            out.push(dto);
+            continue;
+        }
+        let owned = is_backend_owner(dto.owner_user_id.as_deref(), actor.as_ref());
+        let shared = shared_groups.contains(&dto.id);
+        if owned || shared {
+            dto.can_edit = owned;
+            dto.is_shared_with_me = !owned;
+            out.push(dto);
+        }
+    }
+    Ok(Json(out))
 }
 
 async fn insert_group_models(
     state: &AppState,
     group_id: &str,
+    owner_user_id: Option<&str>,
     provider_type: &str,
     api_type: &str,
     base_url: Option<&str>,
@@ -1766,8 +1955,8 @@ async fn insert_group_models(
                 model_id, custom_headers_json, api_key_encrypted, is_active, is_default,
                 is_vision, supports_pdf, supports_audio, supports_video, supports_image_gen,
                 max_tokens, context_window, group_id, auth_mode, temperature,
-                thinking, thinking_level, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                thinking, thinking_level, owner_user_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(display_name)
@@ -1791,6 +1980,7 @@ async fn insert_group_models(
         .bind(temperature)
         .bind(if default_thinking { 1_i64 } else { 0_i64 })
         .bind(default_thinking_level)
+        .bind(owner_user_id)
         .bind(&now)
         .bind(&now)
         .execute(state.db.pool())
@@ -1820,8 +2010,11 @@ fn group_mode<'a>(provider: &str, value: Option<&'a str>) -> Result<Option<&'a s
 
 pub(crate) async fn create_provider_group(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<UpsertGroupReq>,
 ) -> Result<Json<ProviderGroupDto>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
+    let owner_user_id = actor.as_ref().map(|(uid, _)| uid.clone());
     let name = req
         .name
         .as_deref()
@@ -1881,8 +2074,8 @@ pub(crate) async fn create_provider_group(
         "INSERT INTO ai_provider_groups (
             id, name, provider_type, api_type, base_url, use_full_url,
             api_key_encrypted, auth_mode, oauth_json_encrypted, oauth_account,
-            oauth_expires_at, custom_headers_json, is_active, created_at, updated_at, cli_default_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            oauth_expires_at, custom_headers_json, is_active, created_at, updated_at, cli_default_mode, owner_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&name)
@@ -1900,6 +2093,7 @@ pub(crate) async fn create_provider_group(
     .bind(&now)
     .bind(&now)
     .bind(group_mode(&provider_type, req.cli_default_mode.as_deref())?)
+    .bind(&owner_user_id)
     .execute(state.db.pool())
     .await?;
 
@@ -1907,6 +2101,7 @@ pub(crate) async fn create_provider_group(
         insert_group_models(
             &state,
             &id,
+            owner_user_id.as_deref(),
             &provider_type,
             &api_type,
             base_url.as_deref(),
@@ -1926,14 +2121,23 @@ pub(crate) async fn create_provider_group(
 
 pub(crate) async fn update_provider_group(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<UpsertGroupReq>,
 ) -> Result<Json<ProviderGroupDto>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
     let existing = sqlx::query("SELECT * FROM ai_provider_groups WHERE id = ?")
         .bind(&id)
         .fetch_optional(state.db.pool())
         .await?
         .ok_or_else(|| AppError::bad_request("Provider group not found"))?;
+    let is_local = state.config.read().await.mode == vcore_core::AppMode::Local;
+    let existing_owner: Option<String> = existing.try_get("owner_user_id").ok().flatten();
+    if !is_local && !is_backend_owner(existing_owner.as_deref(), actor.as_ref()) {
+        return Err(AppError::forbidden(
+            "Only the owner can modify this provider group",
+        ));
+    }
 
     let name = clean_opt_str(req.name)
         .unwrap_or_else(|| existing.try_get("name").unwrap_or_default());
@@ -2058,8 +2262,33 @@ pub(crate) async fn update_provider_group(
 
 pub(crate) async fn delete_provider_group(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
+    let is_local = state.config.read().await.mode == vcore_core::AppMode::Local;
+    if !is_local {
+        let existing_owner: Option<String> = sqlx::query_scalar(
+            "SELECT owner_user_id FROM ai_provider_groups WHERE id = ?",
+        )
+        .bind(&id)
+        .fetch_optional(state.db.pool())
+        .await?
+        .flatten();
+        if !is_backend_owner(existing_owner.as_deref(), actor.as_ref()) {
+            return Err(AppError::forbidden(
+                "Only the owner can delete this provider group",
+            ));
+        }
+    }
+    sqlx::query("DELETE FROM cowork_share_grants WHERE resource_type = 'ai_provider_group' AND resource_id = ?")
+        .bind(&id)
+        .execute(state.db.pool())
+        .await?;
+    sqlx::query("DELETE FROM cowork_share_grants WHERE resource_type = 'ai_backend' AND resource_id IN (SELECT id FROM ai_backend_configs WHERE group_id = ?)")
+        .bind(&id)
+        .execute(state.db.pool())
+        .await?;
     sqlx::query("DELETE FROM ai_backend_configs WHERE group_id = ?")
         .bind(&id)
         .execute(state.db.pool())
@@ -2073,14 +2302,23 @@ pub(crate) async fn delete_provider_group(
 
 async fn sync_provider_group(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<SyncGroupReq>,
 ) -> Result<Json<ProviderGroupDto>, AppError> {
+    let actor = resolve_backend_actor(&state, &headers).await;
     let existing = sqlx::query("SELECT * FROM ai_provider_groups WHERE id = ?")
         .bind(&id)
         .fetch_optional(state.db.pool())
         .await?
         .ok_or_else(|| AppError::bad_request("Provider group not found"))?;
+    let is_local = state.config.read().await.mode == vcore_core::AppMode::Local;
+    let existing_owner: Option<String> = existing.try_get("owner_user_id").ok().flatten();
+    if !is_local && !is_backend_owner(existing_owner.as_deref(), actor.as_ref()) {
+        return Err(AppError::forbidden(
+            "Only the owner can sync models in this provider group",
+        ));
+    }
     let provider_type: String = existing.try_get("provider_type").unwrap_or_default();
     let api_type: String = existing.try_get("api_type").unwrap_or_else(|_| "chat-completions".into());
     let base_url: Option<String> = existing.try_get("base_url").ok().flatten();
@@ -2095,6 +2333,7 @@ async fn sync_provider_group(
     insert_group_models(
         &state,
         &id,
+        existing_owner.as_deref(),
         &provider_type,
         &api_type,
         base_url.as_deref(),

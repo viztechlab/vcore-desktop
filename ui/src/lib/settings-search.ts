@@ -473,8 +473,8 @@ export const STATIC_SETTINGS_INDEX: SettingSearchEntry[] = [
     section: 'pilot',
     group: 'VCORE Pilot',
     title: 'VCORE Pilot - Desktop Control, On-Device Qwen3-VL & Floating Bar',
-    description: 'Always-on-top screen copilot (Ctrl+Space) with optional downloadable Qwen3-VL 2B offline vision model (~1.9 GB).',
-    keywords: ['pilot', 'skydive', 'opensky', 'screen', 'desktop control', 'floating bar', 'ctrl+space', 'overlay', 'vision', 'local model', 'on-device', 'qwen3-vl', 'llama-server', 'offline', 'live conversation', 'gemini live', 'openai realtime'],
+    description: 'Always-on-top screen copilot (Ctrl+Shift+Space) with optional downloadable Qwen3-VL 2B offline vision model (~1.9 GB).',
+    keywords: ['pilot', 'skydive', 'opensky', 'screen', 'desktop control', 'floating bar', 'ctrl+shift+space', 'overlay', 'vision', 'local model', 'on-device', 'qwen3-vl', 'llama-server', 'offline', 'live conversation', 'gemini live', 'openai realtime'],
     matchText: 'VCORE Pilot',
   },
   {

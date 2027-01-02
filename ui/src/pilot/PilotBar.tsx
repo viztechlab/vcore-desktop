@@ -734,18 +734,33 @@ export function PilotBar({
         if (state?.status === 'paused' && state.canCarryOn) {
           void pilotApi.carryOn().then(setState).catch((err) => setLocalError(err instanceof Error ? err.message : String(err)));
         }
+      } else if (action === 'open-settings') {
+        setCtxMenu(null);
+        setOrbExpanded(true);
+        setInlineSettingsOpen(true);
       }
     };
     window.addEventListener('vcore:pilot-hotkey', onGlobalHotkey);
     return () => window.removeEventListener('vcore:pilot-hotkey', onGlobalHotkey);
   }, [toggleLive, toggleVoice, interruptible, interrupt, handleStop, state?.status, state?.canCarryOn]);
 
-  // Close right-click context menu on outside click
+  // Close right-click context menu on outside click, window blur (clicking outside floating window), or Escape
   useEffect(() => {
     if (!ctxMenu) return;
-    const onDown = () => setCtxMenu(null);
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('blur', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [ctxMenu]);
 
   const barRef = useRef<HTMLDivElement>(null);
@@ -779,12 +794,14 @@ export function PilotBar({
   const openContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!embedded) void pilotWindows.focusBar();
     setCtxMenu({ x: e.clientX, y: e.clientY });
   };
 
   const contextMenuOverlay = ctxMenu ? (
     <div
       onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       className="fixed z-[250] min-w-[176px] rounded-xl border p-1 shadow-2xl text-xs pilot-spring-in"
       style={{
         left: Math.min(ctxMenu.x, Math.max(8, window.innerWidth - 196)),

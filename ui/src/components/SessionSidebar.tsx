@@ -2292,7 +2292,7 @@ export function SessionSidebar({
                 <button
                   type="button"
                   className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
-                  title="Open VCORE Pilot (Ctrl+Space)"
+                  title="Open VCORE Pilot (Ctrl+Shift+Space)"
                   aria-label="Open VCORE Pilot"
                   onClick={onOpenPilot}
                 >

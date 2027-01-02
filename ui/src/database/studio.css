@@ -125,6 +125,19 @@
   color: var(--btn-primary-fg);
   padding-inline: 10px;
 }
+.db-bar > .db-action.db-primary {
+  min-height: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+}
+.db-bar > .db-action.db-primary > svg {
+  width: 12px;
+  height: 12px;
+}
 .db-action.db-primary:hover:not(:disabled) {
   background: var(--btn-primary-hover);
   color: var(--btn-primary-fg);
@@ -203,17 +216,45 @@
   border-bottom: 0;
   background: var(--bg-sidebar);
 }
+.db-sidewrap {
+  flex: none;
+  display: flex;
+  min-height: 0;
+}
+.db-sidewrap-inner {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex: none;
+}
 .db-explorer {
   flex: none;
-  width: min(var(--db-left), 34%);
+  width: 100%;
+  height: 100%;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
 }
 .db-ai {
   flex: none;
-  width: min(var(--db-right), 58%);
+  width: 100%;
+  height: 100%;
   background: var(--bg);
   border-left: 1px solid var(--border);
+}
+.db-tree,
+.db-editor-code,
+.db-grid {
+  contain: layout style;
+}
+body.db-resizing {
+  user-select: none;
+}
+body.db-resizing .db-tree,
+body.db-resizing .db-editor-split,
+body.db-resizing .db-results,
+body.db-resizing .db-ai-body,
+body.db-resizing .db-er-canvas {
+  pointer-events: none;
 }
 .db-ai-body {
   position: relative;
@@ -481,7 +522,7 @@
 }
 .db-split {
   position: absolute;
-  z-index: 6;
+  z-index: 35;
   right: 0;
   top: 0;
   width: 6px;
@@ -498,11 +539,13 @@
   right: 0;
   width: 1px;
   background: transparent;
-  transition: background-color 0.12s ease;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+  pointer-events: none;
 }
 .db-split:hover::after,
 .db-split.db-dragging::after {
-  background: var(--accent);
+  background: var(--splitter-hover);
+  box-shadow: 0 0 4px 0.5px var(--splitter-glow);
 }
 .db-ai > .db-split {
   left: 0;
@@ -557,6 +600,36 @@
   margin: 8px 8px 4px;
   color: var(--text-muted);
 }
+.db-search-mode {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.db-search-mode:hover {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--text);
+}
+.db-search-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.db-search-clear:hover {
+  color: var(--text);
+}
 .db-search input,
 .db-filter input,
 .db-url-bar input,
@@ -578,10 +651,22 @@
 .db-library {
   border-top: 1px solid var(--border);
 }
-.db-tree > div > .db-action,
+.db-group-row > .db-action,
 .db-library .db-action {
   color: var(--text);
   width: 100%;
+}
+.db-vrow {
+  height: 26px;
+  box-sizing: border-box;
+  min-height: 26px;
+  max-height: 26px;
+}
+.db-pin-leaf .db-action:first-child {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 400;
 }
 .db-tree small,
 .db-library small,
@@ -890,11 +975,11 @@
   background: transparent;
   box-shadow: inset 0 -2px var(--accent);
 }
-.db-filter,
-.db-pager {
+.db-filter {
   height: 30px;
 }
 .db-pager {
+  height: 34px;
   border-top: 1px solid var(--border);
   border-bottom: none;
 }
@@ -950,6 +1035,7 @@
 /* Compact, crisp spreadsheet-grade Data Grid */
 .db-grid {
   background: var(--bg);
+  outline: none;
 }
 .db-grid table {
   width: max-content;
@@ -962,6 +1048,7 @@
   font-family: var(--font-sans);
   font-size: 11.5px;
   line-height: 1.3;
+  user-select: none;
 }
 .db-grid-compact table,
 .db-grid-compact td {
@@ -1020,7 +1107,7 @@
   cursor: col-resize;
 }
 .db-col-resizer:hover {
-  background: var(--accent);
+  background: var(--splitter-hover);
 }
 .db-grid .db-gutter-col {
   position: sticky;
@@ -1129,6 +1216,53 @@
   padding: 0 5px;
   font: inherit;
   outline: none;
+  user-select: text;
+}
+.db-grid td.db-cell-sel {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg)) !important;
+  --sel-t: 0 0 0 0 transparent;
+  --sel-b: 0 0 0 0 transparent;
+  --sel-l: 0 0 0 0 transparent;
+  --sel-r: 0 0 0 0 transparent;
+  box-shadow: var(--sel-t), var(--sel-b), var(--sel-l), var(--sel-r);
+}
+.db-grid td.db-sel-top {
+  --sel-t: inset 0 1.5px 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.db-grid td.db-sel-bottom {
+  --sel-b: inset 0 -1.5px 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.db-grid td.db-sel-left {
+  --sel-l: inset 1.5px 0 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.db-grid td.db-sel-right {
+  --sel-r: inset -1.5px 0 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.db-grid td.db-cell-focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.db-grid th.db-th-sel {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-subtle));
+  color: var(--text);
+}
+.db-grid td.db-gutter-sel {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-subtle));
+  color: var(--accent);
+  font-weight: 600;
+}
+.db-sel-stats {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.db-ctx-kbd {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
 }
 .db-cell-dirty {
   background: color-mix(in srgb, var(--warning) 20%, var(--bg)) !important;
@@ -1296,6 +1430,9 @@
 .db-empty p {
   max-width: 310px;
   line-height: 1.55;
+}
+.db-empty .db-row {
+  justify-content: center;
 }
 .db-empty .db-action:not(.db-primary) {
   height: 30px;

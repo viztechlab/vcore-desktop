@@ -537,6 +537,9 @@ fn attach_kill_on_close_job() {
 }
 
 pub fn run() {
+    if pilot::try_forward_cli_action() {
+        return;
+    }
     let test_profile = std::env::args_os().find_map(|arg| {
         let arg = arg.to_str()?.strip_prefix("--test-profile=")?;
         Some(arg.parse::<u8>().ok().filter(|n| (1..=9).contains(n))
@@ -825,7 +828,7 @@ pub fn run() {
             ensure_notification_identity(&app.config().identifier, "VCORE Cowork Desktop");
             if let Some(win) = app.get_webview_window("main") { win.set_title(&title)?; }
             pilot::start_global_hotkey_listener(app.handle().clone());
-            let pilot_open_i = MenuItem::with_id(app, "pilot_open", "Open VCORE Pilot (Ctrl+Space)", true, None::<&str>)?;
+            let pilot_open_i = MenuItem::with_id(app, "pilot_open", "Open VCORE Pilot (Ctrl+Shift+Space)", true, None::<&str>)?;
             let pilot_stop_i = MenuItem::with_id(app, "pilot_stop", "Stop VCORE Pilot", true, None::<&str>)?;
             let show_i = MenuItem::with_id(app, "show", "Show VCORE Cowork", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

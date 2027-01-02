@@ -13,7 +13,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { formatContextWindow } from './ModelPicker';
 import { ProviderMark } from './ProviderMark';
 import { ProviderGroupModal } from './ProviderGroupModal';
-import { ShareDialog } from './ShareDialog';
+import { ShareDialog, summarizeResourceShares } from './ShareDialog';
 import { PROVIDER_CATALOG, isCliAgentProvider, providerDefaultAuthMode, providerDefaultName, providerTypeLabel } from '../lib/providerCatalog';
 import type { AuthMode } from '../lib/providerCatalog';
 import { AuthModeFields } from './AuthModeFields';
@@ -374,8 +374,13 @@ const EMPTY_SHARES: ShareGrantDto[] = [];
 
 export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, users = EMPTY_USERS, shares = EMPTY_SHARES, onSharesChange }: Props) {
   const [search, setSearch] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<'mine' | 'shared' | 'all'>('mine');
   const [draft, setDraft] = useState<DraftState | null>(null);
-  const [shareTarget, setShareTarget] = useState<ProviderDto | null>(null);
+  const [shareTarget, setShareTarget] = useState<{
+    type: 'ai_backend' | 'ai_provider_group';
+    id: string;
+    name: string;
+  } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ProviderDto | null>(null);
   const [groups, setGroups] = useState<ProviderGroupDto[]>([]);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
@@ -519,17 +524,31 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
   }
 
   const activeCount = useMemo(() => providers.filter((p) => p.isActive).length, [providers]);
+  const myProvidersCount = useMemo(() => providers.filter((p) => !p.isSharedWithMe).length, [providers]);
+  const sharedProvidersCount = useMemo(() => providers.filter((p) => Boolean(p.isSharedWithMe)).length, [providers]);
 
   const groupedCards = useMemo<GroupedCard[]>(() => {
     const q = search.trim().toLowerCase();
+    const scopedProviders =
+      scopeFilter === 'mine'
+        ? providers.filter((p) => !p.isSharedWithMe)
+        : scopeFilter === 'shared'
+          ? providers.filter((p) => Boolean(p.isSharedWithMe))
+          : providers;
+    const scopedGroups =
+      scopeFilter === 'mine'
+        ? groups.filter((g) => !g.isSharedWithMe)
+        : scopeFilter === 'shared'
+          ? groups.filter((g) => Boolean(g.isSharedWithMe))
+          : groups;
     const matchesQuery = (p: ProviderDto) =>
       `${p.name} ${p.providerType} ${p.modelId} ${p.code || ''}`.toLowerCase().includes(q);
     const cards: GroupedCard[] = [];
     const seenGroups = new Set<string>();
 
-    for (const g of groups) {
+    for (const g of scopedGroups) {
       seenGroups.add(g.id);
-      const all = providers.filter((p) => p.groupId === g.id);
+      const all = scopedProviders.filter((p) => p.groupId === g.id);
       if (q && all.length === 0 && g.modelCount === 0) continue;
       const groupMatches = !q || `${g.name} ${g.providerType}`.toLowerCase().includes(q);
       const list = groupMatches ? all : all.filter(matchesQuery);
@@ -556,10 +575,10 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
 
     // Defensive: providers whose group row is missing from the groups list.
     const orphanGroupIds = Array.from(
-      new Set(providers.filter((p) => p.groupId && !seenGroups.has(p.groupId)).map((p) => p.groupId as string))
+      new Set(scopedProviders.filter((p) => p.groupId && !seenGroups.has(p.groupId)).map((p) => p.groupId as string))
     );
     for (const gid of orphanGroupIds) {
-      const all = providers.filter((p) => p.groupId === gid);
+      const all = scopedProviders.filter((p) => p.groupId === gid);
       const list = q ? all.filter(matchesQuery) : all;
       if (q && list.length === 0) continue;
       cards.push({
@@ -579,10 +598,10 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
     }
 
     const familyTypes = Array.from(
-      new Set(providers.filter((p) => !p.groupId).map((p) => p.providerType))
+      new Set(scopedProviders.filter((p) => !p.groupId).map((p) => p.providerType))
     );
     for (const pt of familyTypes) {
-      const all = providers.filter((p) => !p.groupId && p.providerType === pt);
+      const all = scopedProviders.filter((p) => !p.groupId && p.providerType === pt);
       const label = providerTypeLabel(pt);
       const cardMatches = !q || label.toLowerCase().includes(q) || pt.toLowerCase().includes(q);
       const list = cardMatches ? all : all.filter(matchesQuery);
@@ -613,7 +632,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
     });
 
     return cards;
-  }, [groups, providers, search]);
+  }, [groups, providers, search, scopeFilter]);
 
   function changeView(next: PanelView) {
     setViewMode(next);
@@ -1965,6 +1984,44 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
         </div>
       ) : (
         <div className="space-y-3">
+          <div
+            className="flex flex-wrap items-center gap-5 border-b text-xs"
+            style={{ borderColor: 'var(--border-muted)' }}
+          >
+            {(
+              [
+                ['mine', 'My AI Backends', myProvidersCount],
+                ['shared', 'Shared with me', sharedProvidersCount],
+                ['all', 'All', providers.length],
+              ] as const
+            ).map(([k, lbl, cnt]) => {
+              const active = scopeFilter === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setScopeFilter(k)}
+                  className="pb-2.5 border-b-2 flex items-center gap-1.5 -mb-[1px] transition-colors"
+                  style={{
+                    borderBottomColor: active ? 'var(--accent)' : 'transparent',
+                    color: active ? 'var(--text)' : 'var(--text-muted)',
+                    fontWeight: active ? 600 : 400,
+                  }}
+                >
+                  <span>{lbl}</span>
+                  <span
+                    className="px-1.5 rounded-full text-[10px] font-mono"
+                    style={{
+                      background: active ? 'var(--btn-primary-bg)' : 'var(--bg-subtle)',
+                      color: active ? 'var(--btn-primary-fg)' : 'var(--text-dim)',
+                    }}
+                  >
+                    {cnt}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="relative flex-1 min-w-[14rem] max-w-[24rem]">
               <Search
@@ -2004,7 +2061,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                 </p>
               )}
               <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
-                {!search.trim() && (
+                {!search.trim() && scopeFilter !== 'shared' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2123,6 +2180,11 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                         <div className="space-y-2 border-t px-4 pb-4 pt-3" style={{ borderColor: 'var(--border-muted)' }}>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {card.kind === 'group' && card.group ? (
+                              card.group.isSharedWithMe ? (
+                                <CardPill tone="info">
+                                  Shared by {card.group.ownerName || 'Host'}
+                                </CardPill>
+                              ) : (
                               <>
                                 {card.providerType === 'opencode_local' && (
                                   <button
@@ -2150,6 +2212,26 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                 >
                                   <RefreshCw size={11} /> Manage group &amp; models
                                 </button>
+                                {onSharesChange && (
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                                    style={{ borderColor: 'var(--border)', background: 'var(--bg)', color: 'var(--text)' }}
+                                    onClick={() =>
+                                      card.group &&
+                                      setShareTarget({
+                                        type: 'ai_provider_group',
+                                        id: card.group.id,
+                                        name: card.group.name,
+                                      })
+                                    }
+                                  >
+                                    <Share2 size={11} />{' '}
+                                    {summarizeResourceShares(shares, 'ai_provider_group', card.group.id) === 'Private'
+                                      ? 'Share group'
+                                      : summarizeResourceShares(shares, 'ai_provider_group', card.group.id)}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] hover:bg-[var(--bg-hover)]"
@@ -2159,6 +2241,11 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                   <Trash2 size={11} /> Delete group
                                 </button>
                               </>
+                              )
+                            ) : card.providers.every((p) => p.isSharedWithMe) ? (
+                              <CardPill tone="info">
+                                Shared by {card.providers[0]?.ownerName || 'Host'}
+                              </CardPill>
                             ) : (
                               <button
                                 type="button"
@@ -2223,6 +2310,17 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                         </span>
                                         {p.isDefault && <CardPill tone="accent">Default</CardPill>}
                                         {!p.isActive && <CardPill tone="neutral">Inactive</CardPill>}
+                                        {p.isSharedWithMe ? (
+                                          <CardPill tone="info">
+                                            Shared by {p.ownerName || 'Host'}
+                                          </CardPill>
+                                        ) : (
+                                          summarizeResourceShares(shares, 'ai_backend', p.id) !== 'Private' && (
+                                            <CardPill tone="info">
+                                              {summarizeResourceShares(shares, 'ai_backend', p.id)}
+                                            </CardPill>
+                                          )
+                                        )}
                                         {p.isVision && <CardPill tone="info">Vision</CardPill>}
                                         {(p.authMode === 'oauth' || (!p.hasApiKey && p.hasOAuth)) && p.hasOAuth && (
                                           <CardPill tone="success">
@@ -2252,7 +2350,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                       >
                                         {isTesting ? 'Testing…' : 'Test'}
                                       </button>
-                                      {!p.isDefault && (
+                                      {!p.isSharedWithMe && !p.isDefault && (
                                         <button
                                           type="button"
                                           className={ghostBtn}
@@ -2266,15 +2364,30 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                           <Star size={13} />
                                         </button>
                                       )}
-                                      <button
-                                        type="button"
-                                        className={ghostBtn}
-                                        title="Edit"
-                                        aria-label="Edit"
-                                        onClick={() => startEdit(p)}
-                                      >
-                                        <Pencil size={13} />
-                                      </button>
+                                      {!p.isSharedWithMe && onSharesChange && (
+                                        <button
+                                          type="button"
+                                          className={ghostBtn}
+                                          title="Share Backend"
+                                          aria-label="Share Backend"
+                                          onClick={() =>
+                                            setShareTarget({ type: 'ai_backend', id: p.id, name: p.name })
+                                          }
+                                        >
+                                          <Share2 size={13} />
+                                        </button>
+                                      )}
+                                      {!p.isSharedWithMe && (
+                                        <button
+                                          type="button"
+                                          className={ghostBtn}
+                                          title="Edit"
+                                          aria-label="Edit"
+                                          onClick={() => startEdit(p)}
+                                        >
+                                          <Pencil size={13} />
+                                        </button>
+                                      )}
                                     </div>
                                   </div>
                                 );
@@ -2484,7 +2597,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                   >
                                     {isTesting ? 'Testing…' : 'Test'}
                                   </button>
-                                  {!p.isDefault && (
+                                  {!p.isSharedWithMe && !p.isDefault && (
                                     <button
                                       type="button"
                                       className={ghostBtn}
@@ -2498,24 +2611,38 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
                                       <Star size={13} />
                                     </button>
                                   )}
-                                  <button type="button" className={ghostBtn} title="Share Backend" aria-label="Share Backend" onClick={() => setShareTarget(p)}>
-                                    <Share2 size={13} />
-                                  </button>
-                                  <button type="button" className={ghostBtn} title="Duplicate" aria-label="Duplicate" onClick={() => startDuplicate(p)}>
-                                    <Copy size={13} />
-                                  </button>
-                                  <button type="button" className={ghostBtn} title="Edit" aria-label="Edit" onClick={() => startEdit(p)}>
-                                    <Pencil size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--error)]"
-                                    title="Delete"
-                                    aria-label="Delete"
-                                    onClick={() => setConfirmDelete(p)}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                                  {!p.isSharedWithMe && onSharesChange && (
+                                    <button
+                                      type="button"
+                                      className={ghostBtn}
+                                      title="Share Backend"
+                                      aria-label="Share Backend"
+                                      onClick={() =>
+                                        setShareTarget({ type: 'ai_backend', id: p.id, name: p.name })
+                                      }
+                                    >
+                                      <Share2 size={13} />
+                                    </button>
+                                  )}
+                                  {!p.isSharedWithMe && (
+                                    <>
+                                      <button type="button" className={ghostBtn} title="Duplicate" aria-label="Duplicate" onClick={() => startDuplicate(p)}>
+                                        <Copy size={13} />
+                                      </button>
+                                      <button type="button" className={ghostBtn} title="Edit" aria-label="Edit" onClick={() => startEdit(p)}>
+                                        <Pencil size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--error)]"
+                                        title="Delete"
+                                        aria-label="Delete"
+                                        onClick={() => setConfirmDelete(p)}
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -2579,7 +2706,7 @@ export function AiBackendsPanel({ serverOnline, providers, onProvidersChange, us
       {onSharesChange && shareTarget && (
         <ShareDialog
           open={Boolean(shareTarget)}
-          resourceType="ai_backend"
+          resourceType={shareTarget.type}
           resourceId={shareTarget.id}
           resourceName={shareTarget.name}
           users={users}

@@ -2245,8 +2245,8 @@ export default function WorkingAreaEditor({ areaId, self,onDirty }: { areaId?: s
                         <span
                             className={`pointer-events-none block h-full rounded-full transition-all duration-150 ${
                                 isResizing
-                                    ? 'w-[3px] bg-[var(--accent)]'
-                                    : 'w-px bg-transparent group-hover:w-[3px] group-hover:bg-[var(--accent)]'
+                                    ? 'w-[1.5px] bg-[var(--splitter-hover)]'
+                                    : 'w-px bg-transparent group-hover:w-[1.5px] group-hover:bg-[var(--splitter-hover)]'
                             }`}
                         />
                     </div>

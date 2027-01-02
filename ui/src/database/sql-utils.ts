@@ -595,16 +595,28 @@ export function scriptObjectSql(source: Source, obj: DbObject, action: ScriptAct
               ? 'TRIGGER'
               : 'TABLE';
   const dropStmt =
-    obj.type === 'index' && source.kind === 'sqlserver' && obj.table
-      ? `DROP INDEX IF EXISTS ${quote(source, obj.name)} ON ${quote(source, obj.table)};`
+    obj.type === 'index' && (source.kind === 'sqlserver' || source.kind === 'mysql') && obj.table
+      ? source.kind === 'sqlserver'
+        ? `DROP INDEX IF EXISTS ${quote(source, obj.name)} ON ${obj.schema ? `${quote(source, obj.schema)}.` : ''}${quote(source, obj.table)};`
+        : `DROP INDEX ${quote(source, obj.name)} ON ${obj.schema ? `${quote(source, obj.schema)}.` : ''}${quote(source, obj.table)};`
       : `DROP ${dropKeyword} IF EXISTS ${tbl};`;
 
   if (action === 'create') return synthesizeCreate();
   if (action === 'drop') return dropStmt;
-  if (action === 'drop_create') return `${dropStmt}\n\n${synthesizeCreate()}`;
+  if (action === 'drop_create') {
+    return source.kind === 'sqlserver'
+      ? `${dropStmt}\nGO\n\n${synthesizeCreate()}`
+      : `${dropStmt}\n\n${synthesizeCreate()}`;
+  }
   if (action === 'alter') {
     if (obj.type === 'table') {
-      return `ALTER TABLE ${tbl}\n  ADD ${quote(source, 'new_column')} VARCHAR(255);`;
+      if (source.kind === 'sqlserver') {
+        return `ALTER TABLE ${tbl}\n  ADD ${quote(source, 'new_column')} NVARCHAR(255) NULL;`;
+      }
+      if (source.kind === 'mysql') {
+        return `ALTER TABLE ${tbl}\n  ADD COLUMN ${quote(source, 'new_column')} VARCHAR(255) NULL;`;
+      }
+      return `ALTER TABLE ${tbl}\n  ADD COLUMN ${quote(source, 'new_column')} TEXT;`;
     }
     const ddl = synthesizeCreate();
     if (/^\s*CREATE\s+/i.test(ddl)) {
@@ -618,4 +630,157 @@ export function scriptObjectSql(source: Source, obj: DbObject, action: ScriptAct
     return ddl;
   }
   return synthesizeCreate();
+}
+
+export type NewObjectKind =
+  | 'table'
+  | 'view'
+  | 'procedure'
+  | 'function_scalar'
+  | 'function_table'
+  | 'index'
+  | 'trigger';
+
+/** Dialect-accurate CREATE templates for SSMS-style parent folder "New ..." actions. */
+export function newObjectTemplate(source: Source, kind: NewObjectKind): { title: string; sql: string } {
+  const k = source.kind;
+  switch (kind) {
+    case 'table':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New Table',
+          sql: `CREATE TABLE [dbo].[new_table] (\n  [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n  [name] NVARCHAR(200) NOT NULL,\n  [created_at] DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()\n);\nGO`,
+        };
+      }
+      if (k === 'postgres') {
+        return {
+          title: 'New Table',
+          sql: `CREATE TABLE "public"."new_table" (\n  "id" BIGSERIAL PRIMARY KEY,\n  "name" TEXT NOT NULL,\n  "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);`,
+        };
+      }
+      if (k === 'mysql') {
+        return {
+          title: 'New Table',
+          sql: "CREATE TABLE `new_table` (\n  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,\n  `name` VARCHAR(200) NOT NULL,\n  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+        };
+      }
+      return {
+        title: 'New Table',
+        sql: `CREATE TABLE "new_table" (\n  "id" INTEGER PRIMARY KEY AUTOINCREMENT,\n  "name" TEXT NOT NULL,\n  "created_at" TEXT NOT NULL DEFAULT (datetime('now'))\n);`,
+      };
+
+    case 'view':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New View',
+          sql: `CREATE OR ALTER VIEW [dbo].[vw_new_view]\nAS\nSELECT\n  1 AS [id]\n;\nGO`,
+        };
+      }
+      if (k === 'postgres') {
+        return {
+          title: 'New View',
+          sql: `CREATE OR REPLACE VIEW "public"."vw_new_view" AS\nSELECT\n  1 AS "id";`,
+        };
+      }
+      if (k === 'mysql') {
+        return {
+          title: 'New View',
+          sql: "CREATE OR REPLACE VIEW `vw_new_view` AS\nSELECT\n  1 AS `id`;",
+        };
+      }
+      return {
+        title: 'New View',
+        sql: `CREATE VIEW IF NOT EXISTS "vw_new_view" AS\nSELECT\n  1 AS "id";`,
+      };
+
+    case 'procedure':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New Stored Procedure',
+          sql: `CREATE OR ALTER PROCEDURE [dbo].[usp_new_procedure]\n  @param1 INT = NULL\nAS\nBEGIN\n  SET NOCOUNT ON;\n\n  SELECT @param1 AS [param1];\nEND;\nGO`,
+        };
+      }
+      if (k === 'postgres') {
+        return {
+          title: 'New Stored Procedure',
+          sql: `CREATE OR REPLACE PROCEDURE "public"."sp_new_procedure"(p_param1 INTEGER)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RAISE NOTICE 'param1 = %', p_param1;\nEND;\n$$;`,
+        };
+      }
+      return {
+        title: 'New Stored Procedure',
+        sql: "CREATE PROCEDURE `sp_new_procedure`(IN p_param1 INT)\nBEGIN\n  SELECT p_param1 AS `param1`;\nEND;",
+      };
+
+    case 'function_scalar':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New Scalar Function',
+          sql: `CREATE OR ALTER FUNCTION [dbo].[fn_new_function](@input NVARCHAR(200))\nRETURNS NVARCHAR(200)\nAS\nBEGIN\n  RETURN LTRIM(RTRIM(@input));\nEND;\nGO`,
+        };
+      }
+      if (k === 'postgres') {
+        return {
+          title: 'New Scalar Function',
+          sql: `CREATE OR REPLACE FUNCTION "public"."fn_new_function"(p_input TEXT)\nRETURNS TEXT\nLANGUAGE sql\nIMMUTABLE\nAS $$\n  SELECT TRIM(p_input);\n$$;`,
+        };
+      }
+      return {
+        title: 'New Scalar Function',
+        sql: "CREATE FUNCTION `fn_new_function`(p_input VARCHAR(200))\nRETURNS VARCHAR(200)\nDETERMINISTIC\nBEGIN\n  RETURN TRIM(p_input);\nEND;",
+      };
+
+    case 'function_table':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New Table-Valued Function',
+          sql: `CREATE OR ALTER FUNCTION [dbo].[fn_new_table_function](@limit INT)\nRETURNS TABLE\nAS\nRETURN (\n  SELECT TOP (@limit) 1 AS [id]\n);\nGO`,
+        };
+      }
+      return {
+        title: 'New Table-Valued Function',
+        sql: `CREATE OR REPLACE FUNCTION "public"."fn_new_table_function"(p_limit INTEGER)\nRETURNS TABLE ("id" INTEGER)\nLANGUAGE sql\nAS $$\n  SELECT 1 AS "id" LIMIT p_limit;\n$$;`,
+      };
+
+    case 'index':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New Index',
+          sql: `CREATE NONCLUSTERED INDEX [IX_table_name_column]\nON [dbo].[table_name] ([column_name]);\nGO`,
+        };
+      }
+      if (k === 'mysql') {
+        return {
+          title: 'New Index',
+          sql: "CREATE INDEX `idx_table_name_column`\nON `table_name` (`column_name`);",
+        };
+      }
+      return {
+        title: 'New Index',
+        sql: `CREATE INDEX IF NOT EXISTS "idx_table_name_column"\nON "table_name" ("column_name");`,
+      };
+
+    case 'trigger':
+      if (k === 'sqlserver') {
+        return {
+          title: 'New Trigger',
+          sql: `CREATE OR ALTER TRIGGER [dbo].[trg_table_name_audit]\nON [dbo].[table_name]\nAFTER INSERT, UPDATE\nAS\nBEGIN\n  SET NOCOUNT ON;\n  -- trigger logic here\nEND;\nGO`,
+        };
+      }
+      if (k === 'postgres') {
+        return {
+          title: 'New Trigger',
+          sql: `CREATE OR REPLACE FUNCTION "public"."fn_trg_table_name_audit"()\nRETURNS TRIGGER\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RETURN NEW;\nEND;\n$$;\n\nCREATE TRIGGER "trg_table_name_audit"\nAFTER INSERT OR UPDATE ON "public"."table_name"\nFOR EACH ROW\nEXECUTE FUNCTION "public"."fn_trg_table_name_audit"();`,
+        };
+      }
+      if (k === 'mysql') {
+        return {
+          title: 'New Trigger',
+          sql: "CREATE TRIGGER `trg_table_name_audit`\nAFTER INSERT ON `table_name`\nFOR EACH ROW\nBEGIN\n  -- trigger logic here\nEND;",
+        };
+      }
+      return {
+        title: 'New Trigger',
+        sql: `CREATE TRIGGER IF NOT EXISTS "trg_table_name_audit"\nAFTER INSERT ON "table_name"\nBEGIN\n  SELECT 1;\nEND;`,
+      };
+  }
 }

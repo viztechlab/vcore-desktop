@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   Download,
   KeyRound,
@@ -11,6 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { saveBlobDownload } from '../lib/downloads';
+import { useCommittedRef } from '../lib/use-committed-ref';
 import { Action } from './Controls';
 import { objectKey, stateGet, statePut, type DbObject } from './model';
 
@@ -51,7 +52,7 @@ function autoLayout(tables: DbObject[]): LayoutMap {
   return positions;
 }
 
-export function ErDiagram({
+export const ErDiagram = memo(function ErDiagram({
   objects,
   storageKey,
   open,
@@ -68,8 +69,27 @@ export function ErDiagram({
   const [zoom, setZoom] = useState(0.95);
   const [pan, setPan] = useState<Pos>({ x: 0, y: 0 });
   const [hovered, setHovered] = useState<string>('');
-  const dragRef = useRef<{ kind: 'pan' | 'node'; key?: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const dragRef = useRef<{
+    kind: 'pan' | 'node';
+    key?: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    latestX: number;
+    latestY: number;
+  } | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const positionsRef = useCommittedRef(positions);
+
+  useEffect(
+    () => () => {
+      if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -164,7 +184,15 @@ export function ErDiagram({
   function onCanvasPointerDown(e: PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest('.db-er-node')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
+    dragRef.current = {
+      kind: 'pan',
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+      latestX: pan.x,
+      latestY: pan.y,
+    };
   }
 
   function onNodePointerDown(e: PointerEvent<HTMLDivElement>, key: string) {
@@ -172,7 +200,16 @@ export function ErDiagram({
     e.stopPropagation();
     const pos = positions[key] || { x: 40, y: 40 };
     canvasRef.current?.setPointerCapture(e.pointerId);
-    dragRef.current = { kind: 'node', key, startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
+    dragRef.current = {
+      kind: 'node',
+      key,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pos.x,
+      origY: pos.y,
+      latestX: pos.x,
+      latestY: pos.y,
+    };
   }
 
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
@@ -181,17 +218,44 @@ export function ErDiagram({
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (d.kind === 'pan') {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+      d.latestX = d.origX + dx;
+      d.latestY = d.origY + dy;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          if (stageRef.current && dragRef.current) {
+            stageRef.current.style.transform = `translate(${dragRef.current.latestX}px, ${dragRef.current.latestY}px) scale(${zoom})`;
+          }
+        });
+      }
     } else if (d.key) {
-      const nx = Math.max(0, Math.round(d.origX + dx / zoom));
-      const ny = Math.max(0, Math.round(d.origY + dy / zoom));
-      setPositions((prev) => ({ ...prev, [d.key!]: { x: nx, y: ny } }));
+      d.latestX = Math.max(0, Math.round(d.origX + dx / zoom));
+      d.latestY = Math.max(0, Math.round(d.origY + dy / zoom));
+      const key = d.key;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          if (!dragRef.current) return;
+          const nx = dragRef.current.latestX;
+          const ny = dragRef.current.latestY;
+          setPositions((prev) => ({ ...prev, [key]: { x: nx, y: ny } }));
+        });
+      }
     }
   }
 
   function onPointerUp() {
-    if (dragRef.current?.kind === 'node') {
-      void statePut(storageKey + '.er', positions);
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    const d = dragRef.current;
+    if (d?.kind === 'pan') {
+      setPan({ x: d.latestX, y: d.latestY });
+    } else if (d?.kind === 'node' && d.key) {
+      const next = { ...positionsRef.current, [d.key]: { x: d.latestX, y: d.latestY } };
+      setPositions(next);
+      void statePut(storageKey + '.er', next);
     }
     dragRef.current = null;
   }
@@ -283,6 +347,7 @@ export function ErDiagram({
         }}
       >
         <div
+          ref={stageRef}
           className="db-er-stage"
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
@@ -373,4 +438,4 @@ export function ErDiagram({
       </div>
     </div>
   );
-}
+});

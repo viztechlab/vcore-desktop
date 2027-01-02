@@ -393,7 +393,7 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
               className="px-1.5 py-0.5 rounded-md border font-mono text-[10px]"
               style={{ borderColor: 'var(--border)', color: 'var(--text-muted)', background: 'var(--bg-subtle)' }}
             >
-              {settings.shortcut || 'Ctrl+Space'}
+              {!settings.shortcut || settings.shortcut === 'Ctrl+Space' ? 'Ctrl+Shift+Space' : settings.shortcut}
             </span>
             {saving && (
               <span className="text-[11px]" style={{ color: 'var(--text-dim)' }}>
@@ -668,7 +668,7 @@ export function PilotSettings({ providers, onOpenPilot, onOpenAudio }: PilotSett
             <div className="min-w-0">
               <div className="font-medium text-[12.5px]">Auto-start Live Conversation when Pilot opens</div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                Start Live Conversation immediately when you press {settings.shortcut || 'Ctrl+Space'}.
+                Start Live Conversation immediately when you press {!settings.shortcut || settings.shortcut === 'Ctrl+Space' ? 'Ctrl+Shift+Space' : settings.shortcut}.
               </div>
             </div>
             <Switch

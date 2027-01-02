@@ -20,6 +20,7 @@ struct TabSnap {
 
 #[derive(Clone)]
 struct StudioSession {
+    session_id: String,
     owner: String,
     source: Value,
     sources: Vec<Value>,
@@ -52,6 +53,7 @@ fn parse_tabs(val: &Value) -> Vec<TabSnap> {
 pub(super) async fn register_context(owner: &str, args: &Value) -> Result<Value> {
     let thread_id = field(args, "threadId").to_string();
     ensure!(!thread_id.is_empty(), "threadId is required.");
+    let session_id = field(args, "sessionId").to_string();
     let source = args["source"].clone();
     let sources = args["sources"].as_array().cloned().unwrap_or_default();
     let tabs = parse_tabs(&args["tabs"]);
@@ -62,6 +64,7 @@ pub(super) async fn register_context(owner: &str, args: &Value) -> Result<Value>
     map.insert(
         thread_id,
         StudioSession {
+            session_id,
             owner: owner.to_string(),
             source,
             sources,
@@ -75,10 +78,72 @@ pub(super) async fn register_context(owner: &str, args: &Value) -> Result<Value>
 
 pub(super) async fn clear_context(args: &Value) -> Result<Value> {
     let thread_id = field(args, "threadId");
+    let session_id = field(args, "sessionId");
     if !thread_id.is_empty() {
-        SESSIONS.lock().await.remove(thread_id);
+        let mut map = SESSIONS.lock().await;
+        let should_remove = match map.get(thread_id) {
+            Some(existing) => {
+                session_id.is_empty()
+                    || existing.session_id.is_empty()
+                    || existing.session_id == session_id
+            }
+            None => false,
+        };
+        if should_remove {
+            map.remove(thread_id);
+        }
     }
     Ok(json!({"ok": true}))
+}
+
+fn describe_dialect(kind: &str) -> &'static str {
+    match kind {
+        "sqlserver" => "T-SQL (Microsoft SQL Server): quote identifiers with `[schema].[table]`, limit rows with `SELECT TOP (N)` or `OFFSET ... FETCH NEXT`, use `EXEC` for stored procedures, `ISNULL`/`COALESCE`, and `GETDATE()`.",
+        "postgres" => "PostgreSQL: quote identifiers with `\"schema\".\"table\"`, limit rows with `LIMIT N`, use `COALESCE`, `NOW()`, and `CALL` for procedures.",
+        "mysql" => "MySQL / MariaDB: quote identifiers with `` `table` ``, limit rows with `LIMIT N`, use `IFNULL`/`COALESCE`, `NOW()`, and `CALL` for stored procedures.",
+        "odbc" => "ODBC data source: follow the target DSN driver's SQL dialect and inspect the catalog with `sql_schema` before assuming dialect extensions.",
+        _ => "SQLite: quote identifiers with `\"table\"`, limit rows with `LIMIT N`, use `IFNULL`/`COALESCE`, and `datetime('now')`.",
+    }
+}
+
+fn describe_target(source: &Value) -> String {
+    let kind = field(source, "kind");
+    match kind {
+        "local" => "Built-in personal SQLite database".to_string(),
+        "sqlite" => {
+            let path = field(source, "path");
+            if path.is_empty() {
+                "Local SQLite file".to_string()
+            } else {
+                format!("SQLite file `{path}`")
+            }
+        }
+        "odbc" => {
+            let dsn = field(source, "dsn");
+            if dsn.is_empty() {
+                "ODBC DSN".to_string()
+            } else {
+                format!("ODBC DSN `{dsn}`")
+            }
+        }
+        _ => {
+            let host = field(source, "host");
+            let port = source["port"].as_u64().unwrap_or(0);
+            let db = field(source, "database");
+            let addr = if !host.is_empty() && port > 0 {
+                format!("{host}:{port}")
+            } else if !host.is_empty() {
+                host.to_string()
+            } else {
+                "remote server".to_string()
+            };
+            if db.is_empty() {
+                addr
+            } else {
+                format!("{addr} / database `{db}`")
+            }
+        }
+    }
 }
 
 /// Returns a tailored Database Studio system instruction ONLY when `thread_id`
@@ -89,7 +154,15 @@ pub async fn agent_prompt_for_thread(thread_id: &str) -> Option<String> {
     let sess = map.get(thread_id)?;
     let name = field(&sess.source, "name");
     let engine = field(&sess.source, "engine");
+    let kind = field(&sess.source, "kind");
     let env = field(&sess.source, "env");
+    let target = describe_target(&sess.source);
+    let dialect = describe_dialect(kind);
+    let access_mode = if kind == "local" || (kind == "sqlite" && sess.source["writable"] != true) {
+        "read-only"
+    } else {
+        "read/write"
+    };
     let active_title = sess
         .tabs
         .iter()
@@ -99,13 +172,18 @@ pub async fn agent_prompt_for_thread(thread_id: &str) -> Option<String> {
     Some(format!(
         "## Database Studio Active Context\n\
          You are assisting the user directly inside VCORE Database Studio.\n\
-         - Active connection: **{name}** ({engine}, env: {env})\n\
+         - Active connection: **{name}** (engine: **{engine}**, kind: `{kind}`, env: `{env}`, access: {access_mode})\n\
+         - Target: {target}\n\
+         - SQL dialect: {dialect}\n\
+         - Configured connections: {} (use `sql_list_connections` to inspect them)\n\
          - Open tabs: {} (active tab: **{active_title}**)\n\
          - Use the `sql_*` tools to inspect real tables, columns, views, stored procedures, functions, indexes, and foreign keys before writing SQL.\n\
+         - Always write SQL strictly matching the active engine's dialect ({engine} / `{kind}`).\n\
          - Use `sql_active_tab` / `sql_list_tabs` to see the user's current SQL draft.\n\
          - Use `sql_create_tab`, `sql_update_tab`, `sql_edit_tab`, `sql_focus_tab`, or `sql_revert_tab` to edit the query editor directly.\n\
-         - Use `sql_read` for read-only SELECT analysis, `sql_review` and `sql_validate` to verify SQL safety/schema, and `sql_execute` to run SQL and populate the results grid when permitted.\n\
+         - Use `sql_read` for read-only SELECT analysis, `sql_explain` for execution plans, `sql_review` and `sql_validate` to verify SQL safety/schema, and `sql_execute` to run SQL and populate the results grid when permitted.\n\
          - Always report the exact connection and what changed or ran.",
+        sess.sources.len(),
         sess.tabs.len()
     ))
 }
@@ -130,9 +208,15 @@ async fn load_catalog(state: &AppState, sess: &StudioSession) -> Result<Vec<Valu
         let stop = CancellationToken::new();
         tokio::task::spawn_blocking(move || sqlite::dispatch(&app_path, &dir, &args, stop)).await??
     } else {
-        tokio::time::timeout(Duration::from_secs(20), remote::dispatch(&args))
-            .await
-            .map_err(|_| anyhow!("Schema fetch timed out."))??
+        match tokio::time::timeout(Duration::from_secs(45), remote::dispatch(&args)).await {
+            Ok(inner) => inner?,
+            Err(_) => {
+                if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                    remote::reset_windows_worker().await;
+                }
+                bail!("Schema fetch timed out after 45s.");
+            }
+        }
     };
     Ok(out["objects"].as_array().cloned().unwrap_or_default())
 }
@@ -205,40 +289,85 @@ fn classify_sql(sql: &str) -> (&'static str, Vec<String>) {
     (stype, risks)
 }
 
-fn is_readonly_sql(sql: &str) -> bool {
-    let trimmed = sql.trim().trim_start_matches(|c: char| c.is_whitespace());
-    // Strip leading line/block comments before checking verb
-    let mut s = trimmed;
-    loop {
-        if let Some(rest) = s.strip_prefix("--") {
-            s = rest.split_once('\n').map(|(_, r)| r.trim_start()).unwrap_or("");
-        } else if let Some(rest) = s.strip_prefix("/*") {
-            s = rest.split_once("*/").map(|(_, r)| r.trim_start()).unwrap_or("");
+fn strip_sql_comments_and_literals(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push(' ');
+        } else if bytes[i] == b'\'' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str("''");
         } else {
-            break;
+            let ch = sql[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
         }
     }
-    let upper = s.to_uppercase();
-    (upper.starts_with("SELECT ")
-        || upper.starts_with("SELECT\n")
-        || upper.starts_with("WITH ")
-        || upper.starts_with("WITH\n")
-        || upper.starts_with("EXPLAIN ")
-        || upper.starts_with("PRAGMA ")
-        || upper.starts_with("SHOW ")
-        || upper.starts_with("DESCRIBE "))
-        && !upper.contains("INSERT ")
-        && !upper.contains("UPDATE ")
-        && !upper.contains("DELETE ")
-        && !upper.contains("DROP ")
-        && !upper.contains("ALTER ")
-        && !upper.contains("TRUNCATE ")
-        && !upper.contains("CREATE ")
+    out
 }
 
-async fn run_sql_on_session(
+fn is_readonly_sql(sql: &str) -> bool {
+    let stripped = strip_sql_comments_and_literals(sql);
+    let upper = stripped.trim().to_uppercase();
+    let first_word = upper.split_whitespace().next().unwrap_or("");
+    let ok_verb = matches!(
+        first_word,
+        "SELECT" | "WITH" | "EXPLAIN" | "PRAGMA" | "SHOW" | "DESCRIBE" | "DESC" | "VALUES"
+    );
+    if !ok_verb {
+        return false;
+    }
+    let has_mutating = upper
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|tok| {
+            matches!(
+                tok,
+                "INSERT"
+                    | "UPDATE"
+                    | "DELETE"
+                    | "DROP"
+                    | "ALTER"
+                    | "TRUNCATE"
+                    | "CREATE"
+                    | "MERGE"
+                    | "REPLACE"
+                    | "GRANT"
+                    | "REVOKE"
+                    | "EXEC"
+                    | "EXECUTE"
+            )
+        });
+    !has_mutating
+}
+
+async fn run_op_on_session(
     state: &AppState,
     sess: &StudioSession,
+    op: &str,
     sql: &str,
     allow_write: bool,
 ) -> Result<Value> {
@@ -249,7 +378,7 @@ async fn run_sql_on_session(
     let kind = field(&sess.source, "kind").to_string();
     let writable = allow_write && (kind != "local") && (kind != "sqlite" || sess.source["writable"] == true);
     let mut args = json!({
-        "op": "query",
+        "op": op,
         "source": sess.source,
         "sql": sql,
         "write": writable,
@@ -261,12 +390,27 @@ async fn run_sql_on_session(
         let stop = CancellationToken::new();
         tokio::task::spawn_blocking(move || sqlite::dispatch(&app_path, &dir, &args, stop)).await??
     } else {
-        tokio::time::timeout(Duration::from_secs(30), remote::dispatch(&args))
-            .await
-            .map_err(|_| anyhow!("Query timed out."))??
+        match tokio::time::timeout(Duration::from_secs(60), remote::dispatch(&args)).await {
+            Ok(inner) => inner?,
+            Err(_) => {
+                if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                    remote::reset_windows_worker().await;
+                }
+                bail!("Query timed out after 60s. Check the remote database before retrying.");
+            }
+        }
     };
     out["ms"] = json!((start.elapsed().as_secs_f64() * 10000.).round() / 10.);
     Ok(out)
+}
+
+async fn run_sql_on_session(
+    state: &AppState,
+    sess: &StudioSession,
+    sql: &str,
+    allow_write: bool,
+) -> Result<Value> {
+    run_op_on_session(state, sess, "query", sql, allow_write).await
 }
 
 fn cap_tool_results(out: &Value, max_rows: usize) -> Value {
@@ -508,10 +652,44 @@ pub async fn execute_agent_tool(
             }
             if kind == "sqlserver" {
                 let sql = format!(
-                    "SELECT TOP ({top}) s.name + '.' + t.name AS table_name, SUM(p.rows) AS row_count FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0,1) GROUP BY s.name, t.name ORDER BY row_count DESC"
+                    "SELECT TOP ({top}) s.name + '.' + t.name AS table_name, \
+                     SUM(CASE WHEN p.index_id IN (0,1) THEN p.rows ELSE 0 END) AS row_count, \
+                     SUM(a.total_pages) * 8 AS total_kb \
+                     FROM sys.tables t \
+                     JOIN sys.schemas s ON s.schema_id = t.schema_id \
+                     JOIN sys.partitions p ON p.object_id = t.object_id \
+                     JOIN sys.allocation_units a ON a.container_id = p.partition_id \
+                     GROUP BY s.name, t.name \
+                     ORDER BY row_count DESC"
                 );
                 let out = run_sql_on_session(state, &sess, &sql, false).await?;
                 return Ok(json!({"ok": true, "connection": conn_label, "stats": cap_tool_results(&out, top)}));
+            }
+            if kind == "odbc" {
+                let objects = load_catalog(state, &sess).await?;
+                let rows: Vec<Value> = objects
+                    .iter()
+                    .filter(|o| field(o, "type") == "table")
+                    .take(top)
+                    .map(|o| {
+                        let col_count = o["cols"].as_array().map(|c| c.len()).unwrap_or(0);
+                        json!([obj_full_name(o), col_count])
+                    })
+                    .collect();
+                return Ok(json!({
+                    "ok": true,
+                    "connection": conn_label,
+                    "note": "ODBC drivers do not expose a universal row-count system catalog; returning discovered tables and column counts.",
+                    "stats": {
+                        "results": [{
+                            "columns": ["table_name", "column_count"],
+                            "rows": rows,
+                            "returnedRows": rows.len(),
+                            "affected": 0,
+                            "truncated": false
+                        }]
+                    }
+                }));
             }
             // SQLite: count rows for tables via safe batched UNION ALL (capped to 40 tables)
             let objects = load_catalog(state, &sess).await?;
@@ -548,11 +726,23 @@ pub async fn execute_agent_tool(
                         "engine": s["engine"],
                         "kind": s["kind"],
                         "env": s["env"],
+                        "host": s["host"],
+                        "port": s["port"],
+                        "database": s["database"],
+                        "dsn": s["dsn"],
+                        "writable": s["writable"],
                         "active": s["id"] == sess.source["id"]
                     })
                 })
                 .collect();
-            Ok(json!({"ok": true, "activeConnection": conn_label, "connections": list}))
+            Ok(json!({
+                "ok": true,
+                "activeConnection": conn_label,
+                "activeKind": field(&sess.source, "kind"),
+                "activeEngine": field(&sess.source, "engine"),
+                "activeDatabase": field(&sess.source, "database"),
+                "connections": list
+            }))
         }
         "sql_review" => {
             let sql = field(&args, "sql");
@@ -579,7 +769,13 @@ pub async fn execute_agent_tool(
             let mut refs = Vec::new();
             let mut missing_tables = Vec::new();
             let mut alias_map = HashMap::<String, String>::new();
-            let keywords = ["on", "where", "inner", "left", "right", "full", "join", "cross", "order", "group", "having", "limit", "union", "set"];
+            let keywords = [
+                "on", "where", "inner", "left", "right", "full", "join", "cross", "order",
+                "group", "having", "limit", "union", "set", "with", "top", "into", "nolock",
+                "option", "fetch", "offset", "except", "intersect", "values", "output",
+                "when", "then", "else", "end", "and", "or", "not", "in", "is", "null",
+                "between", "like", "exists", "case", "distinct", "all", "by", "asc", "desc",
+            ];
             for cap in re_tbl.captures_iter(sql) {
                 let raw_tbl = cap[1].replace(['"', '`', '[', ']'], "");
                 if raw_tbl.starts_with('(') {
@@ -596,7 +792,7 @@ pub async fn execute_agent_tool(
                     .unwrap_or_else(|| raw_tbl.split('.').next_back().unwrap_or(&raw_tbl));
                 alias_map.insert(alias.to_lowercase(), raw_tbl);
             }
-            let re_col = Regex::new(r"\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b")?;
+            let re_col = Regex::new(r#"[`"\[]?([A-Za-z_][A-Za-z0-9_]*)[`"\]]?\.[`"\[]?([A-Za-z_][A-Za-z0-9_]*)[`"\]]?"#)?;
             let mut unknown_columns = Vec::new();
             for cap in re_col.captures_iter(sql) {
                 let a = cap[1].to_lowercase();
@@ -625,27 +821,46 @@ pub async fn execute_agent_tool(
             ensure!(!sql.is_empty(), "sql is required.");
             ensure!(is_readonly_sql(sql), "sql_explain accepts read-only SELECT/WITH queries only.");
             let kind = field(&sess.source, "kind");
-            ensure!(
-                !matches!(kind, "sqlserver" | "odbc"),
-                "EXPLAIN is supported on SQLite, PostgreSQL, and MySQL."
-            );
-            let prefix = if matches!(kind, "local" | "sqlite") {
-                "EXPLAIN QUERY PLAN "
-            } else {
-                "EXPLAIN "
+            let out = match kind {
+                "local" | "sqlite" => {
+                    run_sql_on_session(state, &sess, &format!("EXPLAIN QUERY PLAN {sql}"), false).await?
+                }
+                "postgres" | "mysql" => {
+                    run_sql_on_session(state, &sess, &format!("EXPLAIN {sql}"), false).await?
+                }
+                "sqlserver" => {
+                    run_op_on_session(state, &sess, "explain", sql, false).await?
+                }
+                "odbc" => {
+                    match run_sql_on_session(state, &sess, &format!("EXPLAIN {sql}"), false).await {
+                        Ok(res) => res,
+                        Err(e) => bail!("This ODBC driver did not accept `EXPLAIN`: {e}"),
+                    }
+                }
+                _ => bail!("Unsupported database engine `{kind}` for sql_explain."),
             };
-            let out = run_sql_on_session(state, &sess, &format!("{prefix}{sql}"), false).await?;
-            Ok(json!({"ok": true, "connection": conn_label, "plan": cap_tool_results(&out, 100)}))
+            Ok(json!({
+                "ok": true,
+                "connection": conn_label,
+                "kind": kind,
+                "plan": cap_tool_results(&out, 100)
+            }))
         }
         "sql_read" => {
             let sql = field(&args, "sql").trim();
             ensure!(!sql.is_empty(), "sql is required.");
             ensure!(
                 is_readonly_sql(sql),
-                "sql_read accepts single read-only SELECT/WITH/PRAGMA/SHOW statements only. Use sql_execute for mutations."
+                "sql_read accepts single read-only SELECT/WITH/PRAGMA/SHOW/DESCRIBE statements only. Use sql_execute for mutations."
             );
             let out = run_sql_on_session(state, &sess, sql, false).await?;
-            Ok(json!({"ok": true, "connection": conn_label, "data": cap_tool_results(&out, 200)}))
+            Ok(json!({
+                "ok": true,
+                "connection": conn_label,
+                "kind": field(&sess.source, "kind"),
+                "engine": field(&sess.source, "engine"),
+                "data": cap_tool_results(&out, 200)
+            }))
         }
         "sql_list_tabs" => {
             let tabs: Vec<Value> = sess
@@ -840,6 +1055,8 @@ pub async fn execute_agent_tool(
             Ok(json!({
                 "ok": true,
                 "connection": conn_label,
+                "kind": field(&sess.source, "kind"),
+                "engine": field(&sess.source, "engine"),
                 "tabId": tab_id,
                 "execution": cap_tool_results(&out, 200)
             }))

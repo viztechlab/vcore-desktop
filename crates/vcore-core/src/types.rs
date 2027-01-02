@@ -170,6 +170,14 @@ pub struct ProviderDto {
     pub group_name: Option<String>,
     /// Manual `context_window` if set, otherwise resolved from `model-profiles.json`.
     pub effective_context_window: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(default)]
+    pub is_shared_with_me: bool,
+    #[serde(default = "default_true")]
+    pub can_edit: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -194,6 +202,14 @@ pub struct ProviderGroupDto {
     pub custom_headers: Option<serde_json::Value>,
     pub is_active: bool,
     pub model_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(default)]
+    pub is_shared_with_me: bool,
+    #[serde(default = "default_true")]
+    pub can_edit: bool,
     pub created_at: String,
     pub updated_at: String,
 }

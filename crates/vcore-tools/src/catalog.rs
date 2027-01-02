@@ -616,7 +616,7 @@ impl BuiltinRegistry {
             ),
             (
                 "sql_explain",
-                "Run EXPLAIN QUERY PLAN (SQLite) or EXPLAIN (PostgreSQL/MySQL) on a read-only SELECT/WITH query to inspect scans and index usage. Read-only.",
+                "Inspect the execution plan for a read-only SELECT/WITH query across all supported databases (EXPLAIN QUERY PLAN on SQLite, EXPLAIN on PostgreSQL/MySQL/ODBC, SET SHOWPLAN_TEXT on SQL Server). Read-only.",
                 true,
                 json!({"type":"object","properties":{"sql":{"type":"string","description":"Single SELECT/WITH query to explain."}},"required":["sql"]}),
             ),

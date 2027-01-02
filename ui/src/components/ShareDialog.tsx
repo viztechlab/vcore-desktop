@@ -11,7 +11,8 @@ export type ShareResourceType =
   | 'mcp_server'
   | 'workflow'
   | 'artifact'
-  | 'ai_backend';
+  | 'ai_backend'
+  | 'ai_provider_group';
 
 interface ShareDialogProps {
   open: boolean;

@@ -192,6 +192,7 @@ fn run_batch(
     bind_params: &[SqlValue],
     write: bool,
     single_row: bool,
+    max_rows: usize,
 ) -> Result<Vec<Value>> {
     let mut batch = Batch::new(db, sql);
     let mut results = Vec::new();
@@ -227,7 +228,7 @@ fn run_batch(
             };
             let mut cursor = st.query(params_from_iter(slice.iter()))?;
             while let Some(row) = cursor.next()? {
-                if count >= MAX_ROWS {
+                if count >= max_rows {
                     cut = true;
                     if reads {
                         break;
@@ -241,7 +242,7 @@ fn run_batch(
                     bytes += val.to_string().len() + 1;
                     ensure!(
                         bytes <= MAX_BYTES,
-                        "Result exceeds 5 MiB. Select fewer columns or rows."
+                        "Result exceeds 32 MiB. Select fewer columns or rows."
                     );
                     vals.push(val);
                 }
@@ -361,6 +362,7 @@ pub(super) fn tx_query(
         &bind_params,
         true,
         args["singleRow"] == true,
+        super::query_row_limit(args),
     )?;
     tx.conn
         .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
@@ -489,6 +491,7 @@ pub(super) fn dispatch(
         &bind_params,
         write,
         args["singleRow"] == true,
+        super::query_row_limit(args),
     )?;
     if write {
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>);

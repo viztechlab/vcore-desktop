@@ -202,6 +202,10 @@ export interface ProviderDto {
   groupId?: string | null;
   groupName?: string | null;
   effectiveContextWindow?: number | null;
+  ownerUserId?: string | null;
+  ownerName?: string | null;
+  isSharedWithMe?: boolean;
+  canEdit?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -222,6 +226,10 @@ export interface ProviderGroupDto {
   customHeaders?: Record<string, string> | null;
   isActive: boolean;
   modelCount: number;
+  ownerUserId?: string | null;
+  ownerName?: string | null;
+  isSharedWithMe?: boolean;
+  canEdit?: boolean;
   createdAt: string;
   updatedAt: string;
 }

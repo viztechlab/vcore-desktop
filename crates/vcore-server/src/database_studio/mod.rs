@@ -21,8 +21,16 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 static RUNS: LazyLock<Mutex<HashMap<String, CancellationToken>>> = LazyLock::new(Default::default);
-const MAX_ROWS: usize = 1000;
-const MAX_BYTES: usize = 5 * 1024 * 1024;
+const MAX_ROWS: usize = 10_000;
+const MAX_ROWS_CAP: usize = 50_000;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+pub(super) fn query_row_limit(args: &Value) -> usize {
+    args["maxRows"]
+        .as_u64()
+        .map(|n| (n as usize).clamp(100, MAX_ROWS_CAP))
+        .unwrap_or(MAX_ROWS)
+}
 
 fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
@@ -403,8 +411,16 @@ pub async fn command(s: &AppState, token: Option<String>, mut args: Value) -> Re
                     }
                     bail!("Stopped. Check the remote database before retrying a write.");
                 }
-                res = tokio::time::timeout(Duration::from_secs(30), remote::dispatch(&args)) => {
-                    res.map_err(|_| anyhow!("Query timed out. Check the remote database before retrying."))?
+                res = tokio::time::timeout(Duration::from_secs(60), remote::dispatch(&args)) => {
+                    match res {
+                        Ok(inner) => inner,
+                        Err(_) => {
+                            if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                                remote::reset_windows_worker().await;
+                            }
+                            bail!("Query timed out after 60s. Check the remote database before retrying.");
+                        }
+                    }
                 }
             }
         }

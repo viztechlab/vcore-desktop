@@ -4183,12 +4183,26 @@ export function App() {
     if (slot) setTeamSlot(slot.slotId);
     setSelectedAssistant(code);
   }
+  const studioProjects = useMemo(
+    () => projects.map((p) => ({ id: p.id, name: p.name })),
+    [projects],
+  );
+  const dbThreadId = activeThread?.threadType === 'ai' ? activeThread.id : undefined;
+  const dbSuggestion = useMemo(
+    () =>
+      viewMode === 'studio' && dbThreadId
+        ? (findLastMatching(messages, (m) => m.threadId === dbThreadId && m.senderType === 'assistant')
+            ?.content?.match(/`{3}(?:sql|sqlite|mysql|postgresql|tsql)\s*\n([\s\S]*?)`{3}/i)?.[1]
+            ?.trim() ?? '')
+        : '',
+    [viewMode, messages, dbThreadId],
+  );
   const roomChat: RoomChatBridge = {
     threads,
     activeThreadId,
     assistants,
     users,
-    projects: projects.map((p) => ({ id: p.id, name: p.name })),
+    projects: studioProjects,
     openPreviewFile: (path, threadIdOverride) => openPreviewFile(path, threadIdOverride),
     addFileToChat: (path) =>
       setWorkspaceFiles((files) => (files.includes(path) ? files : [...files, path])),
@@ -4646,7 +4660,7 @@ export function App() {
         <div className={`flex-1 flex min-h-0 ${isMobile ? 'p-0' : `pb-2 pl-2 ${viewMode !== 'studio' && viewMode !== 'settings' ? 'pr-0' : 'pr-2'}`}`}>
         {!isMobile && sidebarOpen && !rightMaximized && (
           <div
-            className="panel-splitter my-3"
+            className="panel-splitter panel-splitter-curved"
             onPointerDown={(e) => { draggingRef.current = { target: 'sidebar', startX: e.clientX, startW: sidebarWidth }; }}
           />
         )}
@@ -4739,7 +4753,7 @@ export function App() {
               databaseChat={{
                 threadId: activeThread?.threadType === 'ai' ? activeThread.id : undefined,
                 threads,
-                projects: projects.map((p) => ({ id: p.id, name: p.name })),
+                projects: studioProjects,
                 render: () => renderChatStage(true),
                 start: async (previous, name) => {
                   if (composerText.trim() || workspaceFiles.length) throw new Error('Finish your current chat draft before switching conversations.');
@@ -4787,7 +4801,7 @@ export function App() {
                   setComposerText(prev => [prev, text].filter(Boolean).join('\n\n'));
                   setFocusComposerSignal(n => n + 1);
                 },
-                suggestion: findLastMatching(messages, m => m.threadId === activeThreadId && m.senderType === 'assistant')?.content?.match(/`{3}(?:sql|sqlite|mysql|postgresql|tsql)\s*\n([\s\S]*?)`{3}/i)?.[1]?.trim() ?? '',
+                suggestion: dbSuggestion,
               }}
               serverOnline={serverOnline}
               activeThreadId={activeThreadId}

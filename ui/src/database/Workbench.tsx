@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -6,10 +7,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent,
 } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
 import { sql as sqlLanguage, SQLite, MySQL, PostgreSQL, MSSQL, StandardSQL } from '@codemirror/lang-sql';
 import { EditorView } from '@codemirror/view';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -19,62 +18,42 @@ import {
   Activity,
   Bookmark,
   Check,
-  ChevronDown,
-  ChevronRight,
   Code2,
-  Copy,
   Database,
-  ExternalLink,
-  Eye,
   FileCode2,
-  Folder,
   FolderOpen,
-  FolderTree,
-  FunctionSquare,
   GitCommitHorizontal,
   GitCompareArrows,
-  History,
   KeyRound,
-  LayoutDashboard,
-  Link2,
   ListFilter,
   ListTree,
   Maximize2,
-  MessageSquarePlus,
   Network,
-  PanelRightClose,
   Pencil,
-  Pin,
   Play,
-  PlaySquare,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   Square,
-  Star,
   Table2,
-  Terminal,
   Trash2,
-  TriangleAlert,
-  Type,
   Undo2,
   Waypoints,
   X,
-  Zap,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { ExplorerPanel } from '../components/ExplorerPanel';
-import { ThreadPicker } from '../rooms/ThreadPicker';
+import { CollapsibleWidth } from '../components/ui/CollapsibleWidth';
 import { sortedCopy } from '../lib/array-order';
 import { useKeyedState } from '../lib/use-keyed-state';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import type { ThreadDto } from '../lib/api';
-import { Action, Choice, Dialog, Field } from './Controls';
+import { Action, Dialog, Field } from './Controls';
 import { DbEngineIcon } from './DbIcons';
+import { ExplorerSidebar } from './ExplorerSidebar';
+import { SqlEditorPane } from './SqlEditorPane';
+import { AiAssistantSidebar } from './AiAssistantSidebar';
 import { GridView } from './GridView';
-import { SimpleDiff } from './SimpleDiff';
 import { DashboardPanel } from './Charts';
 import { ErDiagram } from './ErDiagram';
 import { Compare, ExportData, ImportData, TableBuilder } from './Tools';
@@ -91,6 +70,7 @@ import {
   languages,
   objectKey,
   read,
+  readPageSize,
   request,
   routineStub,
   stateGet,
@@ -103,6 +83,7 @@ import {
   type DashboardCard,
   type DbObject,
   type Draft,
+  type FilterRule,
   type Grid,
   type HistoryItem,
   type Output,
@@ -110,15 +91,11 @@ import {
   type StudioChat,
 } from './model';
 import {
-  applyParameters,
-  extractParameters,
   fuzzyScore,
   inferEditableObject,
+  newObjectTemplate,
   scriptObjectSql,
-  splitStatements,
-  statementAtCursor,
-  type ParamToken,
-  type ParamValue,
+  type NewObjectKind,
   type ScriptAction,
 } from './sql-utils';
 
@@ -146,6 +123,8 @@ type Props = {
   actions: Ref<(name: string) => void>;
   left: boolean;
   ai: boolean;
+  leftWidth: number;
+  rightWidth: number;
   setAI: (v: boolean) => void;
   chat?: StudioChat;
   onResize?: (cssVar: '--db-left' | '--db-right' | '--db-editor', px: number) => void;
@@ -160,15 +139,6 @@ const highlight = syntaxHighlighting(
     { tag: tags.operator, color: 'var(--warning)' },
   ]),
 );
-
-const groups = [
-  ['table', 'Tables', Table2],
-  ['view', 'Views', Eye],
-  ['procedure', 'Procedures', Terminal],
-  ['function', 'Functions', FunctionSquare],
-  ['index', 'Indexes', ListTree],
-  ['trigger', 'Triggers', Zap],
-] as const;
 
 function fresh(source: Source): Tab {
   return {
@@ -186,45 +156,112 @@ function drag(
   max: number,
   dir = 1,
   onCommit?: (cssVar: '--db-left' | '--db-right' | '--db-editor', px: number) => void,
+  targets?: Array<HTMLElement | null>,
 ) {
-  const bar = e.currentTarget as HTMLElement,
-    box = bar.parentElement!;
+  const bar = e.currentTarget as HTMLElement;
+  const box = bar.parentElement!;
   const size = axis === 'x' ? box.offsetWidth : box.offsetHeight;
   const start = axis === 'x' ? e.clientX : e.clientY;
   const root = box.closest<HTMLElement>('.db-studio')!;
   let latest = size;
+  let rafId: number | null = null;
+  let pendingCoord = start;
+
   bar.classList.add('db-dragging');
+  document.body.classList.add('db-resizing');
   bar.setPointerCapture(e.pointerId);
-  const move = (p: globalThis.PointerEvent) => {
-    latest = Math.round(
-      Math.max(min, Math.min(max, size + dir * ((axis === 'x' ? p.clientX : p.clientY) - start))),
-    );
-    root.style.setProperty(key, latest + 'px');
+
+  const flush = () => {
+    rafId = null;
+    latest = Math.round(Math.max(min, Math.min(max, size + dir * (pendingCoord - start))));
+    if (targets && targets.length > 0) {
+      const prop = axis === 'x' ? 'width' : 'height';
+      for (const el of targets) {
+        if (el) el.style[prop] = latest + 'px';
+      }
+    } else {
+      root.style.setProperty(key, latest + 'px');
+    }
   };
+
+  const move = (p: globalThis.PointerEvent) => {
+    pendingCoord = axis === 'x' ? p.clientX : p.clientY;
+    if (rafId === null) rafId = requestAnimationFrame(flush);
+  };
+
   bar.addEventListener('pointermove', move);
   bar.addEventListener(
     'lostpointercapture',
     () => {
       bar.removeEventListener('pointermove', move);
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        flush();
+      }
       bar.classList.remove('db-dragging');
+      document.body.classList.remove('db-resizing');
+      root.style.setProperty(key, latest + 'px');
       onCommit?.(key, latest);
     },
     { once: true },
   );
 }
 
-export function Workbench({
+function isMutatingSql(sql: string): boolean {
+  const cleaned = sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:''|[^'])*'/g, "''");
+  return /\b(insert|update|delete|drop|truncate|alter|merge|create|exec|execute|grant|revoke)\b/i.test(
+    cleaned,
+  );
+}
+
+function normalizeOutput(raw: Output): Output {
+  const rawResults: unknown = raw?.results;
+  const list = Array.isArray(rawResults)
+    ? rawResults
+    : rawResults && typeof rawResults === 'object'
+      ? [rawResults]
+      : [];
+  const results = list.map((item) => {
+    const g = (item && typeof item === 'object' ? item : {}) as Partial<Output['results'][number]>;
+    const cols = Array.isArray(g.columns) ? g.columns : g.columns ? [String(g.columns)] : [];
+    const rawRows: unknown = g.rows;
+    const rowsList = Array.isArray(rawRows) ? rawRows : rawRows ? [rawRows] : [];
+    const rows = rowsList.map((r) => (Array.isArray(r) ? r : [r as Cell]));
+    return {
+      columns: cols,
+      rows,
+      affected: typeof g.affected === 'number' ? g.affected : 0,
+      truncated: Boolean(g.truncated),
+    };
+  });
+  return {
+    ms: typeof raw?.ms === 'number' ? raw.ms : 0,
+    results,
+    ...(raw?.inTransaction !== undefined ? { inTransaction: raw.inTransaction } : {}),
+  };
+}
+
+export const Workbench = memo(function Workbench({
   source,
   storage,
   sources,
   actions,
   left,
   ai,
+  leftWidth,
+  rightWidth,
   setAI,
   chat,
   onResize,
   onSwitchSource,
 }: Props) {
+  const leftWrapRef = useRef<HTMLDivElement>(null);
+  const leftInnerRef = useRef<HTMLDivElement>(null);
+  const rightWrapRef = useRef<HTMLDivElement>(null);
+  const rightInnerRef = useRef<HTMLDivElement>(null);
   const [tabs, setTabs] = useState<Tab[]>(() => {
     const saved = read<Draft[]>(storage + '.tabs', []);
     return saved.length ? saved : [fresh(source)];
@@ -233,16 +270,6 @@ export function Workbench({
   const tab = tabs.find((x) => x.id === activeId) || tabs[0];
 
   const [objects, setObjects] = useState<DbObject[]>([]);
-  const [selectedObjKey, setSelectedObjKey] = useState('');
-  const [explorerCtx, setExplorerCtx] = useState<{
-    x: number;
-    y: number;
-    obj: DbObject;
-    subOpen?: boolean;
-  } | null>(null);
-  const explorerCtxRef = useRef<HTMLDivElement | null>(null);
-  const [search, filter] = useState('');
-  const [expanded, toggle] = useState<string[]>(['table', 'procedure']);
   const [pins, setPins] = useState<string[]>(() => read<string[]>(storage + '.pins', []));
   const [loading, load] = useState(true);
   const [status, note] = useState('');
@@ -254,7 +281,7 @@ export function Workbench({
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historySearch, setHistorySearch] = useState('');
   const [busy, running] = useState('');
-  const [review, setReview] = useState<Run>();
+  const [pageSize, setPageSize] = useState<number>(() => readPageSize());
   const [grid, exportGrid] = useState<Grid>();
   const [context, choose] = useState<string[]>([]);
   const [contextSearch, setContextSearch] = useState('');
@@ -271,48 +298,6 @@ export function Workbench({
   const [aiEdits, setAiEdits] = useState<
     Record<string, { before: string; after: string; created?: boolean }>
   >({});
-  const reviewRef = useCommittedRef(reviewChanges);
-  const tabsRef = useCommittedRef(tabs);
-
-  function toggleReviewChanges() {
-    setReviewChanges((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('vcore.database.reviewChanges', String(next));
-      } catch {
-        // ignore storage errors
-      }
-      if (!next) setAiEdits({});
-      return next;
-    });
-  }
-
-  function acceptAiEdit(tabId: string) {
-    setAiEdits((prev) => {
-      const next = { ...prev };
-      delete next[tabId];
-      return next;
-    });
-    setTabs((ts) => ts.map((t) => (t.id === tabId ? { ...t, prior: undefined } : t)));
-  }
-
-  function undoAiEdit(tabId: string) {
-    const edit = aiEdits[tabId];
-    setAiEdits((prev) => {
-      const next = { ...prev };
-      delete next[tabId];
-      return next;
-    });
-    if (!edit) return;
-    if (edit.created && !edit.before) {
-      const target = tabsRef.current.find((t) => t.id === tabId);
-      if (target) close(target);
-      return;
-    }
-    setTabs((ts) =>
-      ts.map((t) => (t.id === tabId ? { ...t, sql: edit.before, prior: undefined } : t)),
-    );
-  }
 
   // Manual transaction state (for writable SQLite copies/files, PostgreSQL, MySQL)
   const [txId, setTxId] = useState('');
@@ -320,13 +305,6 @@ export function Workbench({
     (source.kind === 'sqlite' && !!source.writable) ||
     source.kind === 'postgres' ||
     source.kind === 'mysql';
-
-  // Bind parameters dialog state
-  const [paramPrompt, setParamPrompt] = useState<{
-    run: Run;
-    tokens: ParamToken[];
-    values: Record<string, ParamValue>;
-  } | null>(null);
 
   // Quick Search (Ctrl+P / Ctrl+K)
   const [qsQuery, setQsQuery] = useState('');
@@ -342,31 +320,28 @@ export function Workbench({
   const editor = useRef<EditorView | null>(null);
   const hydratedRef = useRef(false);
 
-  const activeObject = objects.find((o) => objectKey(o) === tab.table);
+  const reviewRef = useCommittedRef(reviewChanges);
+  const tabsRef = useCommittedRef(tabs);
+  const tabRef = useCommittedRef(tab);
+  const objectsRef = useCommittedRef(objects);
+  const sourceRef = useCommittedRef(source);
+  const txIdRef = useCommittedRef(txId);
+  const chatRef = useCommittedRef(chat);
+  const contextRef = useCommittedRef(context);
+  const aiEditsRef = useCommittedRef(aiEdits);
+  const onResizeRef = useCommittedRef(onResize);
+  const pageSizeRef = useCommittedRef(pageSize);
+
+  const activeObject = useMemo(
+    () => (tab.table ? objects.find((o) => objectKey(o) === tab.table) : undefined),
+    [objects, tab.table],
+  );
   const inferredObject = useMemo(
-    () => (activeObject ? undefined : inferEditableObject(tab.last || tab.sql, objects)),
-    [activeObject, tab.last, tab.sql, objects],
+    () => (!tab.out || activeObject ? undefined : inferEditableObject(tab.last || '', objects)),
+    [tab.out, activeObject, tab.last, objects],
   );
   const activeAiEdit = aiEdits[tab.id];
   const tables = useMemo(() => objects.filter((o) => o.type === 'table'), [objects]);
-  const { indexesByTable, triggersByTable } = useMemo(() => {
-    const idxMap = new Map<string, DbObject[]>();
-    const trgMap = new Map<string, DbObject[]>();
-    for (const o of objects) {
-      if (o.type !== 'index' && o.type !== 'trigger') continue;
-      const tbl = (o.table || '').trim();
-      if (!tbl) continue;
-      const map = o.type === 'index' ? idxMap : trgMap;
-      const keys = [tbl.toLowerCase()];
-      if (o.schema) keys.push(`${o.schema}.${tbl}`.toLowerCase());
-      for (const k of keys) {
-        const arr = map.get(k);
-        if (arr) arr.push(o);
-        else map.set(k, [o]);
-      }
-    }
-    return { indexesByTable: idxMap, triggersByTable: trgMap };
-  }, [objects]);
 
   const extensions = useMemo(() => {
     const sqlSchema: Record<string, string[] | Record<string, string[]>> = {};
@@ -462,31 +437,44 @@ export function Workbench({
   }, [refresh]);
 
   useEffect(() => {
-    const payload = tabs.map(({ id, name, sql, table, map, page, where, sort, filters, filterMode }) => ({
-      id,
-      name,
-      sql,
-      table,
-      map,
-      page,
-      where,
-      sort,
-      filters,
-      filterMode,
-    }));
-    write(storage + '.tabs', payload);
     write(storage + '.active', tab.id);
     write(storage + '.saved', saved);
     write(storage + '.pins', pins);
     write(storage + '.dash', dashCards);
     if (hydratedRef.current) {
-      void statePut(storage + '.tabs', payload);
       void statePut(storage + '.active', tab.id);
       void statePut(storage + '.saved', saved);
       void statePut(storage + '.pins', pins);
       void statePut(storage + '.dash', dashCards);
     }
-  }, [storage, tabs, tab.id, saved, pins, dashCards]);
+  }, [storage, tab.id, saved, pins, dashCards]);
+
+  useEffect(() => {
+    const persistTabs = () => {
+      const payload = tabsRef.current.map(
+        ({ id, name, sql, table, map, page, where, sort, filters, filterMode }) => ({
+          id,
+          name,
+          sql,
+          table,
+          map,
+          page,
+          where,
+          sort,
+          filters,
+          filterMode,
+        }),
+      );
+      write(storage + '.tabs', payload);
+      if (hydratedRef.current) {
+        void statePut(storage + '.tabs', payload);
+      }
+    };
+    const timer = window.setTimeout(persistTabs, 450);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [storage, tabs, tabsRef]);
 
   // Global keyboard shortcuts inside Workbench: Ctrl+P / Ctrl+K for Quick Search
   useEffect(() => {
@@ -504,122 +492,90 @@ export function Workbench({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  function patch(data: Partial<Tab>, key = tab.id) {
-    setTabs((ts) => ts.map((t) => (t.id === key ? { ...t, ...data } : t)));
-  }
+  const patch = useCallback(
+    (data: Partial<Tab>, key?: string) => {
+      const targetKey = key ?? tabRef.current.id;
+      setTabs((ts) => ts.map((t) => (t.id === targetKey ? { ...t, ...data } : t)));
+    },
+    [tabRef],
+  );
 
-  function add(data: Partial<Tab> = {}) {
-    const entry = { id: uuid(), name: 'Query ' + (tabs.length + 1), sql: '', ...data };
-    setTabs((ts) => [...ts, entry]);
-    activate(entry.id);
-    show('');
-    return entry;
-  }
+  const add = useCallback(
+    (data: Partial<Tab> = {}) => {
+      const entry: Tab = {
+        id: uuid(),
+        name: 'Query ' + (tabsRef.current.length + 1),
+        sql: '',
+        ...data,
+      };
+      setTabs((ts) => [...ts, entry]);
+      activate(entry.id);
+      show('');
+      return entry;
+    },
+    [tabsRef],
+  );
 
-  function close(t: Tab) {
-    const remaining = tabs.filter((x) => x.id !== t.id);
-    if (!remaining.length) remaining.push({ id: uuid(), name: 'Query 1', sql: '' });
-    setTabs(remaining);
-    if (tab.id === t.id) activate(remaining.at(-1)!.id);
-  }
+  const close = useCallback(
+    (t: Tab) => {
+      const remaining = tabsRef.current.filter((x) => x.id !== t.id);
+      if (!remaining.length) remaining.push({ id: uuid(), name: 'Query 1', sql: '' });
+      setTabs(remaining);
+      if (tabRef.current.id === t.id) activate(remaining.at(-1)!.id);
+    },
+    [tabsRef, tabRef],
+  );
 
-  function togglePin(key: string) {
-    setPins((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [key, ...prev]));
-  }
-
-  // Close explorer context menu on outside mousedown or Escape
-  useEffect(() => {
-    if (!explorerCtx) return;
-    const onDown = (e: globalThis.MouseEvent) => {
-      if (explorerCtxRef.current && !explorerCtxRef.current.contains(e.target as Node)) {
-        setExplorerCtx(null);
+  const toggleReviewChanges = useCallback(() => {
+    setReviewChanges((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('vcore.database.reviewChanges', String(next));
+      } catch {
+        // ignore storage errors
       }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExplorerCtx(null);
-    };
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [explorerCtx]);
-
-  function openExplorerMenu(e: ReactMouseEvent, o: DbObject) {
-    e.preventDefault();
-    e.stopPropagation();
-    const key = objectKey(o);
-    setSelectedObjKey(`${o.type}:${key}`);
-    const x = Math.min(e.clientX, window.innerWidth - 240);
-    const y = Math.min(e.clientY, window.innerHeight - 320);
-    setExplorerCtx({ x: Math.max(8, x), y: Math.max(8, y), obj: o, subOpen: false });
-  }
-
-  function runScriptAction(o: DbObject, action: ScriptAction, autoRun = false) {
-    const sql = scriptObjectSql(source, o, action);
-    const labelMap: Record<ScriptAction, string> = {
-      select_top: `Top 1000 ${o.name}`,
-      select: `SELECT ${o.name}`,
-      insert: `INSERT ${o.name}`,
-      update: `UPDATE ${o.name}`,
-      delete: `DELETE ${o.name}`,
-      create: `CREATE ${o.name}`,
-      alter: `ALTER ${o.name}`,
-      drop: `DROP ${o.name}`,
-      drop_create: `DROP+CREATE ${o.name}`,
-      execute: `EXEC ${o.name}`,
-    };
-    const next = add({ name: labelMap[action], sql });
-    setExplorerCtx(null);
-    if (autoRun) {
-      if (isFile(source)) void execute({ sql, tab: next });
-      else confirmRun({ tab: next, sql });
-    }
-  }
-
-  function openObject(o: DbObject) {
-    const name = objectKey(o);
-    if (['index', 'trigger', 'procedure', 'function'].includes(o.type)) {
-      setInspectObj(o);
-      show('definition');
-      return;
-    }
-    const existing = tabs.find((x) => x.table === name);
-    if (existing) {
-      if (!existing.out && isFile(source)) void execute({ sql: existing.sql, tab: existing });
-      activate(existing.id);
-      return;
-    }
-    const next = add({ name, table: name, sql: browse(source, o) });
-    if (isFile(source)) void execute({ sql: next.sql, tab: next });
-    else confirmRun({ tab: next, sql: next.sql });
-  }
-
-  function openRelated(targetTable: string, col: string, value: Cell) {
-    const targetObj = objects.find(
-      (o) => (o.type === 'table' || o.type === 'view') && (o.name === targetTable || objectKey(o) === targetTable),
-    );
-    if (!targetObj) {
-      note(`Referenced table "${targetTable}" is not visible in this catalog.`);
-      return;
-    }
-    const where = eqPredicate(source, col, value);
-    const sql = browse(source, targetObj, 0, where);
-    const next = add({
-      name: `${targetObj.name} (${col}=${value === null ? 'NULL' : String(value).slice(0, 14)})`,
-      table: objectKey(targetObj),
-      sql,
-      where,
-      page: 0,
+      if (!next) setAiEdits({});
+      return next;
     });
-    if (isFile(source)) void execute({ sql, tab: next });
-    else confirmRun({ tab: next, sql });
-  }
+  }, []);
 
-  function stop() {
+  const acceptAiEdit = useCallback((tabId: string) => {
+    setAiEdits((prev) => {
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setTabs((ts) => ts.map((t) => (t.id === tabId ? { ...t, prior: undefined } : t)));
+  }, []);
+
+  const undoAiEdit = useCallback(
+    (tabId: string) => {
+      const edit = aiEditsRef.current[tabId];
+      setAiEdits((prev) => {
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+      if (!edit) return;
+      if (edit.created && !edit.before) {
+        const target = tabsRef.current.find((t) => t.id === tabId);
+        if (target) close(target);
+        return;
+      }
+      setTabs((ts) =>
+        ts.map((t) => (t.id === tabId ? { ...t, sql: edit.before, prior: undefined } : t)),
+      );
+    },
+    [aiEditsRef, tabsRef, close],
+  );
+
+  const togglePin = useCallback((key: string) => {
+    setPins((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [key, ...prev]));
+  }, []);
+
+  const stop = useCallback(() => {
     if (task.current) void request('stop', { runId: task.current }).catch((e) => note(errorText(e)));
-  }
+  }, []);
 
   async function beginTx() {
     try {
@@ -643,148 +599,220 @@ export function Workbench({
     }
   }
 
-  async function execute(run: Run, writeMode = false) {
-    if (task.current) {
-      note('Stop the current run before starting another.');
-      return;
-    }
-    setReview(undefined);
-    const runId = uuid();
-    task.current = runId;
-    running(run.tab.id);
-    note('');
-    try {
-      const out = await request<Output>('query', {
-        source,
-        sql: run.sql,
-        runId,
-        write: writeMode,
-        confirmed: true,
-        singleRow: run.singleRow,
-        txId: txId || undefined,
-        params: run.params?.length ? run.params : undefined,
-      });
-      const entry: HistoryItem = {
-        id: runId,
-        sql: run.sql,
-        name: run.tab.name,
-        ms: out.ms,
-        rows: out.results.reduce((sum, g) => sum + g.rows.length, 0),
-        ok: true,
-        error: '',
-        createdAt: Date.now(),
-      };
-      setHistory((h) => [entry, ...h].slice(0, 200));
-      void historyAdd(source.id, entry);
-
-      if (run.refresh) {
-        const next = await request<Output>('query', {
-          source,
-          sql: run.tab.sql,
-          runId: uuid(),
-          confirmed: true,
-          txId: txId || undefined,
-        });
-        patch({ out: next, last: run.tab.sql, error: '', plan: false }, run.tab.id);
-      } else {
-        patch(
-          {
-            ...(run.tab.table
-              ? {
-                  page: run.tab.page,
-                  where: run.tab.where,
-                  sort: run.tab.sort,
-                  filters: run.tab.filters,
-                  filterMode: run.tab.filterMode,
-                  sql: run.tab.sql,
-                }
-              : {}),
-            out,
-            last: run.sql,
-            error: '',
-            plan: run.plan,
-          },
-          run.tab.id,
-        );
-      }
-      if (writeMode || (!isFile(source) && !run.tab.table)) void refresh();
-    } catch (e) {
-      const msg = errorText(e);
-      patch({ error: msg }, run.tab.id);
-      const entry: HistoryItem = {
-        id: runId,
-        sql: run.sql,
-        name: run.tab.name,
-        ms: 0,
-        rows: 0,
-        ok: false,
-        error: msg,
-        createdAt: Date.now(),
-      };
-      setHistory((h) => [entry, ...h].slice(0, 200));
-      void historyAdd(source.id, entry);
-    } finally {
-      task.current = '';
-      running('');
-    }
-  }
-
-  function confirmRun(run: Run) {
-    if (!run.sql.trim()) {
-      note('Enter SQL first.');
-      return;
-    }
-    // Prompt for parameters if placeholders exist and haven't been bound yet
-    if (!run.params && !run.tab.table) {
-      const tokens = extractParameters(run.sql);
-      if (tokens.length) {
-        const defaults: Record<string, ParamValue> = {};
-        for (const t of tokens) defaults[t.key] = { value: '', type: 'string' };
-        setParamPrompt({ run, tokens, values: defaults });
+  const execute = useCallback(
+    async (run: Run, writeMode = false) => {
+      const curSource = sourceRef.current;
+      const curTx = txIdRef.current;
+      if (task.current) {
+        note('Stop the current run before starting another.');
         return;
       }
-    }
-    if (!isFile(source) || (source.writable && (!run.tab.table || run.singleRow || run.refresh))) {
-      setReview(run);
-    } else {
-      void execute(run);
-    }
-  }
+      const runId = uuid();
+      task.current = runId;
+      running(run.tab.id);
+      note('');
+      try {
+        const curLimit = pageSizeRef.current;
+        const out = normalizeOutput(
+          await request<Output>('query', {
+            source: curSource,
+            sql: run.sql,
+            runId,
+            write: writeMode,
+            confirmed: true,
+            singleRow: run.singleRow,
+            txId: curTx || undefined,
+            params: run.params?.length ? run.params : undefined,
+            maxRows: curLimit,
+          }),
+        );
+        const entry: HistoryItem = {
+          id: runId,
+          sql: run.sql,
+          name: run.tab.name,
+          ms: out.ms,
+          rows: out.results.reduce((sum, g) => sum + g.rows.length, 0),
+          ok: true,
+          error: '',
+          createdAt: Date.now(),
+        };
+        setHistory((h) => [entry, ...h].slice(0, 200));
+        void historyAdd(curSource.id, entry);
 
-  function submitParameters() {
-    if (!paramPrompt) return;
-    try {
-      const prepared = applyParameters(paramPrompt.run.sql, paramPrompt.values, isFile(source));
-      const nextRun: Run = { ...paramPrompt.run, sql: prepared.sql, params: prepared.params };
-      setParamPrompt(null);
-      if (!isFile(source) || source.writable) setReview(nextRun);
-      else void execute(nextRun);
-    } catch (e) {
-      note(errorText(e));
-    }
-  }
+        if (run.refresh) {
+          const next = normalizeOutput(
+            await request<Output>('query', {
+              source: curSource,
+              sql: run.tab.sql,
+              runId: uuid(),
+              confirmed: true,
+              txId: curTx || undefined,
+              maxRows: curLimit,
+            }),
+          );
+          patch({ out: next, last: run.tab.sql, error: '', plan: false }, run.tab.id);
+        } else {
+          patch(
+            {
+              ...(run.tab.table
+                ? {
+                    page: run.tab.page,
+                    where: run.tab.where,
+                    sort: run.tab.sort,
+                    filters: run.tab.filters,
+                    filterMode: run.tab.filterMode,
+                    sql: run.tab.sql,
+                  }
+                : {}),
+              out,
+              last: run.sql,
+              error: '',
+              plan: run.plan,
+            },
+            run.tab.id,
+          );
+        }
+        if (writeMode || (!isFile(curSource) && !run.tab.table)) void refresh();
+      } catch (e) {
+        const msg = errorText(e);
+        patch({ error: msg }, run.tab.id);
+        const entry: HistoryItem = {
+          id: runId,
+          sql: run.sql,
+          name: run.tab.name,
+          ms: 0,
+          rows: 0,
+          ok: false,
+          error: msg,
+          createdAt: Date.now(),
+        };
+        setHistory((h) => [entry, ...h].slice(0, 200));
+        void historyAdd(curSource.id, entry);
+      } finally {
+        task.current = '';
+        running('');
+      }
+    },
+    [sourceRef, txIdRef, pageSizeRef, patch, refresh],
+  );
 
-  function selectedSql(mode: 'smart' | 'all' = 'smart') {
+  const confirmRun = useCallback(
+    (run: Run) => {
+      if (!run.sql.trim()) {
+        note('Enter SQL first.');
+        return;
+      }
+      const curSource = sourceRef.current;
+      const writeMode = Boolean(
+        curSource.writable && (run.singleRow || run.refresh || isMutatingSql(run.sql)),
+      );
+      void execute(run, writeMode);
+    },
+    [sourceRef, execute],
+  );
+
+  const openNewTemplate = useCallback(
+    (kind: NewObjectKind) => {
+      const tpl = newObjectTemplate(sourceRef.current, kind);
+      add({ name: tpl.title, sql: tpl.sql });
+    },
+    [sourceRef, add],
+  );
+
+  const runScriptAction = useCallback(
+    (o: DbObject, action: ScriptAction, autoRun = false) => {
+      const curSource = sourceRef.current;
+      const sql = scriptObjectSql(curSource, o, action);
+      const labelMap: Record<ScriptAction, string> = {
+        select_top: `Top 1000 ${o.name}`,
+        select: `SELECT ${o.name}`,
+        insert: `INSERT ${o.name}`,
+        update: `UPDATE ${o.name}`,
+        delete: `DELETE ${o.name}`,
+        create: `CREATE ${o.name}`,
+        alter: `ALTER ${o.name}`,
+        drop: `DROP ${o.name}`,
+        drop_create: `DROP+CREATE ${o.name}`,
+        execute: `EXEC ${o.name}`,
+      };
+      const next = add({ name: labelMap[action], sql });
+      if (autoRun) {
+        if (isFile(curSource)) void execute({ sql, tab: next });
+        else confirmRun({ tab: next, sql });
+      }
+    },
+    [sourceRef, add, execute, confirmRun],
+  );
+
+  const openObject = useCallback(
+    (o: DbObject) => {
+      const curSource = sourceRef.current;
+      const name = objectKey(o);
+      if (['index', 'trigger', 'procedure', 'function'].includes(o.type)) {
+        setInspectObj(o);
+        show('definition');
+        return;
+      }
+      const existing = tabsRef.current.find((x) => x.table === name);
+      if (existing) {
+        if (!existing.out && isFile(curSource)) void execute({ sql: existing.sql, tab: existing });
+        activate(existing.id);
+        return;
+      }
+      const next = add({ name, table: name, sql: browse(curSource, o, 0, '', '', pageSizeRef.current) });
+      if (isFile(curSource)) void execute({ sql: next.sql, tab: next });
+      else confirmRun({ tab: next, sql: next.sql });
+    },
+    [sourceRef, tabsRef, pageSizeRef, add, execute, confirmRun],
+  );
+
+  const openRelated = useCallback(
+    (targetTable: string, col: string, value: Cell) => {
+      const curSource = sourceRef.current;
+      const targetObj = objectsRef.current.find(
+        (o) =>
+          (o.type === 'table' || o.type === 'view') &&
+          (o.name === targetTable || objectKey(o) === targetTable),
+      );
+      if (!targetObj) {
+        note(`Referenced table "${targetTable}" is not visible in this catalog.`);
+        return;
+      }
+      const where = eqPredicate(curSource, col, value);
+      const sql = browse(curSource, targetObj, 0, where, '', pageSizeRef.current);
+      const next = add({
+        name: `${targetObj.name} (${col}=${value === null ? 'NULL' : String(value).slice(0, 14)})`,
+        table: objectKey(targetObj),
+        sql,
+        where,
+        page: 0,
+      });
+      if (isFile(curSource)) void execute({ sql, tab: next });
+      else confirmRun({ tab: next, sql });
+    },
+    [sourceRef, objectsRef, pageSizeRef, add, execute, confirmRun],
+  );
+
+  const selectedSql = useCallback(() => {
+    const curTab = tabRef.current;
     const view = editor.current;
     const sel = view?.state.selection.main;
-    if (!tab.table && view && sel && !sel.empty) {
+    if (!curTab.table && view && sel && !sel.empty) {
       return view.state.sliceDoc(sel.from, sel.to);
     }
-    if (mode === 'smart' && !tab.table && view && sel) {
-      return statementAtCursor(tab.sql, sel.head, source.kind);
+    if (!curTab.table && view) {
+      return view.state.doc.toString();
     }
-    return tab.sql;
-  }
+    return curTab.sql;
+  }, [tabRef]);
 
-  function runEditor(plan = false, mode: 'smart' | 'all' = 'smart') {
-    const q = selectedSql(mode);
-    const prefix = isFile(source) ? 'EXPLAIN QUERY PLAN ' : 'EXPLAIN ';
-    confirmRun({ sql: plan ? prefix + q : q, tab, plan });
-  }
-
-  const stmtCount = useMemo(
-    () => (tab.table || tab.map ? 0 : splitStatements(tab.sql, source.kind).length),
-    [tab.sql, tab.table, tab.map, source.kind],
+  const runEditor = useCallback(
+    (plan = false) => {
+      const q = selectedSql();
+      const prefix = isFile(sourceRef.current) ? 'EXPLAIN QUERY PLAN ' : 'EXPLAIN ';
+      confirmRun({ sql: plan ? prefix + q : q, tab: tabRef.current, plan });
+    },
+    [selectedSql, sourceRef, tabRef, confirmRun],
   );
 
   useImperativeHandle(actions, () => (name: string) => {
@@ -795,43 +823,50 @@ export function Workbench({
       setQsIdx(0);
       show('quicksearch');
     } else if (name === 'map') {
-      const existing = tabs.find((x) => x.map);
+      const existing = tabsRef.current.find((x) => x.map);
       if (existing) activate(existing.id);
       else add({ name: 'Schema map', map: true });
     } else {
-      exportGrid(tab.out?.results[0]);
+      exportGrid(tabRef.current.out?.results[0]);
       if (name === 'builder') setAlterTarget(undefined);
       show(name);
     }
   });
 
-  function flip(key: string) {
-    toggle((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
-  }
-
-  function promptAI(goal: string) {
-    const schema = objects
-      .filter((o) => context.includes(objectKey(o)))
-      .map((o) => {
-        if (o.type === 'procedure' || o.type === 'function') {
-          return `${o.type.toUpperCase()} ${objectKey(o)}(${o.params || ''})\n${o.ddl || ''}`;
-        }
-        return objectKey(o) + ' (' + o.cols.map((c) => c.name + ' ' + c.type + (c.pk ? ' PK' : '')).join(', ') + ')';
-      })
-      .join('\n\n');
-    chat?.insert(
-      [
-        goal +
-          ' for ' +
-          source.engine +
-          '. Use the Database Studio sql_* tools to inspect schema, update the query tab, or execute SQL when permitted.',
-        schema ? 'Selected schema:\n' + schema : '',
-        tab.map ? '' : 'SQL draft:\n' + selectedSql('all'),
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-    );
-  }
+  const promptAI = useCallback(
+    (goal: string) => {
+      const curSource = sourceRef.current;
+      const curContext = contextRef.current;
+      const curTab = tabRef.current;
+      const schema = objectsRef.current
+        .filter((o) => curContext.includes(objectKey(o)))
+        .map((o) => {
+          if (o.type === 'procedure' || o.type === 'function') {
+            return `${o.type.toUpperCase()} ${objectKey(o)}(${o.params || ''})\n${o.ddl || ''}`;
+          }
+          return (
+            objectKey(o) +
+            ' (' +
+            o.cols.map((c) => c.name + ' ' + c.type + (c.pk ? ' PK' : '')).join(', ') +
+            ')'
+          );
+        })
+        .join('\n\n');
+      chatRef.current?.insert(
+        [
+          goal +
+            ' for ' +
+            curSource.engine +
+            '. Use the Database Studio sql_* tools to inspect schema, update the query tab, or execute SQL when permitted.',
+          schema ? 'Selected schema:\n' + schema : '',
+          curTab.map ? '' : 'SQL draft:\n' + selectedSql(),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      );
+    },
+    [sourceRef, contextRef, tabRef, objectsRef, chatRef, selectedSql],
+  );
 
   const [threadId, bindThread] = useState(() => read(storage + '.thread', ''));
   const [opening, setOpening] = useState(false);
@@ -850,20 +885,45 @@ export function Workbench({
         new Date(a.lastMessageAt ?? a.createdAt).getTime(),
     );
   }, [chatThreads]);
-  const savedThread = aiThreads.find((t) => t.id === threadId) ?? null;
+  const aiThreadsRef = useCommittedRef(aiThreads);
+  const openingRef = useCommittedRef(opening);
+  const threadIdRef = useCommittedRef(threadId);
+  const savedThread = useMemo(() => aiThreads.find((t) => t.id === threadId) ?? null, [aiThreads, threadId]);
   const activeChatThread = chatReady ? savedThread : null;
 
-  async function openAssistant(targetId = threadId) {
-    if (!chat || opening) return;
-    if (targetId && chat.openThread && aiThreads.some((t) => t.id === targetId)) {
-      chat.openThread(targetId);
-      bindThread(targetId);
-      write(storage + '.thread', targetId);
-      return;
-    }
+  const openAssistant = useCallback(
+    async (targetId?: string) => {
+      const curChat = chatRef.current;
+      const tid = targetId ?? threadIdRef.current;
+      if (!curChat || openingRef.current) return;
+      if (tid && curChat.openThread && aiThreadsRef.current.some((t) => t.id === tid)) {
+        curChat.openThread(tid);
+        bindThread(tid);
+        write(storage + '.thread', tid);
+        return;
+      }
+      setOpening(true);
+      try {
+        const id = await curChat.start(tid, sourceRef.current.name);
+        bindThread(id);
+        write(storage + '.thread', id);
+      } catch (error) {
+        note(errorText(error));
+      } finally {
+        setOpening(false);
+      }
+    },
+    [chatRef, threadIdRef, openingRef, aiThreadsRef, sourceRef, storage],
+  );
+
+  const startNewConversation = useCallback(async () => {
+    const curChat = chatRef.current;
+    if (!curChat || openingRef.current) return;
     setOpening(true);
     try {
-      const id = await chat.start(targetId, source.name);
+      const id = curChat.createNew
+        ? await curChat.createNew(sourceRef.current.name)
+        : await curChat.start('', sourceRef.current.name);
       bindThread(id);
       write(storage + '.thread', id);
     } catch (error) {
@@ -871,67 +931,81 @@ export function Workbench({
     } finally {
       setOpening(false);
     }
-  }
+  }, [chatRef, openingRef, sourceRef, storage]);
 
-  async function startNewConversation() {
-    if (!chat || opening) return;
-    setOpening(true);
-    try {
-      const id = chat.createNew
-        ? await chat.createNew(source.name)
-        : await chat.start('', source.name);
-      bindThread(id);
-      write(storage + '.thread', id);
-    } catch (error) {
-      note(errorText(error));
-    } finally {
-      setOpening(false);
-    }
-  }
+  const selectThread = useCallback(
+    (id: string) => {
+      const curChat = chatRef.current;
+      if (!curChat) return;
+      if (curChat.openThread) {
+        curChat.openThread(id);
+        bindThread(id);
+        write(storage + '.thread', id);
+        return;
+      }
+      void openAssistant(id);
+    },
+    [chatRef, storage, openAssistant],
+  );
 
-  function selectThread(id: string) {
-    if (!chat) return;
-    if (chat.openThread) {
-      chat.openThread(id);
-      bindThread(id);
-      write(storage + '.thread', id);
-      return;
-    }
-    void openAssistant(id);
-  }
+  const [sessionId] = useState(() => uuid());
+  const lastCtxKeyRef = useRef('');
 
   // Register live Database Studio context with Rust so sql_* agent tools are scoped ONLY to this session.
+  // Structural changes (connection, tab switch, thread bind) sync immediately; SQL keystrokes debounce 350ms.
   useEffect(() => {
     if (!chatReady || !threadId) return;
-    void request('agent_context', {
-      threadId,
-      source,
-      sources: sources.map((s) => ({
-        id: s.id,
-        name: s.name,
-        kind: s.kind,
-        engine: s.engine,
-        env: s.env,
-      })),
-      tabs: tabs.map((t) => ({
-        id: t.id,
-        name: t.name,
-        sql: t.sql,
-        prior: t.prior,
-        table: t.table,
-        map: t.map,
-      })),
-      activeTabId: tab.id,
-    }).catch(() => {});
-  }, [chatReady, threadId, source, sources, tabs, tab.id]);
+    const structKey = `${threadId}|${sessionId}|${source.id}|${source.database || ''}|${tab.id}`;
+    const immediate = lastCtxKeyRef.current !== structKey;
+    lastCtxKeyRef.current = structKey;
+    const send = () => {
+      void request('agent_context', {
+        threadId,
+        sessionId,
+        source,
+        sources: sources.map((s) => ({
+          id: s.id,
+          name: s.name,
+          kind: s.kind,
+          engine: s.engine,
+          env: s.env,
+          host: s.host,
+          port: s.port,
+          database: s.database,
+          dsn: s.dsn,
+          writable: s.writable,
+        })),
+        tabs: tabs.map((t) => ({
+          id: t.id,
+          name: t.name,
+          sql: t.sql,
+          prior: t.prior,
+          table: t.table,
+          map: t.map,
+        })),
+        activeTabId: tab.id,
+      }).catch(() => {});
+    };
+    if (immediate) {
+      send();
+      return;
+    }
+    const timer = window.setTimeout(send, 350);
+    return () => window.clearTimeout(timer);
+  }, [chatReady, threadId, sessionId, source, sources, tabs, tab.id]);
 
   // Clear active Database Studio context on unmount so sql_* tools never leak outside Database Studio.
   useEffect(() => {
     const activeTid = threadId;
     return () => {
-      if (activeTid) void request('agent_context_clear', { threadId: activeTid }).catch(() => {});
+      if (activeTid) {
+        void request('agent_context_clear', {
+          threadId: activeTid,
+          sessionId,
+        }).catch(() => {});
+      }
     };
-  }, [threadId]);
+  }, [threadId, sessionId]);
 
   // Receive live editor/query updates pushed by Database Studio AI tools (sql_create_tab, sql_update_tab, sql_execute, etc.)
   useEffect(() => {
@@ -1013,12 +1087,13 @@ export function Workbench({
           return next;
         });
       } else if (detail.action === 'execution_result' && detail.tabId && detail.output) {
+        const normalized = normalizeOutput(detail.output);
         setTabs((ts) =>
           ts.map((t) =>
             t.id === detail.tabId
               ? {
                   ...t,
-                  out: detail.output,
+                  out: normalized,
                   last: detail.sql || t.sql,
                   error: '',
                   plan: false,
@@ -1056,19 +1131,157 @@ export function Workbench({
     }
   }
 
-  function pinChartToDashboard(cfg: { chartKind: ChartKind; labelCol: number; metricCol: number; agg: AggKind }) {
-    const card: DashboardCard = {
-      id: uuid(),
-      title: tab.name,
-      sql: tab.last || tab.sql,
-      ...cfg,
-    };
-    setDashCards((prev) => [card, ...prev]);
-    if (tab.out?.results[0]) {
-      setDashGrids((prev) => ({ ...prev, [card.id]: tab.out!.results[0] }));
-    }
-    note(`Pinned "${tab.name}" chart to Dashboard.`);
-  }
+  const pinChartToDashboard = useCallback(
+    (cfg: { chartKind: ChartKind; labelCol: number; metricCol: number; agg: AggKind }) => {
+      const curTab = tabRef.current;
+      const card: DashboardCard = {
+        id: uuid(),
+        title: curTab.name,
+        sql: curTab.last || curTab.sql,
+        ...cfg,
+      };
+      setDashCards((prev) => [card, ...prev]);
+      if (curTab.out?.results[0]) {
+        setDashGrids((prev) => ({ ...prev, [card.id]: curTab.out!.results[0] }));
+      }
+      note(`Pinned "${curTab.name}" chart to Dashboard.`);
+    },
+    [tabRef],
+  );
+
+  // Stable callbacks for GridView, ExplorerSidebar, SqlEditorPane, AiAssistantSidebar
+  const handleGridExport = useCallback((g: Grid) => {
+    exportGrid(g);
+    show('export');
+  }, []);
+
+  const handleGridChange = useCallback(
+    (sql: string, singleRow?: boolean) => {
+      confirmRun({ sql, tab: tabRef.current, refresh: true, singleRow });
+    },
+    [confirmRun, tabRef],
+  );
+
+  const handleGridBrowse = useCallback(
+    (
+      sql: string,
+      page: number,
+      where: string,
+      sort: string,
+      filters?: FilterRule[],
+      filterMode?: 'builder' | 'raw',
+    ) => {
+      confirmRun({
+        sql,
+        tab: { ...tabRef.current, sql, page, where, sort, filters, filterMode },
+      });
+    },
+    [confirmRun, tabRef],
+  );
+
+  const handlePageSizeChange = useCallback(
+    (nextSize: number) => {
+      setPageSize(nextSize);
+      pageSizeRef.current = nextSize;
+      try {
+        localStorage.setItem('vcore.db.pageSize', String(nextSize));
+      } catch {
+        // ignore storage errors
+      }
+      const curTab = tabRef.current;
+      if (curTab.table) {
+        const obj = objectsRef.current.find((o) => objectKey(o) === curTab.table);
+        if (obj) {
+          const sql = browse(
+            sourceRef.current,
+            obj,
+            0,
+            curTab.where || '',
+            curTab.sort || '',
+            nextSize,
+          );
+          confirmRun({ sql, tab: { ...curTab, sql, page: 0 } });
+        }
+      }
+    },
+    [pageSizeRef, tabRef, objectsRef, sourceRef, confirmRun],
+  );
+
+  const handleExplorerRefresh = useCallback(() => {
+    load(true);
+    void refresh();
+  }, [refresh]);
+
+  const handleExplorerOpenBuilder = useCallback((target?: DbObject) => {
+    setAlterTarget(target);
+    show('builder');
+  }, []);
+
+  const handleExplorerInspect = useCallback((o: DbObject) => {
+    setInspectObj(o);
+    show('definition');
+  }, []);
+
+  const handleExplorerCopyName = useCallback((qn: string) => {
+    void navigator.clipboard?.writeText(qn);
+    note(`Copied "${qn}"`);
+  }, []);
+
+  const handleOpenSaved = useCallback(() => show('saved'), []);
+  const handleOpenHistory = useCallback(() => {
+    show('history');
+    void historyList(sourceRef.current.id, '', 150).then((items) => {
+      if (items.length) setHistory(items);
+    });
+  }, [sourceRef]);
+  const handleOpenDashboard = useCallback(() => show('dashboard'), []);
+
+  const handleLeftSplitterDown = useCallback(
+    (e: PointerEvent) => {
+      drag(e, 'x', '--db-left', 185, 420, 1, onResizeRef.current, [
+        leftWrapRef.current,
+        leftInnerRef.current,
+      ]);
+    },
+    [onResizeRef],
+  );
+
+  const handleRightSplitterDown = useCallback(
+    (e: PointerEvent) => {
+      drag(e, 'x', '--db-right', 320, 720, -1, onResizeRef.current, [
+        rightWrapRef.current,
+        rightInnerRef.current,
+      ]);
+    },
+    [onResizeRef],
+  );
+
+  const handleEditorSplitterDown = useCallback(
+    (e: PointerEvent, editorEl: HTMLDivElement | null) => {
+      drag(
+        e,
+        'y',
+        '--db-editor',
+        85,
+        window.innerHeight * 0.65,
+        1,
+        onResizeRef.current,
+        editorEl ? [editorEl] : undefined,
+      );
+    },
+    [onResizeRef],
+  );
+
+  const handleCloseAI = useCallback(() => setAI(false), [setAI]);
+  const handleToggleFiles = useCallback(() => setFilesOpen((v) => !v), [setFilesOpen]);
+  const handleCloseFiles = useCallback(() => setFilesOpen(false), [setFilesOpen]);
+  const handleStartNew = useCallback(() => void startNewConversation(), [startNewConversation]);
+  const handleResume = useCallback((id: string) => void openAssistant(id), [openAssistant]);
+  const handleOpenContext = useCallback(() => show('context'), []);
+  const handleReviewSuggestion = useCallback((sql: string) => {
+    suggest(sql);
+    show('diff');
+  }, []);
 
   type QuickItem =
     | { id: string; kind: string; title: string; sub: string; action: 'object'; obj: DbObject }
@@ -1076,6 +1289,7 @@ export function Workbench({
     | { id: string; kind: string; title: string; sub: string; action: 'conn'; connId: string };
 
   const qsItems = useMemo(() => {
+    if (modal !== 'quicksearch') return [] as QuickItem[];
     const items: QuickItem[] = [];
     for (const o of objects) {
       items.push({
@@ -1115,7 +1329,7 @@ export function Workbench({
     // oxlint-disable-next-line unicorn/no-array-sort
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, 30).map((x) => x.item);
-  }, [objects, saved, sources, source.id, qsQuery]);
+  }, [modal, objects, saved, sources, source.id, qsQuery]);
 
   function runQuickItem(it: QuickItem) {
     if (it.action === 'object') {
@@ -1129,19 +1343,34 @@ export function Workbench({
     }
   }
 
-  const pinnedObjects = useMemo(
-    () => pins.map((k) => objects.find((o) => objectKey(o) === k)).filter((o): o is DbObject => !!o),
-    [pins, objects],
+  const sqlSyncRef = useRef<number | null>(null);
+  const handleSqlChange = useCallback(
+    (value: string) => {
+      if (sqlSyncRef.current !== null) window.clearTimeout(sqlSyncRef.current);
+      sqlSyncRef.current = window.setTimeout(() => {
+        sqlSyncRef.current = null;
+        setTabs((ts) => ts.map((t) => (t.id === activeId ? { ...t, sql: value } : t)));
+      }, 160);
+    },
+    [activeId],
+  );
+  useEffect(
+    () => () => {
+      if (sqlSyncRef.current !== null) window.clearTimeout(sqlSyncRef.current);
+    },
+    [activeId],
   );
 
   const filteredHistory = useMemo(() => {
+    if (modal !== 'history') return history;
     const q = historySearch.trim().toLowerCase();
     return q
       ? history.filter((h) => h.sql.toLowerCase().includes(q) || h.name.toLowerCase().includes(q))
       : history;
-  }, [history, historySearch]);
+  }, [modal, history, historySearch]);
 
   const latest = tab.out?.results[0];
+  const editorKey = `${source.id}:${source.database || ''}:${tab.id}`;
 
   return (
     <>
@@ -1149,357 +1378,44 @@ export function Workbench({
         className="db-main"
         onKeyDown={(e) => {
           if ((e.target as HTMLElement).closest('.db-editor')) {
-            if (e.key === 'F5' || (e.ctrlKey && e.shiftKey && e.key === 'Enter')) {
+            if (e.key === 'F5' || (e.ctrlKey && e.key === 'Enter')) {
               e.preventDefault();
-              if (!busy) runEditor(false, 'all');
-            } else if (e.ctrlKey && e.key === 'Enter') {
-              e.preventDefault();
-              if (!busy) runEditor(false, 'smart');
+              if (!busy) runEditor(false);
             }
           }
         }}
       >
-        {left && !focus && (
-          <aside className="db-explorer">
-            <div className="db-bar">
-              <strong>Explorer</strong>
-              <span className="grow" />
-              <Action
-                icon={RefreshCw}
-                title="Refresh schema"
-                disabled={loading}
-                click={() => {
-                  load(true);
-                  void refresh();
-                }}
-              />
-              <Action
-                icon={Plus}
-                title="Table designer"
-                click={() => {
-                  setAlterTarget(undefined);
-                  show('builder');
-                }}
-              />
-            </div>
-            <label className="db-search">
-              <Search size={13} />
-              <input value={search} placeholder="Filter objects or columns..." onChange={(e) => filter(e.target.value)} />
-            </label>
-            <div className="db-scroll db-tree">
-              {loading && <p className="db-muted p-2">Loading schema...</p>}
-              {pinnedObjects.length > 0 && !search && (
-                <div className="db-pin-group">
-                  <div className="db-pin-heading">
-                    <Pin size={11} /> Pinned
-                  </div>
-                  {pinnedObjects.map((o) => {
-                    const key = objectKey(o);
-                    const selId = `${o.type}:${key}`;
-                    return (
-                      <div
-                        key={'pin:' + selId}
-                        className={'db-leaf ' + (selectedObjKey === selId ? 'db-active' : '')}
-                        onContextMenu={(e) => openExplorerMenu(e, o)}
-                      >
-                        <Action
-                          icon={Table2}
-                          title={`${key} (right-click for actions)`}
-                          click={() => setSelectedObjKey(selId)}
-                        >
-                          <span className="truncate">{key}</span>
-                        </Action>
-                        <button
-                          type="button"
-                          className="db-pin-btn db-pinned"
-                          title="Unpin"
-                          onClick={() => togglePin(key)}
-                        >
-                          <Pin size={10} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {groups.map(([kind, name, Icon]) => {
-                const q = search.trim().toLowerCase();
-                const list = objects.filter(
-                  (o) =>
-                    o.type === kind &&
-                    (!q ||
-                      objectKey(o).toLowerCase().includes(q) ||
-                      o.cols.some((c) => c.name.toLowerCase().includes(q))),
-                );
-                const open = !!q || expanded.includes(kind);
-                return (
-                  <div key={kind}>
-                    <Action label={name} icon={open ? ChevronDown : ChevronRight} click={() => flip(kind)}>
-                      <small>{list.length}</small>
-                    </Action>
-                    {open &&
-                      list.map((o) => {
-                        const key = objectKey(o);
-                        const selId = `${kind}:${key}`;
-                        const isPinned = pins.includes(key);
-                        const lookupKey = key.toLowerCase();
-                        const bareKey = o.name.toLowerCase();
-                        const tblIndexes =
-                          o.type === 'table'
-                            ? indexesByTable.get(lookupKey) || indexesByTable.get(bareKey) || []
-                            : [];
-                        const tblTriggers =
-                          o.type === 'table' || o.type === 'view'
-                            ? triggersByTable.get(lookupKey) || triggersByTable.get(bareKey) || []
-                            : [];
-                        const routineParams =
-                          (o.type === 'procedure' || o.type === 'function') && o.params
-                            ? o.params
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter(Boolean)
-                            : [];
-                        const canExpand =
-                          o.type === 'table' ||
-                          (o.type === 'view' && (o.cols.length > 0 || tblTriggers.length > 0)) ||
-                          routineParams.length > 0;
-                        const colMatch = !!q && o.cols.some((c) => c.name.toLowerCase().includes(q));
-                        const nodeExpanded = expanded.includes(selId) || colMatch;
-                        const fkCols = new Set(o.links.map((l) => l.from.toLowerCase()));
-                        const pkList = o.cols.filter((c) => c.pk);
-                        const keyCount = pkList.length + o.links.length;
-                        const colsFolderId = `${selId}::columns`;
-                        const keysFolderId = `${selId}::keys`;
-                        const idxFolderId = `${selId}::indexes`;
-                        const trgFolderId = `${selId}::triggers`;
-                        const paramsFolderId = `${selId}::params`;
-                        const showCols = expanded.includes(colsFolderId) || colMatch;
-                        const showKeys = expanded.includes(keysFolderId);
-                        const showIdx = expanded.includes(idxFolderId);
-                        const showTrg = expanded.includes(trgFolderId);
-                        const showParams = expanded.includes(paramsFolderId);
-
-                        return (
-                          <div key={selId}>
-                            <div
-                              className={'db-leaf ' + (selectedObjKey === selId ? 'db-active' : '')}
-                              onContextMenu={(e) => openExplorerMenu(e, o)}
-                            >
-                              <Action
-                                icon={nodeExpanded ? ChevronDown : ChevronRight}
-                                disabled={!canExpand}
-                                title={canExpand ? 'Expand ' + key : key}
-                                click={() => flip(selId)}
-                              />
-                              <Action
-                                icon={Icon}
-                                title={(o.params ? `${key}(${o.params})` : key) + ' (right-click for actions)'}
-                                click={() => setSelectedObjKey(selId)}
-                                onDoubleClick={() => {
-                                  if (canExpand) flip(selId);
-                                }}
-                              >
-                                <span className="truncate">{key}</span>
-                              </Action>
-                              <button
-                                type="button"
-                                className={'db-pin-btn' + (isPinned ? ' db-pinned' : '')}
-                                title={isPinned ? 'Unpin' : 'Pin to top'}
-                                onClick={() => togglePin(key)}
-                              >
-                                <Pin size={10} />
-                              </button>
-                            </div>
-                            {nodeExpanded && (o.type === 'table' || o.type === 'view') && (
-                              <div className="db-subfolders">
-                                <button
-                                  type="button"
-                                  className="db-subfolder"
-                                  onClick={() => flip(colsFolderId)}
-                                >
-                                  {showCols ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                  <Folder size={12} className="db-folder-icon" />
-                                  <span>Columns</span>
-                                  <small>{o.cols.length}</small>
-                                </button>
-                                {showCols &&
-                                  o.cols.map((c) => {
-                                    const isFk = fkCols.has(c.name.toLowerCase());
-                                    return (
-                                      <div
-                                        key={c.name}
-                                        className="db-col db-col-nested"
-                                        title={`${c.name} ${c.type}${c.pk ? ' (PK)' : ''}${isFk ? ' (FK)' : ''}${c.nullable === false ? ' NOT NULL' : ''}`}
-                                      >
-                                        {c.pk ? (
-                                          <KeyRound size={11} className="db-icon-pk" />
-                                        ) : isFk ? (
-                                          <Link2 size={11} className="db-icon-fk" />
-                                        ) : (
-                                          <Type size={11} />
-                                        )}
-                                        <span className="truncate">{c.name}</span>
-                                        <small>{c.type}</small>
-                                      </div>
-                                    );
-                                  })}
-
-                                {o.type === 'table' && (source.kind !== 'odbc' || keyCount > 0) && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="db-subfolder"
-                                      onClick={() => flip(keysFolderId)}
-                                    >
-                                      {showKeys ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                      <Folder size={12} className="db-folder-icon" />
-                                      <span>Keys</span>
-                                      <small>{keyCount}</small>
-                                    </button>
-                                    {showKeys && (
-                                      <>
-                                        {pkList.map((c) => (
-                                          <div key={'pk:' + c.name} className="db-col db-col-nested">
-                                            <KeyRound size={11} className="db-icon-pk" />
-                                            <span className="truncate">{c.name}</span>
-                                            <small>PK</small>
-                                          </div>
-                                        ))}
-                                        {o.links.map((l) => (
-                                          <div
-                                            key={`fk:${l.from}:${l.table}:${l.to || ''}`}
-                                            className="db-col db-col-nested"
-                                            title={`${l.from} -> ${l.table}${l.to ? '.' + l.to : ''}`}
-                                          >
-                                            <Link2 size={11} className="db-icon-fk" />
-                                            <span className="truncate">{l.from}</span>
-                                            <small>{`-> ${l.table}`}</small>
-                                          </div>
-                                        ))}
-                                        {keyCount === 0 && (
-                                          <div className="db-col db-col-nested db-muted">No keys</div>
-                                        )}
-                                      </>
-                                    )}
-                                  </>
-                                )}
-
-                                {o.type === 'table' && source.kind !== 'odbc' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="db-subfolder"
-                                      onClick={() => flip(idxFolderId)}
-                                    >
-                                      {showIdx ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                      <Folder size={12} className="db-folder-icon" />
-                                      <span>Indexes</span>
-                                      <small>{tblIndexes.length}</small>
-                                    </button>
-                                    {showIdx &&
-                                      (tblIndexes.length ? (
-                                        tblIndexes.map((idx) => (
-                                          <div
-                                            key={'idx:' + objectKey(idx)}
-                                            className="db-col db-col-nested db-col-clickable"
-                                            title={`${idx.name} (right-click for actions)`}
-                                            onContextMenu={(e) => openExplorerMenu(e, idx)}
-                                          >
-                                            <KeyRound size={11} />
-                                            <span className="truncate">{idx.name}</span>
-                                            <small>IDX</small>
-                                          </div>
-                                        ))
-                                      ) : (
-                                        <div className="db-col db-col-nested db-muted">No indexes</div>
-                                      ))}
-                                  </>
-                                )}
-
-                                {(o.type === 'table' && source.kind !== 'odbc') || tblTriggers.length > 0 ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="db-subfolder"
-                                      onClick={() => flip(trgFolderId)}
-                                    >
-                                      {showTrg ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                      <Folder size={12} className="db-folder-icon" />
-                                      <span>Triggers</span>
-                                      <small>{tblTriggers.length}</small>
-                                    </button>
-                                    {showTrg &&
-                                      (tblTriggers.length ? (
-                                        tblTriggers.map((trg) => (
-                                          <div
-                                            key={'trg:' + objectKey(trg)}
-                                            className="db-col db-col-nested db-col-clickable"
-                                            title={`${trg.name} (right-click for actions)`}
-                                            onContextMenu={(e) => openExplorerMenu(e, trg)}
-                                          >
-                                            <Zap size={11} />
-                                            <span className="truncate">{trg.name}</span>
-                                            <small>TRG</small>
-                                          </div>
-                                        ))
-                                      ) : (
-                                        <div className="db-col db-col-nested db-muted">No triggers</div>
-                                      ))}
-                                  </>
-                                ) : null}
-                              </div>
-                            )}
-                            {nodeExpanded && routineParams.length > 0 && (
-                              <div className="db-subfolders">
-                                <button
-                                  type="button"
-                                  className="db-subfolder"
-                                  onClick={() => flip(paramsFolderId)}
-                                >
-                                  {showParams ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                                  <Folder size={12} className="db-folder-icon" />
-                                  <span>Parameters</span>
-                                  <small>{routineParams.length}</small>
-                                </button>
-                                {showParams &&
-                                  routineParams.map((p) => (
-                                    <div key={p} className="db-col db-col-nested">
-                                      <Type size={11} />
-                                      <span className="truncate">{p}</span>
-                                    </div>
-                                  ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="db-library">
-              <Action label="Saved queries" icon={Star} click={() => show('saved')}>
-                <small>{saved.length}</small>
-              </Action>
-              <Action
-                label="Query history"
-                icon={History}
-                click={() => {
-                  show('history');
-                  void historyList(source.id, '', 150).then((items) => {
-                    if (items.length) setHistory(items);
-                  });
-                }}
-              >
-                <small>{history.length}</small>
-              </Action>
-              <Action label="Dashboard" icon={LayoutDashboard} click={() => show('dashboard')}>
-                <small>{dashCards.length}</small>
-              </Action>
-            </div>
-            <div className="db-split" onPointerDown={(e) => drag(e, 'x', '--db-left', 185, 420, 1, onResize)} />
-          </aside>
-        )}
+        <CollapsibleWidth
+          open={left && !focus}
+          width={leftWidth}
+          wrapRef={leftWrapRef}
+          innerRef={leftInnerRef}
+          className="db-sidewrap"
+          innerClassName="db-sidewrap-inner"
+          fade
+        >
+          <ExplorerSidebar
+            source={source}
+            objects={objects}
+            pins={pins}
+            loading={loading}
+            savedCount={saved.length}
+            historyCount={history.length}
+            dashCount={dashCards.length}
+            onRefresh={handleExplorerRefresh}
+            onOpenBuilder={handleExplorerOpenBuilder}
+            onOpenObject={openObject}
+            onInspectObject={handleExplorerInspect}
+            onRunScriptAction={runScriptAction}
+            onOpenNewTemplate={openNewTemplate}
+            onTogglePin={togglePin}
+            onCopyName={handleExplorerCopyName}
+            onOpenSaved={handleOpenSaved}
+            onOpenHistory={handleOpenHistory}
+            onOpenDashboard={handleOpenDashboard}
+            onSplitterPointerDown={handleLeftSplitterDown}
+          />
+        </CollapsibleWidth>
 
         <section className="db-center">
           <div className="db-tabs">
@@ -1546,18 +1462,9 @@ export function Workbench({
                   icon={busy ? Square : Play}
                   primary
                   label={busy ? 'Stop' : tab.table ? 'Load rows' : 'Run'}
-                  title={busy ? 'Stop query' : 'Run selection or tab (Ctrl+Enter)'}
-                  click={() => (busy ? stop() : runEditor(false, 'smart'))}
+                  title={busy ? 'Stop query' : 'Run selection or entire script (F5 / Ctrl+Enter)'}
+                  click={() => (busy ? stop() : runEditor(false))}
                 />
-                {!tab.table && stmtCount > 1 && (
-                  <Action
-                    icon={PlaySquare}
-                    label={`Run all (${stmtCount})`}
-                    title="Run all statements in tab (F5 / Ctrl+Shift+Enter)"
-                    disabled={!!busy}
-                    click={() => runEditor(false, 'all')}
-                  />
-                )}
                 {tab.table ? (
                   <>
                     <Action icon={Code2} label="Open SQL" click={() => add({ sql: tab.sql })} />
@@ -1586,18 +1493,19 @@ export function Workbench({
                       icon={ListFilter}
                       label="Format"
                       click={() => {
+                        const liveSql = selectedSql();
                         void import('sql-formatter')
                           .then(({ format }) =>
                             patch({
-                              prior: tab.sql,
-                              sql: format(tab.sql, { language: languages[source.kind], keywordCase: 'upper' }),
+                              prior: liveSql,
+                              sql: format(liveSql, { language: languages[source.kind], keywordCase: 'upper' }),
                             }),
                           )
                           .catch((e) => note(errorText(e)));
                       }}
                     />
                     {source.kind !== 'sqlserver' && source.kind !== 'odbc' && (
-                      <Action icon={Waypoints} label="Explain" disabled={!!busy} click={() => runEditor(true, 'smart')} />
+                      <Action icon={Waypoints} label="Explain" disabled={!!busy} click={() => runEditor(true)} />
                     )}
                     <Action
                       icon={Sparkles}
@@ -1662,50 +1570,18 @@ export function Workbench({
               </div>
 
               {!tab.table && (
-                <div className="db-editor">
-                  <div className="db-editor-split">
-                    <div className="db-editor-code">
-                      <CodeMirror
-                        key={`${source.id}:${source.database || ''}:${tab.id}`}
-                        height="100%"
-                        theme="none"
-                        value={tab.sql}
-                        extensions={extensions}
-                        onCreateEditor={(v) => (editor.current = v)}
-                        onChange={(value) => patch({ sql: value })}
-                        basicSetup={{ foldGutter: false, highlightActiveLineGutter: false }}
-                      />
-                    </div>
-                    {activeAiEdit && (
-                      <div className="db-diff-pane">
-                        <div className="db-diff-bar">
-                          <TriangleAlert size={12} />
-                          <strong className="grow">AI edit</strong>
-                          <Action
-                            icon={Check}
-                            label="Accept"
-                            primary
-                            title="Accept AI changes"
-                            click={() => acceptAiEdit(tab.id)}
-                          />
-                          <Action
-                            icon={RotateCcw}
-                            label="Undo"
-                            title="Undo AI changes and restore previous SQL"
-                            click={() => undoAiEdit(tab.id)}
-                          />
-                        </div>
-                        <div className="db-diff-body">
-                          <SimpleDiff before={activeAiEdit.before} after={activeAiEdit.after} fill />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div
-                    className="db-split db-horizontal"
-                    onPointerDown={(e) => drag(e, 'y', '--db-editor', 85, innerHeight * 0.65, 1, onResize)}
-                  />
-                </div>
+                <SqlEditorPane
+                  editorKey={editorKey}
+                  value={tab.sql}
+                  extensions={extensions}
+                  editorRef={editor}
+                  activeAiEdit={activeAiEdit}
+                  tabId={tab.id}
+                  onChange={handleSqlChange}
+                  onAcceptAiEdit={acceptAiEdit}
+                  onUndoAiEdit={undoAiEdit}
+                  onSplitterPointerDown={handleEditorSplitterDown}
+                />
               )}
 
               {tab.error ? (
@@ -1723,6 +1599,8 @@ export function Workbench({
                   object={activeObject}
                   editableObject={inferredObject}
                   page={tab.page || 0}
+                  pageSize={pageSize}
+                  onPageSizeChange={handlePageSizeChange}
                   disabled={!!busy}
                   where={tab.where}
                   sort={tab.sort}
@@ -1730,17 +1608,9 @@ export function Workbench({
                   initialFilterMode={tab.filterMode}
                   openRelated={openRelated}
                   onPinChart={pinChartToDashboard}
-                  exportRows={(g) => {
-                    exportGrid(g);
-                    show('export');
-                  }}
-                  change={(sql, singleRow) => confirmRun({ sql, tab, refresh: true, singleRow })}
-                  browse={(sql, page, where, sort, filters, filterMode) =>
-                    confirmRun({
-                      sql,
-                      tab: { ...tab, sql, page, where, sort, filters, filterMode },
-                    })
-                  }
+                  exportRows={handleGridExport}
+                  change={handleGridChange}
+                  browse={handleGridBrowse}
                 />
               ) : (
                 <div className="db-empty">
@@ -1749,146 +1619,47 @@ export function Workbench({
                     ? 'Running...'
                     : tab.table
                       ? 'Load rows to browse this table.'
-                      : 'Run a query to see results (Ctrl+Enter runs current statement, F5 runs all).'}
+                      : 'Run a query to see results (F5 or Ctrl+Enter runs selection or full script).'}
                 </div>
               )}
             </>
           )}
         </section>
 
-        {ai && !focus && chat && (
-          <aside className="db-ai">
-            <div className="db-split" onPointerDown={(e) => drag(e, 'x', '--db-right', 320, 720, -1, onResize)} />
-            <div className="db-bar">
-              <Sparkles size={14} />
-              <strong>AI assistant</strong>
-              <span className="grow" />
-              <Action icon={PanelRightClose} title="Close assistant" click={() => setAI(false)} />
-            </div>
-            <div className="db-ai-body">
-              <div className="db-threadbar">
-                <ThreadPicker
-                  threads={aiThreads}
-                  activeId={chatReady ? threadId : null}
-                  projects={chat.projects ?? []}
-                  placeholder={aiThreads.length ? 'Select conversation...' : 'No conversation yet'}
-                  onPick={(id) => selectThread(id)}
-                  onRename={(id, t) => chat.renameThread?.(id, t)}
-                  onDelete={(t) => setConfirmDeleteThread(t)}
-                  disabled={opening}
-                />
-                {chatReady && chat.openPreviewFile && chat.addFileToChat && (
-                  <button
-                    type="button"
-                    className={'db-iconbtn' + (filesOpen ? ' chosen' : '')}
-                    title={filesOpen ? 'Hide workspace files' : 'Show workspace files'}
-                    aria-label={filesOpen ? 'Hide workspace files' : 'Show workspace files'}
-                    aria-pressed={filesOpen || undefined}
-                    onClick={() => setFilesOpen((v) => !v)}
-                  >
-                    <FolderTree size={14} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="db-iconbtn"
-                  title="New conversation"
-                  aria-label="New conversation"
-                  disabled={opening}
-                  onClick={() => void startNewConversation()}
-                >
-                  <MessageSquarePlus size={14} />
-                </button>
-                {chat.refreshThreads && (
-                  <button
-                    type="button"
-                    className="db-iconbtn"
-                    title="Reload conversations"
-                    aria-label="Reload conversations"
-                    onClick={() => chat.refreshThreads?.()}
-                  >
-                    <RefreshCw size={14} />
-                  </button>
-                )}
-                {chatReady && chat.openFullChat && (
-                  <button
-                    type="button"
-                    className="db-iconbtn"
-                    title="Open in full chat"
-                    aria-label="Open in full chat"
-                    onClick={() => chat.openFullChat?.(threadId)}
-                  >
-                    <ExternalLink size={14} />
-                  </button>
-                )}
-              </div>
-              {chatReady ? (
-                <>
-                  <div className="db-bar">
-                    <Action label={'Context (' + context.length + ')'} click={() => show('context')} />
-                    <Action label="Explain" click={() => promptAI('Explain this SQL')} />
-                    <Action label="Optimize" click={() => promptAI('Optimize the query')} />
-                    <Action label="Generate" click={() => promptAI('Generate a query')} />
-                    {chat.suggestion && (
-                      <Action
-                        label="Review SQL"
-                        primary
-                        click={() => {
-                          suggest(chat.suggestion);
-                          show('diff');
-                        }}
-                      />
-                    )}
-                  </div>
-                  <div className="flex flex-col min-h-0 flex-1 min-w-0">{chat.render()}</div>
-                </>
-              ) : (
-                <div className="db-empty">
-                  <p>
-                    Pick an existing conversation above or start a new one for {source.name}. Database Studio tools
-                    attach automatically while this workspace is open.
-                  </p>
-                  <div className="db-row">
-                    {savedThread ? (
-                      <>
-                        <Action
-                          primary
-                          label={'Resume "' + (savedThread.title || 'conversation') + '"'}
-                          disabled={opening}
-                          click={() => void openAssistant(savedThread.id)}
-                        />
-                        <Action
-                          label="New conversation"
-                          disabled={opening}
-                          click={() => void startNewConversation()}
-                        />
-                      </>
-                    ) : (
-                      <Action
-                        primary
-                        label="New conversation"
-                        disabled={opening}
-                        click={() => void startNewConversation()}
-                      />
-                    )}
-                  </div>
-                </div>
-              )}
-              {filesOpen && chatReady && chat.openPreviewFile && chat.addFileToChat && (
-                <div className="db-ai-files">
-                  <ExplorerPanel
-                    threadId={threadId}
-                    workspaceKey={activeChatThread?.workspaceKey || threadId}
-                    onOpenFile={(path) => chat.openPreviewFile?.(path, threadId)}
-                    onAddToChat={(path) => chat.addFileToChat?.(path)}
-                    agentActive={false}
-                    notConnected={false}
-                    onClose={() => setFilesOpen(false)}
-                  />
-                </div>
-              )}
-            </div>
-          </aside>
+        {chat && (
+          <CollapsibleWidth
+            open={ai && !focus}
+            width={rightWidth}
+            wrapRef={rightWrapRef}
+            innerRef={rightInnerRef}
+            className="db-sidewrap"
+            innerClassName="db-sidewrap-inner"
+            fade
+          >
+            <AiAssistantSidebar
+              chat={chat}
+              sourceName={source.name}
+              threadId={threadId}
+              chatReady={chatReady}
+              opening={opening}
+              contextCount={context.length}
+              filesOpen={filesOpen}
+              aiThreads={aiThreads}
+              savedThread={savedThread}
+              activeChatThread={activeChatThread}
+              onClose={handleCloseAI}
+              onSelectThread={selectThread}
+              onRequestDeleteThread={setConfirmDeleteThread}
+              onToggleFiles={handleToggleFiles}
+              onCloseFiles={handleCloseFiles}
+              onStartNew={handleStartNew}
+              onResume={handleResume}
+              onOpenContext={handleOpenContext}
+              onPromptAI={promptAI}
+              onReviewSuggestion={handleReviewSuggestion}
+              onSplitterPointerDown={handleRightSplitterDown}
+            />
+          </CollapsibleWidth>
         )}
       </div>
 
@@ -1898,76 +1669,8 @@ export function Workbench({
         {txId && <span className="db-tx-badge">MANUAL TX ACTIVE</span>}
         <span className="grow" />
         {busy && <Activity size={12} />} {busy ? 'Running' : objects.length + ' objects'} ·{' '}
-        {isFile(source) ? '15 s' : '30 s'} · 1,000 grid / 500k stream export · Ctrl+P search
+        {isFile(source) ? '15 s' : '60 s'} · {pageSize.toLocaleString()} grid / 500k stream export · Ctrl+P search
       </div>
-
-      {paramPrompt && (
-        <Dialog title="Bind SQL parameters" close={() => setParamPrompt(null)}>
-          <p className="db-muted">Provide typed values for the placeholders detected in your statement.</p>
-          {paramPrompt.tokens.map((t) => {
-            const val = paramPrompt.values[t.key] || { value: '', type: 'string' };
-            return (
-              <div key={t.key} className="db-row">
-                <Field
-                  label={t.label}
-                  value={val.value}
-                  placeholder={val.type === 'null' ? 'NULL' : 'Enter value...'}
-                  set={(v) =>
-                    setParamPrompt({
-                      ...paramPrompt,
-                      values: { ...paramPrompt.values, [t.key]: { ...val, value: v } },
-                    })
-                  }
-                />
-                <Choice
-                  value={val.type}
-                  options={['string', 'number', 'boolean', 'null']}
-                  set={(type) =>
-                    setParamPrompt({
-                      ...paramPrompt,
-                      values: {
-                        ...paramPrompt.values,
-                        [t.key]: { ...val, type: type as ParamValue['type'] },
-                      },
-                    })
-                  }
-                />
-              </div>
-            );
-          })}
-          <div className="db-row">
-            <Action label="Cancel" click={() => setParamPrompt(null)} />
-            <span className="grow" />
-            <Action primary icon={Play} label="Run with parameters" click={submitParameters} />
-          </div>
-        </Dialog>
-      )}
-
-      {review && (
-        <Dialog title={'Review SQL on ' + source.name} close={() => setReview(undefined)}>
-          <p>
-            {txId
-              ? 'This batch executes inside your active manual transaction. Click Commit or Rollback when ready.'
-              : isFile(source)
-                ? 'This batch runs in one transaction. Successful changes are committed to the selected file.'
-                : 'This batch uses your database account permissions. Changes can commit immediately.'}
-          </p>
-          <p className="db-muted">
-            {source.engine} · {source.path || source.dsn || [source.host, source.database].join(' / ')}
-          </p>
-          <pre>{review.sql}</pre>
-          <div className="db-row">
-            <Action label="Cancel" click={() => setReview(undefined)} />
-            <span className="grow" />
-            <Action
-              primary
-              disabled={!!busy}
-              label="Run reviewed SQL"
-              click={() => void execute(review, !!source.writable)}
-            />
-          </div>
-        </Dialog>
-      )}
 
       {modal && (
         <Dialog
@@ -2118,8 +1821,9 @@ export function Workbench({
                   primary
                   disabled={!title.trim()}
                   click={() => {
-                    save([...saved, { id: uuid(), name: title, sql: tab.sql }]);
-                    patch({ name: title });
+                    const liveSql = selectedSql();
+                    save([...saved, { id: uuid(), name: title, sql: liveSql }]);
+                    patch({ name: title, sql: liveSql });
                     show('');
                   }}
                 />
@@ -2294,229 +1998,6 @@ export function Workbench({
           )}
         </Dialog>
       )}
-      {explorerCtx && (
-        <div
-          ref={explorerCtxRef}
-          className="db-ctx-menu"
-          style={{ left: explorerCtx.x, top: explorerCtx.y }}
-          role="menu"
-        >
-          {explorerCtx.obj.type === 'table' && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setExplorerCtx(null);
-                  setAlterTarget(undefined);
-                  show('builder');
-                }}
-              >
-                <Plus size={12} /> New Table...
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const o = explorerCtx.obj;
-                  setExplorerCtx(null);
-                  if (source.kind !== 'local') {
-                    setAlterTarget(o);
-                    show('builder');
-                  } else {
-                    setInspectObj(o);
-                    show('definition');
-                  }
-                }}
-              >
-                <Pencil size={12} /> Design
-              </button>
-              <button
-                type="button"
-                onClick={() => runScriptAction(explorerCtx.obj, 'select_top', true)}
-              >
-                <Play size={12} /> Select Top 1000 Rows
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const o = explorerCtx.obj;
-                  setExplorerCtx(null);
-                  openObject(o);
-                }}
-              >
-                <Table2 size={12} /> Edit Top 200 Rows
-              </button>
-              <div className="db-ctx-sep" />
-            </>
-          )}
-          {explorerCtx.obj.type === 'view' && (
-            <>
-              <button
-                type="button"
-                onClick={() => runScriptAction(explorerCtx.obj, 'select_top', true)}
-              >
-                <Play size={12} /> Select Top 1000 Rows
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const o = explorerCtx.obj;
-                  setExplorerCtx(null);
-                  openObject(o);
-                }}
-              >
-                <Eye size={12} /> Browse View Rows
-              </button>
-              <div className="db-ctx-sep" />
-            </>
-          )}
-          {(explorerCtx.obj.type === 'procedure' || explorerCtx.obj.type === 'function') && (
-            <>
-              <button
-                type="button"
-                onClick={() => runScriptAction(explorerCtx.obj, 'execute', false)}
-              >
-                <Play size={12} />{' '}
-                {explorerCtx.obj.type === 'procedure' ? 'Execute Stored Procedure...' : 'Call Function...'}
-              </button>
-              <button
-                type="button"
-                onClick={() => runScriptAction(explorerCtx.obj, 'alter', false)}
-              >
-                <Pencil size={12} /> Modify (ALTER)
-              </button>
-              <div className="db-ctx-sep" />
-            </>
-          )}
-
-          <div
-            className="db-ctx-subwrap"
-            onMouseEnter={() => setExplorerCtx((c) => (c ? { ...c, subOpen: true } : null))}
-            onMouseLeave={() => setExplorerCtx((c) => (c ? { ...c, subOpen: false } : null))}
-          >
-            <button
-              type="button"
-              onClick={() => setExplorerCtx((c) => (c ? { ...c, subOpen: !c.subOpen } : null))}
-            >
-              <Code2 size={12} />
-              <span className="grow">
-                Script{' '}
-                {explorerCtx.obj.type === 'table'
-                  ? 'Table'
-                  : explorerCtx.obj.type === 'view'
-                    ? 'View'
-                    : explorerCtx.obj.type === 'procedure'
-                      ? 'Procedure'
-                      : explorerCtx.obj.type === 'function'
-                        ? 'Function'
-                        : explorerCtx.obj.type === 'index'
-                          ? 'Index'
-                          : 'Trigger'}{' '}
-                as
-              </span>
-              <ChevronRight size={12} />
-            </button>
-            {explorerCtx.subOpen && (
-              <div
-                className={
-                  'db-ctx-submenu' + (explorerCtx.x + 420 > window.innerWidth ? ' db-ctx-submenu-left' : '')
-                }
-              >
-                <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'create')}>
-                  CREATE To New Query Tab
-                </button>
-                {(explorerCtx.obj.type === 'table' ||
-                  explorerCtx.obj.type === 'view' ||
-                  explorerCtx.obj.type === 'procedure' ||
-                  explorerCtx.obj.type === 'function') && (
-                  <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'alter')}>
-                    ALTER To New Query Tab
-                  </button>
-                )}
-                <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'drop')}>
-                  DROP To New Query Tab
-                </button>
-                <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'drop_create')}>
-                  DROP And CREATE To
-                </button>
-                {(explorerCtx.obj.type === 'table' || explorerCtx.obj.type === 'view') && (
-                  <>
-                    <div className="db-ctx-sep" />
-                    <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'select')}>
-                      SELECT To New Query Tab
-                    </button>
-                  </>
-                )}
-                {explorerCtx.obj.type === 'table' && (
-                  <>
-                    <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'insert')}>
-                      INSERT To New Query Tab
-                    </button>
-                    <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'update')}>
-                      UPDATE To New Query Tab
-                    </button>
-                    <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'delete')}>
-                      DELETE To New Query Tab
-                    </button>
-                  </>
-                )}
-                {(explorerCtx.obj.type === 'procedure' || explorerCtx.obj.type === 'function') && (
-                  <>
-                    <div className="db-ctx-sep" />
-                    <button type="button" onClick={() => runScriptAction(explorerCtx.obj, 'execute')}>
-                      EXECUTE To New Query Tab
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="db-ctx-sep" />
-          <button
-            type="button"
-            onClick={() => {
-              const o = explorerCtx.obj;
-              setExplorerCtx(null);
-              setInspectObj(o);
-              show('definition');
-            }}
-          >
-            <ListTree size={12} /> Properties / Definition
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const key = objectKey(explorerCtx.obj);
-              setExplorerCtx(null);
-              togglePin(key);
-            }}
-          >
-            <Pin size={12} /> {pins.includes(objectKey(explorerCtx.obj)) ? 'Unpin' : 'Pin to top'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const qn = objectKey(explorerCtx.obj);
-              setExplorerCtx(null);
-              void navigator.clipboard?.writeText(qn);
-              note(`Copied "${qn}"`);
-            }}
-          >
-            <Copy size={12} /> Copy Name
-          </button>
-          <div className="db-ctx-sep" />
-          <button
-            type="button"
-            onClick={() => {
-              setExplorerCtx(null);
-              load(true);
-              void refresh();
-            }}
-          >
-            <RefreshCw size={12} /> Refresh
-          </button>
-        </div>
-      )}
 
       {confirmDeleteThread && (
         <ConfirmDialog
@@ -2539,4 +2020,4 @@ export function Workbench({
       )}
     </>
   );
-}
+});
