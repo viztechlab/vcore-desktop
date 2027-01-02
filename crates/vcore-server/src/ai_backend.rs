@@ -515,7 +515,7 @@ async fn fetch_provider_by_id(state: &AppState, id: &str) -> Result<ProviderDto,
          COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
          FROM ai_backend_configs b \
          LEFT JOIN ai_provider_groups g ON g.id = b.group_id \
-         LEFT JOIN cowork_users u ON u.id = COALESCE(b.owner_user_id, g.owner_user_id) \
+         LEFT JOIN users u ON u.id = COALESCE(b.owner_user_id, g.owner_user_id) \
          WHERE b.id = ?",
     )
     .bind(id)
@@ -545,7 +545,7 @@ pub(crate) async fn list_providers(
          COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
          FROM ai_backend_configs b \
          LEFT JOIN ai_provider_groups g ON g.id = b.group_id \
-         LEFT JOIN cowork_users u ON u.id = COALESCE(b.owner_user_id, g.owner_user_id) \
+         LEFT JOIN users u ON u.id = COALESCE(b.owner_user_id, g.owner_user_id) \
          ORDER BY b.is_default DESC, b.is_active DESC, b.created_at ASC",
     )
     .fetch_all(state.db.pool())
@@ -1840,7 +1840,7 @@ async fn fetch_group_by_id(state: &AppState, id: &str) -> Result<ProviderGroupDt
     let row = sqlx::query(
         "SELECT g.*, (SELECT COUNT(*) FROM ai_backend_configs b WHERE b.group_id = g.id) AS model_count, \
          COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
-         FROM ai_provider_groups g LEFT JOIN cowork_users u ON u.id = g.owner_user_id WHERE g.id = ?",
+         FROM ai_provider_groups g LEFT JOIN users u ON u.id = g.owner_user_id WHERE g.id = ?",
     )
     .bind(id)
     .fetch_optional(state.db.pool())
@@ -1862,7 +1862,7 @@ pub(crate) async fn list_provider_groups(
     let rows = sqlx::query(
         "SELECT g.*, (SELECT COUNT(*) FROM ai_backend_configs b WHERE b.group_id = g.id) AS model_count, \
          COALESCE(NULLIF(u.display_name, ''), u.username) AS owner_name \
-         FROM ai_provider_groups g LEFT JOIN cowork_users u ON u.id = g.owner_user_id \
+         FROM ai_provider_groups g LEFT JOIN users u ON u.id = g.owner_user_id \
          ORDER BY g.created_at ASC",
     )
     .fetch_all(state.db.pool())

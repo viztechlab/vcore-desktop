@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="design/assets/brand/icon-192.png" alt="VCORE Cowork Desktop" width="84" />
+  <img src="ui/public/assets/brand/icon-192.png" alt="VCORE Cowork Desktop" width="84" />
 </p>
 
 <h1 align="center">VCORE Cowork Desktop</h1>
