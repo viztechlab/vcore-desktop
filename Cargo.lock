@@ -5766,7 +5766,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vcore-agent"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "axum",
@@ -5792,7 +5792,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -5809,7 +5809,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-cowork-desktop"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5839,7 +5839,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-db"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5853,7 +5853,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-git"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "serde",
@@ -5866,7 +5866,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-llm"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5885,7 +5885,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-mcp"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5901,7 +5901,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-office"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5916,7 +5916,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-pilot"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5944,7 +5944,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-remote"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5968,7 +5968,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-server"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6022,7 +6022,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-terminal"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6038,7 +6038,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-tools"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6064,7 +6064,7 @@ dependencies = [
 
 [[package]]
 name = "vcore-workflow"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
