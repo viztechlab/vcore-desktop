@@ -143,7 +143,14 @@ export function runningSubagentCount(tools: ReadonlyArray<ActivityToolCallLike>)
 }
 
 export function hasRunningQuestion(tools: ReadonlyArray<ActivityToolCallLike>): boolean {
-  return tools.some((tc) => tc.name === 'question' && isRunningToolStatus(tc.status));
+  return tools.some((tc) => {
+    if (!isRunningToolStatus(tc.status)) return false;
+    if (tc.name === 'question') return true;
+    if (tc.name === 'vcore_render') {
+      return Boolean(parseToolArgs(tc).waitForResponse);
+    }
+    return false;
+  });
 }
 
 const TOOL_LABELS: Record<string, string> = {

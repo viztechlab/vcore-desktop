@@ -2,7 +2,8 @@
    surfaces, authentic per-console hardware tints, zero neon/purple AI-slop gradients. */
 .vc-media[aria-label="Game library"] {
   width: min(1060px, 100%);
-  height: min(88vh, 780px);
+  height: 100dvh;
+  max-height: 100dvh;
   padding: 0;
   gap: 0;
   background: var(--bg);
@@ -265,7 +266,17 @@
   border-color: var(--text-muted);
 }
 
-/* Flush horizontal console hardware rail */
+/* Flush horizontal console hardware rail.
+   The deck is its own full-width row ABOVE the list/detail split:
+   one row owned by the consoles, then games + preview below it.
+   Cards stretch (flex-grow) to fill the row; past that they overflow
+   at their 80px basis and stay drag-scrollable with edge fades. */
+.al-deck-wrap,
+.al-chips-wrap {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 0;
+}
 .al-deck {
   display: flex;
   align-items: stretch;
@@ -275,7 +286,42 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
   flex-shrink: 0;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.al-deck:active {
+  cursor: grabbing;
+}
+.al-deck::-webkit-scrollbar {
+  display: none;
+}
+/* Edge fades: shown only while consoles hide behind that edge.
+   The gradient fades to the rail's own background (#deck uses bg-subtle). */
+.al-rail-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 44px;
+  pointer-events: none;
+  z-index: 3;
+}
+.al-rail-fade-left {
+  left: 0;
+  background: linear-gradient(to right, var(--bg-subtle), transparent);
+}
+.al-rail-fade-right {
+  right: 0;
+  background: linear-gradient(to left, var(--bg-subtle), transparent);
+}
+.al-chips-wrap .al-rail-fade {
+  width: 28px;
+}
+.al-chips-wrap .al-rail-fade-left {
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+.al-chips-wrap .al-rail-fade-right {
+  background: linear-gradient(to left, var(--bg), transparent);
 }
 .vc-media .al .al-deck-card {
   position: relative;
@@ -284,8 +330,11 @@
   align-items: center;
   gap: 2px;
   height: 62px;
-  width: 80px;
-  flex-shrink: 0;
+  /* Basis 80px, grow to fill the rail: cards stretch edge-to-edge when
+     few systems are populated, but keep their 80px minimum and overflow
+     (drag/fade) once there are more consoles than fit. */
+  flex: 1 0 80px;
+  min-width: 80px;
   padding: 5px 6px 4px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -372,16 +421,25 @@
   color: var(--text);
 }
 
-/* Flush 2-column split (no card-in-card nesting) */
+/* Flush 2-column split below the full-width console row:
+   list pane is a full-height sidebar; .al-main (filter bar + detail
+   column) keeps the remaining width and scrolls internally. */
 .al-split {
   display: grid;
   grid-template-columns: minmax(250px, 0.82fr) minmax(0, 1.18fr);
   flex: 1;
   min-height: 0;
 }
+.al-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .al-list-pane {
   border-right: 1px solid var(--border);
   background: var(--bg);
+  height: 100%;
 }
 .al-list-head {
   display: flex;
@@ -419,8 +477,16 @@
   padding: 5px 8px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  cursor: grab;
+  touch-action: pan-y;
   color: var(--text-muted);
+}
+.al-player-chips:active {
+  cursor: grabbing;
+}
+.al-player-chips::-webkit-scrollbar {
+  display: none;
 }
 .vc-media .al .al-pchip {
   height: 20px;
@@ -452,6 +518,7 @@
   padding: 4px;
   gap: 1px;
   scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 .al-list-empty {
   padding: 18px 12px;
@@ -536,20 +603,31 @@
 .al-row-chev {
   color: var(--text-dim);
 }
-.vc-media .al .al-more {
-  margin: 6px 4px;
+.al-list-end {
+  display: flex;
+  align-items: center;
   justify-content: center;
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-  font: 600 10px/1 var(--font-mono);
-  padding: 7px;
-  border-radius: 5px;
+  min-height: 44px;
+  padding: 8px 4px 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.al-list-end-label {
+  font: 600 9.5px/1 var(--font-mono);
+  letter-spacing: 0.12em;
+}
+.al-list-end-done {
+  font: 600 9.5px/1 var(--font-mono);
+  letter-spacing: 0.12em;
 }
 
 /* Right pane: full-bleed cinema stage + editorial dossier */
 .al-detail {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   background: var(--bg);
 }
 .al-detail-empty {
@@ -953,18 +1031,56 @@
   .al-split {
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
+    min-height: 0;
   }
   .al-list-pane {
-    min-height: 220px;
-    max-height: 280px;
+    flex: 1 1 auto;
+    min-height: 160px;
+    height: auto;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+  .al-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .al-bar-meta {
+    display: none;
+  }
+  .al-search {
+    flex: 1;
+    min-width: 0;
+    width: auto;
   }
   .al-settings {
     grid-template-columns: 1fr;
   }
   .al-shelf {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .vc-media[aria-label="Game library"] {
+    width: 100dvw;
+    height: 100dvh;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .vc-media[aria-label="Game library"] > header {
+    padding: 8px 10px;
+  }
+  .al-bar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .al-deck {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+  .vc-media .al .al-deck-card {
+    flex-basis: 68px;
+    min-width: 68px;
+    height: 56px;
   }
 }

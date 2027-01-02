@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, HelpCircle, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, HelpCircle, Search, X } from 'lucide-react';
 
 export interface QuestionOption {
   label: string;
@@ -7,6 +7,7 @@ export interface QuestionOption {
   badge?: string;
   swatch?: string;
   swatches?: string[];
+  imageUrl?: string;
   disabled?: boolean;
 }
 
@@ -40,14 +41,29 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
   const [customOpen, setCustomOpen] = useState<boolean[]>(() => questions.map(() => false));
   const [submitting, setSubmitting] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [searchQueries, setSearchQueries] = useState<string[]>(() => questions.map(() => ''));
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   if (questions.length === 0) return null;
 
   const safeStep = Math.min(step, questions.length - 1);
   const current = questions[safeStep];
   const isMultiple = current.multiple === true || current.type === 'checkbox';
+  const isCombobox = current.type === 'combobox';
+  const isMenu = current.type === 'menu';
   const allowCustom = current.custom !== false;
   const options = current.options ?? [];
+  const curSearch = searchQueries[safeStep] ?? '';
+  const visibleOptions = isCombobox && curSearch.trim()
+    ? options.filter((opt) => {
+        const needle = curSearch.trim().toLowerCase();
+        return (
+          opt.label.toLowerCase().includes(needle) ||
+          (opt.description ?? '').toLowerCase().includes(needle) ||
+          (opt.badge ?? '').toLowerCase().includes(needle)
+        );
+      })
+    : options;
 
   const curSelected = selected[safeStep] ?? [];
   const curCustom = customTexts[safeStep] ?? '';
@@ -229,42 +245,137 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
           )}
         </div>
 
-        <div className="space-y-1.5">
-          {options.map((opt) => {
+        {isCombobox && options.length > 0 && (
+          <div className="relative">
+            <Search
+              className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: 'var(--fg-muted)' }}
+            />
+            <input
+              type="text"
+              value={curSearch}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSearchQueries((prev) => {
+                  const copy = [...prev];
+                  copy[safeStep] = val;
+                  return copy;
+                });
+              }}
+              placeholder="Search options..."
+              className="w-full pl-8 pr-7 py-1.5 rounded-lg border text-[12px] outline-none"
+              style={{
+                background: 'var(--input-bg)',
+                borderColor: 'var(--input-border)',
+                color: 'var(--fg)',
+              }}
+            />
+            {curSearch && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSearchQueries((prev) => {
+                    const copy = [...prev];
+                    copy[safeStep] = '';
+                    return copy;
+                  })
+                }
+                title="Clear search"
+                className="p-0.5 rounded absolute right-2 top-1/2 -translate-y-1/2 hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--fg-muted)' }}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className={isMenu ? 'rounded-lg border overflow-hidden divide-y' : 'space-y-1.5'} style={isMenu ? { borderColor: 'var(--border)' } : undefined}>
+          {visibleOptions.length === 0 && isCombobox && curSearch.trim() ? (
+            <div className="px-3 py-2 text-[11.5px] italic" style={{ color: 'var(--fg-muted)' }}>
+              No matching options for "{curSearch.trim()}".
+            </div>
+          ) : null}
+          {visibleOptions.map((opt) => {
             const active = curSelected.includes(opt.label);
+            const imgKey = `${safeStep}:${opt.label}:${opt.imageUrl ?? ''}`;
+            const showImg = Boolean(opt.imageUrl) && !failedImages[imgKey];
+            const swatchList =
+              opt.swatches && opt.swatches.length > 0
+                ? Array.from(new Set(opt.swatches)).slice(0, 6)
+                : opt.swatch
+                  ? [opt.swatch]
+                  : [];
             return (
               <button
                 key={opt.label}
                 type="button"
                 disabled={opt.disabled}
                 onClick={() => toggleOption(opt.label)}
-                className="w-full text-left px-3 py-2 rounded-lg border transition-colors flex items-start gap-2.5 disabled:opacity-45"
-                style={{
-                  borderColor: active ? 'var(--brand-border)' : 'var(--border)',
-                  background: active
-                    ? 'var(--brand-soft)'
-                    : 'var(--bg-subtle, transparent)',
-                }}
+                className={
+                  isMenu
+                    ? 'w-full text-left px-3 py-1.5 transition-colors flex items-center gap-2.5 disabled:opacity-45 hover:bg-[var(--bg-hover)]'
+                    : 'w-full text-left px-3 py-2 rounded-lg border transition-colors flex items-start gap-2.5 disabled:opacity-45'
+                }
+                style={
+                  isMenu
+                    ? {
+                        borderColor: 'var(--border)',
+                        background: active ? 'var(--brand-soft)' : 'transparent',
+                      }
+                    : {
+                        borderColor: active ? 'var(--brand-border)' : 'var(--border)',
+                        background: active
+                          ? 'var(--brand-soft)'
+                          : 'var(--bg-subtle, transparent)',
+                      }
+                }
               >
-                <span
-                  className={`mt-0.5 shrink-0 w-3.5 h-3.5 flex items-center justify-center border ${
-                    isMultiple ? 'rounded-[4px]' : 'rounded-full'
-                  }`}
-                  style={{
-                    borderColor: active ? 'var(--brand)' : 'var(--border-strong)',
-                    background: active ? 'var(--brand)' : 'transparent',
-                  }}
-                >
-                  {active && (
-                    isMultiple ? (
-                      <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />
-                    ) : (
-                      <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                    )
-                  )}
-                </span>
+                {!isMenu && (
+                  <span
+                    className={`mt-0.5 shrink-0 w-3.5 h-3.5 flex items-center justify-center border ${
+                      isMultiple ? 'rounded-[4px]' : 'rounded-full'
+                    }`}
+                    style={{
+                      borderColor: active ? 'var(--brand)' : 'var(--border-strong)',
+                      background: active ? 'var(--brand)' : 'transparent',
+                    }}
+                  >
+                    {active && (
+                      isMultiple ? (
+                        <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />
+                      ) : (
+                        <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                      )
+                    )}
+                  </span>
+                )}
+                {showImg && opt.imageUrl && (
+                  <img
+                    src={opt.imageUrl}
+                    alt={opt.label}
+                    onError={() => setFailedImages((prev) => ({ ...prev, [imgKey]: true }))}
+                    className="w-9 h-9 rounded-md object-cover border shrink-0"
+                    style={{ borderColor: 'var(--border)' }}
+                  />
+                )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    {swatchList.length > 0 && (
+                      <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
+                        {swatchList.map((hex) => (
+                          <span
+                            key={hex}
+                            title={hex}
+                            className="w-3 h-3 rounded-full border"
+                            style={{
+                              backgroundColor: hex,
+                              borderColor: 'color-mix(in srgb, var(--fg) 25%, transparent)',
+                            }}
+                          />
+                        ))}
+                      </span>
+                    )}
                     <span className="font-medium text-[12px]" style={{ color: 'var(--fg)' }}>
                       {opt.label}
                     </span>
@@ -283,11 +394,15 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
                     </div>
                   )}
                 </div>
+                {isMenu && active && (
+                  <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--brand-text, var(--brand))' }} />
+                )}
               </button>
             );
           })}
+        </div>
 
-          {allowCustom && (
+        {allowCustom && (
             <div
               className="rounded-lg border px-3 py-2 space-y-1.5"
               style={{
@@ -341,7 +456,6 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ pending, onSubmit, o
               )}
             </div>
           )}
-        </div>
       </div>
 
       {/* Footer */}

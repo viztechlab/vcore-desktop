@@ -93,7 +93,13 @@ pub fn definitions() -> Vec<ToolMetadata> {
                                             "label": { "type": "string", "description": "Display text (1-5 words)." },
                                             "description": { "type": "string", "description": "Explanation of the choice." },
                                             "badge": { "type": "string", "description": "Optional short tag (e.g. Popular, New)." },
-                                            "swatch": { "type": "string", "description": "Optional hex color dot." },
+                                            "swatch": { "type": "string", "description": "Optional hex color dot (e.g. #3b82f6)." },
+                                            "swatches": {
+                                                "type": "array",
+                                                "items": { "type": "string" },
+                                                "description": "Optional palette of hex color swatches."
+                                            },
+                                            "imageUrl": { "type": "string", "description": "Optional thumbnail image URL for the choice." },
                                             "disabled": { "type": "boolean" }
                                         },
                                         "required": ["label", "description"]

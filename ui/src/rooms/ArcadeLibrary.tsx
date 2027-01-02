@@ -1,4 +1,5 @@
 import { useMediaQuery } from '../lib/use-viewport';
+import { RailFade, useDragScrollX } from './use-drag-scroll-x';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { sortedCopy } from '../lib/array-order';
 import {DisplayCache} from '../lib/performance-mode';
@@ -118,6 +119,7 @@ type ScanProgress = {
 };
 
 const catalogCache = new Map<string, Catalog>();
+const PAGE_SIZE = 60;
 
 function fmtScanTime(ts?: number): string {
   if (!ts) return '';
@@ -486,7 +488,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
   const [scanProg, setScanProg] = useState<ScanProgress | null>(null);
   const [error, fail] = useState('');
   const [message, note] = useState('');
-  const [limit, more] = useState(60);
+  const [limit, more] = useState(PAGE_SIZE);
   const [clearArm, setClearArm] = useState(false);
 
   const [heroSrc, setHeroSrc] = useState('');
@@ -502,6 +504,9 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
   const version = useRef(catalogCache.get(cacheKey)?.version ?? '');
   const scanTimerRef = useRef<number | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const listEnd = useRef<HTMLDivElement>(null);
+  const deckScroll = useDragScrollX();
+  const playerScroll = useDragScrollX();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoSrcRef = useRef<string | null>(null);
   const reduceMotionRef = useRef(false);
@@ -691,7 +696,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
   const [prevFilterResetKey, setPrevFilterResetKey] = useState(filterResetKey);
   if (prevFilterResetKey !== filterResetKey) {
     setPrevFilterResetKey(filterResetKey);
-    more(60);
+    more(PAGE_SIZE);
   }
   useEffect(() => {
     list.current?.scrollTo(0, 0);
@@ -822,6 +827,33 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
     }
     return copy;
   }, [queryMatched, players, system, sortBy]);
+
+  // Infinite scroll: the catalog is already fully client-side, so this only
+  // grows the rendered window (60 -> +60) as the list end approaches. The
+  // sentinel sits at the bottom of the scroll box; rootMargin starts the
+  // next batch ~1.5 viewports early so growth never catches the eye.
+  // Appending rows below the viewport can't shift scrollTop, so there's no
+  // jump. The observer is re-created whenever more games become available
+  // (filter/catalog change), and torn down once everything is rendered.
+  const hasMore = limit < visible.length;
+  useEffect(() => {
+    const end = listEnd.current;
+    if (!end || !hasMore) return;
+    const root = list.current;
+    const loadNext = () => more((n) => n + PAGE_SIZE);
+    if (!root || typeof IntersectionObserver !== 'function') {
+      end.addEventListener('click', loadNext);
+      return () => end.removeEventListener('click', loadNext);
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadNext();
+      },
+      { root, rootMargin: '0px 0px 150% 0px', threshold: 0 },
+    );
+    io.observe(end);
+    return () => io.disconnect();
+  }, [hasMore, visible.length]);
 
   const selected = visible.find((g) => g.id === chosen) ?? visible[0];
   const row = selected && systems.get(selected.system);
@@ -1336,219 +1368,113 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
           </div>
         ) : (
           <>
-            {/* Flush full-bleed Console Hardware Rail */}
-            <div className="al-deck">
-              <button
-                type="button"
-                className="al-deck-card"
-                aria-pressed={system === 'favorites'}
-                title="Pinned favorite games"
-                style={
-                  system === 'favorites'
-                    ? { borderColor: '#d9a441', background: tintMix('#d9a441', 12), boxShadow: 'inset 0 -2px #d9a441' }
-                    : undefined
-                }
-                onClick={() => {
-                  filter('favorites');
-                  setGenre('');
-                  setRegion('');
-                  setDecade('');
-                  pick('');
-                }}
-              >
-                <span className="al-deck-count">{favoriteGames.length}</span>
-                <span className="al-deck-art" style={{ color: '#d9a441' }}>
-                  <Star size={20} fill={favoriteGames.length ? 'currentColor' : 'none'} />
-                </span>
-                <span className="al-deck-key">FAVS</span>
-              </button>
-              <button
-                type="button"
-                className="al-deck-card"
-                aria-pressed={system === 'recent'}
-                title="Recently played games"
-                onClick={() => {
-                  filter('recent');
-                  setGenre('');
-                  setRegion('');
-                  setDecade('');
-                  pick('');
-                }}
-              >
-                <span className="al-deck-count">{recentGames.length}</span>
-                <span className="al-deck-art">
-                  <History size={20} />
-                </span>
-                <span className="al-deck-key">RECENT</span>
-              </button>
-              <button
-                type="button"
-                className="al-deck-card"
-                aria-pressed={!system}
-                title="All systems"
-                onClick={() => {
-                  filter('');
-                  setGenre('');
-                  setRegion('');
-                  setDecade('');
-                  pick('');
-                }}
-              >
-                <span className="al-deck-count">{size}</span>
-                <span className="al-deck-art">
-                  <Gamepad2 size={20} />
-                </span>
-                <span className="al-deck-key">ALL</span>
-              </button>
-              {populated.map((r) => {
-                const tint = tintOf(r.spec.key);
-                const active = system === r.spec.key;
-                return (
-                  <button
-                    key={r.spec.key}
-                    type="button"
-                    className="al-deck-card"
-                    aria-pressed={active}
-                    title={`${r.spec.label} · roms/${r.spec.key}/`}
-                    style={
-                      active
-                        ? {
-                            borderColor: tint,
-                            background: tintMix(tint, 13),
-                            boxShadow: `inset 0 -2px ${tint}`,
-                          }
-                        : undefined
-                    }
-                    onClick={() => {
-                      filter(r.spec.key);
-                      setGenre('');
-                      setRegion('');
-                      setDecade('');
-                      pick('');
-                    }}
-                  >
-                    <span className="al-deck-count">
-                      {r.missing && <AlertTriangle size={9} style={{ color: '#e69533' }} />}
-                      {r.count}
-                    </span>
-                    <span className="al-deck-art" style={{ color: tint }}>
-                      <ConsoleArt systemKey={r.spec.key} />
-                    </span>
-                    <span className="al-deck-key">{r.spec.key.toUpperCase()}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Optional collapsible filter drawer - keeps main workspace uncluttered */}
-            {filtersOpen && (
-              <div className="al-filter-bar">
-                <div className="al-filter-pick">
-                  <Combobox
-                    size="sm"
-                    searchable
-                    ariaLabel="Filter by genre"
-                    value={genre}
-                    options={genreOptions}
-                    onChange={setGenre}
-                  />
-                </div>
-                <div className="al-filter-pick al-filter-sm">
-                  <Combobox
-                    size="sm"
-                    searchable
-                    ariaLabel="Filter by region"
-                    value={region}
-                    options={regionOptions}
-                    onChange={setRegion}
-                  />
-                </div>
-                <div className="al-filter-pick al-filter-sm">
-                  <Combobox
-                    size="sm"
-                    ariaLabel="Filter by decade"
-                    value={decade}
-                    options={decadeOptions}
-                    onChange={setDecade}
-                  />
-                </div>
-                <div className="al-filter-pick al-filter-sort">
-                  <Combobox
-                    size="sm"
-                    ariaLabel="Sort games"
-                    value={sortBy}
-                    options={SORT_OPTIONS}
-                    onChange={setSortBy}
-                  />
-                </div>
+              {/* Flush full-bleed Console Hardware Rail */}
+              <div className="al-deck-wrap">
+              <div ref={deckScroll.ref} className="al-deck" {...deckScroll.handlers}>
                 <button
                   type="button"
-                  className="al-tool-btn"
-                  aria-pressed={onlyVideo}
-                  onClick={() => setOnlyVideo((v) => !v)}
-                >
-                  <Film size={12} /> Video only
-                </button>
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    className="al-reset-link"
-                    onClick={() => {
-                      setGenre('');
-                      setRegion('');
-                      setDecade('');
-                      setOnlyVideo(false);
-                      setSortBy('title');
-                    }}
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-            )}
-
-            {!filtersOpen && activeFilterCount > 0 && (
-              <div className="al-active-filters" aria-label="Active filters">
-                {genre && (
-                  <button type="button" className="al-active-chip" onClick={() => setGenre('')}>
-                    Genre: {genre} <X size={10} />
-                  </button>
-                )}
-                {region && (
-                  <button type="button" className="al-active-chip" onClick={() => setRegion('')}>
-                    Region: {region.toUpperCase()} <X size={10} />
-                  </button>
-                )}
-                {decade && (
-                  <button type="button" className="al-active-chip" onClick={() => setDecade('')}>
-                    Era: {decade} <X size={10} />
-                  </button>
-                )}
-                {onlyVideo && (
-                  <button type="button" className="al-active-chip" onClick={() => setOnlyVideo(false)}>
-                    Video only <X size={10} />
-                  </button>
-                )}
-                {sortBy !== 'title' && (
-                  <button type="button" className="al-active-chip" onClick={() => setSortBy('title')}>
-                    Sort: {SORT_OPTIONS.find((o) => o.value === sortBy)?.label} <X size={10} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="al-reset-link"
+                  className="al-deck-card"
+                  aria-pressed={system === 'favorites'}
+                  title="Pinned favorite games"
+                  style={
+                    system === 'favorites'
+                      ? { borderColor: '#d9a441', background: tintMix('#d9a441', 12), boxShadow: 'inset 0 -2px #d9a441' }
+                      : undefined
+                  }
                   onClick={() => {
+                    filter('favorites');
                     setGenre('');
                     setRegion('');
                     setDecade('');
-                    setOnlyVideo(false);
-                    setSortBy('title');
+                    pick('');
                   }}
                 >
-                  Clear all
+                  <span className="al-deck-count">{favoriteGames.length}</span>
+                  <span className="al-deck-art" style={{ color: '#d9a441' }}>
+                    <Star size={20} fill={favoriteGames.length ? 'currentColor' : 'none'} />
+                  </span>
+                  <span className="al-deck-key">FAVS</span>
                 </button>
+                <button
+                  type="button"
+                  className="al-deck-card"
+                  aria-pressed={system === 'recent'}
+                  title="Recently played games"
+                  onClick={() => {
+                    filter('recent');
+                    setGenre('');
+                    setRegion('');
+                    setDecade('');
+                    pick('');
+                  }}
+                >
+                  <span className="al-deck-count">{recentGames.length}</span>
+                  <span className="al-deck-art">
+                    <History size={20} />
+                  </span>
+                  <span className="al-deck-key">RECENT</span>
+                </button>
+                <button
+                  type="button"
+                  className="al-deck-card"
+                  aria-pressed={!system}
+                  title="All systems"
+                  onClick={() => {
+                    filter('');
+                    setGenre('');
+                    setRegion('');
+                    setDecade('');
+                    pick('');
+                  }}
+                >
+                  <span className="al-deck-count">{size}</span>
+                  <span className="al-deck-art">
+                    <Gamepad2 size={20} />
+                  </span>
+                  <span className="al-deck-key">ALL</span>
+                </button>
+                {populated.map((r) => {
+                  const tint = tintOf(r.spec.key);
+                  const active = system === r.spec.key;
+                  return (
+                    <button
+                      key={r.spec.key}
+                      type="button"
+                      className="al-deck-card"
+                      aria-pressed={active}
+                      title={`${r.spec.label} · roms/${r.spec.key}/`}
+                      style={
+                        active
+                          ? {
+                              borderColor: tint,
+                              background: tintMix(tint, 13),
+                              boxShadow: `inset 0 -2px ${tint}`,
+                            }
+                          : undefined
+                      }
+                      onClick={() => {
+                        filter(r.spec.key);
+                        setGenre('');
+                        setRegion('');
+                        setDecade('');
+                        pick('');
+                      }}
+                    >
+                      <span className="al-deck-count">
+                        {r.missing && <AlertTriangle size={9} style={{ color: '#e69533' }} />}
+                        {r.count}
+                      </span>
+                      <span className="al-deck-art" style={{ color: tint }}>
+                        <ConsoleArt systemKey={r.spec.key} />
+                      </span>
+                      <span className="al-deck-key">{r.spec.key.toUpperCase()}</span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
+              <RailFade side="left" show={deckScroll.fadeLeft} />
+              <RailFade side="right" show={deckScroll.fadeRight} />
+              </div>
 
             {/* Clean 2-column split with single hairline divider */}
             <div className="al-split">
@@ -1583,7 +1509,8 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
                   </div>
                 </div>
 
-                <div className="al-player-chips">
+                <div className="al-chips-wrap">
+                <div ref={playerScroll.ref} className="al-player-chips" {...playerScroll.handlers}>
                   <Users size={11} />
                   {PLAYER_CHIPS.map((chip) => {
                     const active = players === chip.value;
@@ -1606,6 +1533,9 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
                       </button>
                     );
                   })}
+                </div>
+                <RailFade side="left" show={playerScroll.fadeLeft} />
+                <RailFade side="right" show={playerScroll.fadeRight} />
                 </div>
 
                 <div ref={list} className="al-list">
@@ -1634,13 +1564,133 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
                       onPick={pick}
                     />
                   ))}
-                  {limit < visible.length && (
-                    <button type="button" className="al-more" onClick={() => more(limit + 60)}>
-                      Load more ({visible.length - limit} left)
-                    </button>
+                  {limit < visible.length ? (
+                    <div ref={listEnd} className="al-list-end" aria-live="polite">
+                      <span className="al-list-end-label">
+                        {visible.length - limit} games left
+                      </span>
+                    </div>
+                  ) : (
+                    visible.length > 0 && (
+                      <div className="al-list-end al-list-end-done">
+                        All {visible.length.toLocaleString()} games
+                      </div>
+                    )
                   )}
                 </div>
               </div>
+
+              <div className="al-main">
+
+                {/* Optional collapsible filter drawer - keeps main workspace uncluttered */}
+                {filtersOpen && (
+                  <div className="al-filter-bar">
+                    <div className="al-filter-pick">
+                      <Combobox
+                        size="sm"
+                        searchable
+                        ariaLabel="Filter by genre"
+                        value={genre}
+                        options={genreOptions}
+                        onChange={setGenre}
+                      />
+                    </div>
+                    <div className="al-filter-pick al-filter-sm">
+                      <Combobox
+                        size="sm"
+                        searchable
+                        ariaLabel="Filter by region"
+                        value={region}
+                        options={regionOptions}
+                        onChange={setRegion}
+                      />
+                    </div>
+                    <div className="al-filter-pick al-filter-sm">
+                      <Combobox
+                        size="sm"
+                        ariaLabel="Filter by decade"
+                        value={decade}
+                        options={decadeOptions}
+                        onChange={setDecade}
+                      />
+                    </div>
+                    <div className="al-filter-pick al-filter-sort">
+                      <Combobox
+                        size="sm"
+                        ariaLabel="Sort games"
+                        value={sortBy}
+                        options={SORT_OPTIONS}
+                        onChange={setSortBy}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="al-tool-btn"
+                      aria-pressed={onlyVideo}
+                      onClick={() => setOnlyVideo((v) => !v)}
+                    >
+                      <Film size={12} /> Video only
+                    </button>
+                    {activeFilterCount > 0 && (
+                      <button
+                        type="button"
+                        className="al-reset-link"
+                        onClick={() => {
+                          setGenre('');
+                          setRegion('');
+                          setDecade('');
+                          setOnlyVideo(false);
+                          setSortBy('title');
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {!filtersOpen && activeFilterCount > 0 && (
+                  <div className="al-active-filters" aria-label="Active filters">
+                    {genre && (
+                      <button type="button" className="al-active-chip" onClick={() => setGenre('')}>
+                        Genre: {genre} <X size={10} />
+                      </button>
+                    )}
+                    {region && (
+                      <button type="button" className="al-active-chip" onClick={() => setRegion('')}>
+                        Region: {region.toUpperCase()} <X size={10} />
+                      </button>
+                    )}
+                    {decade && (
+                      <button type="button" className="al-active-chip" onClick={() => setDecade('')}>
+                        Era: {decade} <X size={10} />
+                      </button>
+                    )}
+                    {onlyVideo && (
+                      <button type="button" className="al-active-chip" onClick={() => setOnlyVideo(false)}>
+                        Video only <X size={10} />
+                      </button>
+                    )}
+                    {sortBy !== 'title' && (
+                      <button type="button" className="al-active-chip" onClick={() => setSortBy('title')}>
+                        Sort: {SORT_OPTIONS.find((o) => o.value === sortBy)?.label} <X size={10} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="al-reset-link"
+                      onClick={() => {
+                        setGenre('');
+                        setRegion('');
+                        setDecade('');
+                        setOnlyVideo(false);
+                        setSortBy('title');
+                      }}
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                )}
 
               {selected && row ? (
                 <div className="al-detail">
@@ -1888,6 +1938,7 @@ export function ArcadeLibrary({ addr, address, start, request, requested, busy, 
                   <small>Pick a game to preview its artwork, trailer and details.</small>
                 </div>
               )}
+              </div>
             </div>
           </>
         ))}

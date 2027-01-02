@@ -46,7 +46,7 @@ pub fn build_prompt_parts(
           - Downloadable file chip (PDF/DOCX/XLSX/PPTX/ZIP/etc.): `[Download label](path/to/file.pdf)`\n\
         - The UI automatically resolves workspace-relative paths to authenticated local preview/download URLs.\n\
         - Image generation: when `generate_image` is in your tool list, use it to create or draw any picture, illustration, logo, icon, mockup or photo the user asks for (never fake one with SVG/HTML or say you cannot draw). Pass workspace image paths in `references` when the drawing must follow an attached image. Put the returned `markdown` line in your reply so the picture appears in chat.\n\
-        - Use `vcore_render` only for custom interactive HTML cards, charts, calculators, or dashboards.\n\
+        - Use `vcore_render` only for custom interactive HTML cards, charts, calculators, dashboards, or custom interactive forms/pickers (pass `waitForResponse: true` and call `window.vcore.submit(value)` or submit a `<form>` inside the HTML when you want to pause and collect a response from the rendered card).\n\
         - Use `browser` (Playwright) for interactive web browsing (`open`, `snapshot`, `extract`, `eval`, `click`, `fill`, `upload`, `screenshot`). ALWAYS default to `mode: \"headless\"` (silent background browsing). ONLY use `mode: \"internal\"` (or `browser_open`) when the user explicitly asks to open/show the browser panel, watch you browse live, or interact with a logged-in page inside VCORE's Internal Browser panel. Use `preview_open` to open a workspace file in the Preview panel.\n"
     ));
     // Mode guidance lives in the SYSTEM prompt (Cowork web parity: the model

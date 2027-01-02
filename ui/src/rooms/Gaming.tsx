@@ -16,7 +16,7 @@ import {
 } from './arcade-api';
 import {saveUrlDownload} from '../lib/downloads';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import {Gamepad2, Play, Save, Trash2, Upload, Download, RefreshCw, Gauge, Users, Keyboard, Maximize, Volume2, VolumeX, X, Sofa, Smartphone, Settings2} from 'lucide-react';
+import {Gamepad2, Play, Save, Trash2, Upload, Download, RefreshCw, Gauge, Users, Keyboard, Maximize, Volume2, VolumeX, X, Sofa, Smartphone, Settings2, ArrowLeft} from 'lucide-react';
 import { MediaDrawer } from '../components/MediaDrawer';
 import {paletteFromNameV3,renderAvatarFrame,type AvatarPalette} from '../lib/pixel-avatar';
 import {gamePadLabel,listPads,padIsActive} from '../lib/game-pad';
@@ -118,7 +118,23 @@ function readDevices():Record<number,string>{
   try{return JSON.parse(localStorage.getItem('vcore.arcade.devices')||'{}')||{};}catch{return {};}
 }
 export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bubbles,onSelect}:Props) {
-  const [sheet,open]=useState<Sheet|null>(null);
+  const [sheetState,setSheet]=useState<Sheet|null>(null);
+  const sheetHistory=useRef<Sheet[]>([]);
+  // Sheet navigation keeps a tiny history stack so sub-sheets (currently
+  // Keyboard controls, opened from Input devices) can go Back to where the
+  // user came from instead of closing the whole drawer.
+  const open=(next:Sheet|null)=>{
+    setSheet(prev=>{
+      if(next===prev)return prev;
+      if(next===null)sheetHistory.current=[];
+      else if(prev!==null)sheetHistory.current=[...sheetHistory.current.slice(-9),prev];
+      return next;
+    });
+  };
+  const sheet=sheetState;
+  const goBack=()=>{
+    setSheet(sheetHistory.current.pop() ?? null);
+  };
   const [query,search]=useState('');
   const [devices,assign]=useState(readDevices);
   const [pads,scan]=useState(listPads);
@@ -287,6 +303,12 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
     return ()=>{openRef.current++;confRef.current?.choose('cancel');};
   },[active]);
   const [limit,more]=useState(40);
+  const prevSheetRef=useRef<Sheet|null>(null);
+  useEffect(()=>{
+    const prev=prevSheetRef.current;
+    prevSheetRef.current=sheet;
+    if(prev!==null&&sheet===null){cancelStart();confirm('');}
+  },[sheet]);
   const gameSound=useRef<MediaStreamAudioDestinationNode|undefined>(undefined);
   const [pendingLoad,confirmLoad]=useState('');
   const [label,rename]=useState('');
@@ -1170,9 +1192,14 @@ export function Gaming({addr,address,info,act,media,active,screen,muted,mute,bub
       </div>}
       {sheet==='Keyboard controls' && <div className="ga-sheet">
         <div className="vc-row" style={{justifyContent:'space-between'}}>
+          <div style={{display:'flex',alignItems:'center',gap:'8px',minWidth:0}}>
+          <button type="button" className="ga-back-btn" onClick={goBack} aria-label="Back to previous menu" title="Back">
+            <ArrowLeft size={14}/> Back
+          </button>
           <div className="ga-seg" role="tablist">
             <button type="button" aria-pressed={hintProfile==='k1'} onClick={()=>setHintProfile('k1')}>K1 · Arrows</button>
             <button type="button" aria-pressed={hintProfile==='k2'} onClick={()=>setHintProfile('k2')}>K2 · WASD (P2)</button>
+          </div>
           </div>
           <small>{activeHint.pad}</small>
         </div>

@@ -142,12 +142,16 @@ pub fn definitions() -> Vec<ToolMetadata> {
             category: "render".into(),
             tier: ToolTier::Core,
             read_only: true,
-            description: "Render an inline sandboxed interactive HTML card inside chat.".into(),
+            description: "Render an inline sandboxed interactive HTML card inside chat (charts, flowcharts, calculators, dashboards, custom forms, or visual pickers). Inside the HTML, call window.vcore.submit(value, label?) or submit a standard <form> to return a response to the agent, window.vcore.send(text) to post a follow-up message, or window.vcore.cancel() to dismiss. Set waitForResponse: true to pause the run until the user responds from the rendered card.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "title": { "type": "string" },
-                    "html": { "type": "string" }
+                    "html": { "type": "string" },
+                    "waitForResponse": {
+                        "type": "boolean",
+                        "description": "When true, pause the run until the user submits via window.vcore.submit(value) or a <form>, or dismisses the card."
+                    }
                 },
                 "required": ["title", "html"]
             }),

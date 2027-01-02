@@ -558,6 +558,39 @@ const TaskMessageCardRow = memo(function TaskMessageCardRow({
   );
 });
 
+function extractRenderCardData(t: UiToolCall): {
+  html: string;
+  title: string;
+  waitForResponse: boolean;
+  statusBadge?: 'answered' | 'dismissed';
+  submittedText?: string;
+} | null {
+  const raw = t.args ?? t.arguments;
+  let rawArgs: Record<string, unknown> = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    rawArgs = raw as Record<string, unknown>;
+  } else if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        rawArgs = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore partial JSON while streaming tool arguments.
+    }
+  }
+  const resObj = (t.result && typeof t.result === 'object' ? t.result : {}) as Record<string, unknown>;
+  const html = String(rawArgs.html ?? resObj.html ?? '');
+  if (!html) return null;
+  const title = String(rawArgs.title ?? resObj.title ?? 'Rendered Card');
+  const waitForResponse = Boolean(rawArgs.waitForResponse);
+  const statusBadge =
+    resObj.answered === true ? 'answered' : resObj.dismissed === true ? 'dismissed' : undefined;
+  const submittedText =
+    typeof resObj.response === 'string' && resObj.response.trim() ? resObj.response.trim() : undefined;
+  return { html, title, waitForResponse, statusBadge, submittedText };
+}
+
 /** Own-message text taller than ~6 lines collapses with a fade until clicked. */
 const MINE_COLLAPSE_LINES = 6;
 const MINE_COLLAPSE_LINE_PX = 22;
@@ -576,6 +609,7 @@ const MessageRow = memo(function MessageRow({
   onOpenFile,
   onFileContextMenu,
   onOpenChange,
+  onSendRenderMessage,
   quotedMessage,
   highlighted,
   selectMode,
@@ -622,6 +656,7 @@ const MessageRow = memo(function MessageRow({
   onOpenFile?: (path: string) => void;
   onFileContextMenu?: (event: ReactMouseEvent<HTMLElement>, path: string) => void;
   onOpenChange: OpenChange;
+  onSendRenderMessage?: (text: string) => void;
   quotedMessage: MessageDto | null;
   highlighted: boolean;
   selectMode: boolean;
@@ -1185,17 +1220,24 @@ const MessageRow = memo(function MessageRow({
                 ))}
             </div>
           ) : null}
-          {isAssistant && !isDeleted && tools.some((t) => t.name === 'vcore_render') ? (
+          {isAssistant && !isDeleted && !hideInlineTools && tools.some((t) => t.name === 'vcore_render') ? (
             <div className="mb-1.5 space-y-2">
               {tools
                 .filter((t) => t.name === 'vcore_render')
                 .map((t) => {
-                  const rawArgs = (t.args ?? t.arguments ?? {}) as Record<string, unknown>;
-                  const resObj = (t.result && typeof t.result === 'object' ? t.result : {}) as Record<string, unknown>;
-                  const html = String(rawArgs.html ?? resObj.html ?? '');
-                  const title = String(rawArgs.title ?? resObj.title ?? 'Rendered Card');
-                  if (!html) return null;
-                  return <RenderPageCard key={t.id} threadId={threadId} title={title} html={html} />;
+                  const data = extractRenderCardData(t);
+                  if (!data) return null;
+                  return (
+                    <RenderPageCard
+                      key={t.id}
+                      threadId={threadId}
+                      title={data.title}
+                      html={data.html}
+                      statusBadge={data.statusBadge}
+                      submittedText={data.submittedText}
+                      onSendMessage={plain ? undefined : onSendRenderMessage}
+                    />
+                  );
                 })}
             </div>
           ) : null}
@@ -1570,11 +1612,33 @@ export function ChatStage(props: Props) {
   const [dismissedChannelToken, setDismissedChannelToken] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [modelPickerOpenSignal, setModelPickerOpenSignal] = useState(0);
-  const [dismissedModelSwitchKey, setDismissedModelSwitchKey] = useState<string | null>(null);
+  const [modelSwitchSelection, setModelSwitchSelection] = useState<string | null>(null);
+  const prevModelSwitchThreadRef = useRef(props.threadId);
+  if (prevModelSwitchThreadRef.current !== props.threadId) {
+    prevModelSwitchThreadRef.current = props.threadId;
+    if (modelSwitchSelection !== null) setModelSwitchSelection(null);
+  }
+  const handleModelSwitchSelect = useCallback<ModelPickerProps['onSelectProviderId']>(
+    (provider, level) => {
+      const { onSelectProviderId } = props;
+      setModelSwitchSelection(provider.id);
+      onSelectProviderId(provider, level);
+    },
+    [props],
+  );
   const modelSwitchNotice = useMemo(() => {
     if (props.plain || props.isDirect || props.isStreaming || !props.messages.length) return null;
     const selected = props.providers.find((p) => p.id === props.selectedProviderId);
     if (!selected) return null;
+    // Only a provider pick made in THIS ChatStage mount counts as a switch.
+    // A thread switch restores the thread's saved provider into the global
+    // selection (App) while this stage still renders the previous thread's
+    // messages for a frame, and the stage is never remounted between threads -
+    // comparing the restored selection against the previous thread's last
+    // assistant row flashed "Switched to ..." on every such switch. Arming
+    // only from the picker (which calls back into this stage) keeps the
+    // notice a genuine in-thread switch signal.
+    if (modelSwitchSelection === null || modelSwitchSelection !== selected.id) return null;
     let lastAssistant: MessageDto | undefined;
     for (let i = props.messages.length - 1; i >= 0; i -= 1) {
       const m = props.messages[i];
@@ -1589,12 +1653,10 @@ export function ChatStage(props: Props) {
     const modelChanged = Boolean(prevModel && selected.modelId && prevModel !== selected.modelId);
     const providerChanged = Boolean(prevProvider && selected.providerType && prevProvider !== selected.providerType);
     if (!modelChanged && !providerChanged) return null;
-    const key = `${props.threadId ?? ''}|${lastAssistant.id}|${selected.id}`;
-    if (dismissedModelSwitchKey === key) return null;
     const label = selected.modelDisplayName || selected.name || selected.modelId;
     const providerLabel = providerTypeLabel(selected.providerType);
     const isLong = providerChanged || props.messages.length >= 8;
-    return { key, label, providerLabel, providerChanged, isLong };
+    return { label, providerLabel, providerChanged, isLong };
   }, [
     props.plain,
     props.isDirect,
@@ -1603,7 +1665,7 @@ export function ChatStage(props: Props) {
     props.providers,
     props.selectedProviderId,
     props.threadId,
-    dismissedModelSwitchKey,
+    modelSwitchSelection,
   ]);
   const modelSwitchDividerByMsgId = useMemo(() => {
     const map = new Map<string, string>();
@@ -3326,6 +3388,7 @@ export function ChatStage(props: Props) {
                   {currentProvider && props.teamInfo?.owner!==false && (
                     <ModelPicker
                       {...props}
+                      onSelectProviderId={handleModelSwitchSelect}
                       appearance="landing"
                       placement="bottom"
                     />
@@ -3386,9 +3449,19 @@ export function ChatStage(props: Props) {
                     lastWorkTools.length === 0 &&
                     !(lastWork.content ?? '').trim(),
                 );
+                const renderPendingQuestionId =
+                  props.pendingQuestion &&
+                  props.pendingQuestion.questions.length === 1 &&
+                  props.pendingQuestion.questions[0]?.type === 'render'
+                    ? props.pendingQuestion.questionId
+                    : null;
+                const turnRenderCards = item.allTools
+                  .filter((t) => t.name === 'vcore_render')
+                  .map((t) => ({ tool: t, data: extractRenderCardData(t) }))
+                  .filter((entry): entry is { tool: UiToolCall; data: NonNullable<ReturnType<typeof extractRenderCardData>> } => entry.data !== null);
                 return (
+                  <Fragment key={item.turnKey}>
                   <TurnWorkFold
-                    key={item.turnKey}
                     turnKey={item.turnKey}
                     tools={item.allTools}
                     thinkingCount={thinkingCount}
@@ -3457,6 +3530,33 @@ export function ChatStage(props: Props) {
                       );
                     })}
                   </TurnWorkFold>
+                  {turnRenderCards.length > 0 && (
+                    <div className="pl-[44px] my-1.5 space-y-2">
+                      {turnRenderCards.map(({ tool, data }) => {
+                        const isPendingCard = Boolean(
+                          renderPendingQuestionId &&
+                            item.live &&
+                            (tool.status === 'running' || tool.status === 'streaming') &&
+                            data.waitForResponse,
+                        );
+                        return (
+                          <RenderPageCard
+                            key={tool.id}
+                            threadId={props.threadId}
+                            title={data.title}
+                            html={data.html}
+                            pendingQuestionId={isPendingCard ? renderPendingQuestionId : undefined}
+                            onSubmitPending={(qid, answer) => props.onAnswerQuestion(qid, [[answer]])}
+                            onDismissPending={props.onDismissQuestion}
+                            onSendMessage={props.plain ? undefined : (text) => props.onSend(text)}
+                            statusBadge={data.statusBadge}
+                            submittedText={data.submittedText}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  </Fragment>
                 );
               }
               if (item.kind === 'turn-changes') {
@@ -3619,6 +3719,7 @@ export function ChatStage(props: Props) {
                   onOpenFile={props.onOpenFilePreview}
                   onFileContextMenu={props.onFileContextMenu}
                   onOpenChange={props.onOpenChange}
+                  onSendRenderMessage={props.plain ? undefined : (text) => props.onSend(text)}
                   quotedMessage={quotedMessage}
                   highlighted={highlightId === m.id}
                   selectMode={selectMode}
@@ -4062,6 +4163,21 @@ export function ChatStage(props: Props) {
         )}
 
         {props.pendingQuestion &&
+          !(
+            props.pendingQuestion.questions.length === 1 &&
+            props.pendingQuestion.questions[0]?.type === 'render' &&
+            turnFeed.some(
+              (item) =>
+                item.kind === 'turn-fold' &&
+                item.live &&
+                item.allTools.some(
+                  (t) =>
+                    t.name === 'vcore_render' &&
+                    (t.status === 'running' || t.status === 'streaming') &&
+                    Boolean(extractRenderCardData(t)?.waitForResponse),
+                ),
+            )
+          ) &&
           (!props.isTeam ||
             !props.teamRunningSlotId ||
             props.teamActiveSlot === props.teamRunningSlotId) && (
@@ -4224,7 +4340,7 @@ export function ChatStage(props: Props) {
                   aria-label="Dismiss model switch notice"
                   className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-muted)' }}
-                  onClick={() => setDismissedModelSwitchKey(modelSwitchNotice.key)}
+                  onClick={() => setModelSwitchSelection(null)}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -4739,7 +4855,7 @@ export function ChatStage(props: Props) {
                     </span>
                   ) : (
                     <>
-                      <ModelPicker {...props} appearance="ghost" openSignal={modelPickerOpenSignal} />
+                      <ModelPicker {...props} onSelectProviderId={handleModelSwitchSelect} appearance="ghost" openSignal={modelPickerOpenSignal} />
                       <ModePermissionPicker
                         execMode={props.execMode}
                         permMode={props.permMode}

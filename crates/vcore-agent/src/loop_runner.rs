@@ -2348,6 +2348,112 @@ impl AgentRunner {
                             ),
                         }
                     }
+                } else if tc.name == "vcore_render"
+                    && tc.arguments.get("waitForResponse").and_then(|v| v.as_bool()).unwrap_or(false)
+                {
+                    let title = tc
+                        .arguments
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Interactive Card")
+                        .to_string();
+                    let html_len = tc
+                        .arguments
+                        .get("html")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.len())
+                        .unwrap_or(0);
+                    let render_item = QuestionItem {
+                        question: title.clone(),
+                        header: title.clone(),
+                        options: Vec::new(),
+                        kind: "render".to_string(),
+                        multiple: false,
+                        custom: false,
+                    };
+                    let (qid, rx) = self.questions.register(&cfg.thread_id, vec![render_item.clone()]);
+                    let _ = tx
+                        .send(AgentEvent::Question {
+                            thread_id: cfg.thread_id.clone(),
+                            question_id: qid.clone(),
+                            questions: vec![render_item],
+                        })
+                        .await;
+                    let _ = tx
+                        .send(AgentEvent::Status {
+                            thread_id: cfg.thread_id.clone(),
+                            status: "waiting".into(),
+                            assistant_code: Some(cfg.assistant_code.clone()),
+                        })
+                        .await;
+
+                    let answer_outcome = tokio::select! {
+                        res = rx => res.ok().flatten(),
+                        _ = cancel.cancelled() => {
+                            self.questions.dismiss(&qid);
+                            None
+                        }
+                    };
+
+                    let _ = tx
+                        .send(AgentEvent::QuestionResolved {
+                            thread_id: cfg.thread_id.clone(),
+                            question_id: qid.clone(),
+                        })
+                        .await;
+
+                    if cancel.is_cancelled() {
+                        mark_stopped_tool_calls(&self.db, &msg_id, &all_calls).await;
+                        let _ = tx
+                            .send(AgentEvent::MessageUpdated {
+                                thread_id: cfg.thread_id.clone(),
+                                message_id: msg_id.clone(),
+                                status: "sent".into(),
+                            })
+                            .await;
+                        return Ok(());
+                    }
+
+                    let _ = tx
+                        .send(AgentEvent::Status {
+                            thread_id: cfg.thread_id.clone(),
+                            status: "running".into(),
+                            assistant_code: Some(cfg.assistant_code.clone()),
+                        })
+                        .await;
+
+                    match answer_outcome {
+                        Some(answers) => {
+                            let response = answers
+                                .first()
+                                .map(|a| a.join(", "))
+                                .unwrap_or_default();
+                            (
+                                json!({
+                                    "rendered": true,
+                                    "title": title,
+                                    "htmlLength": html_len,
+                                    "answered": true,
+                                    "response": response,
+                                    "answers": answers,
+                                    "output": format!("User submitted a response from the rendered card \"{}\": {}", title, response),
+                                }),
+                                true,
+                            )
+                        }
+                        None => (
+                            json!({
+                                "rendered": true,
+                                "title": title,
+                                "htmlLength": html_len,
+                                "dismissed": true,
+                                "output": format!("User dismissed the rendered card \"{}\" without submitting.", title),
+                            }),
+                            true,
+                        ),
+                    }
                 } else if tc.name == "task" && perm != PermissionDecision::Allow {
                     (json!({"error":"Delegation was not authorized. Do not retry the same request."}), false)
                 } else if tc.name == "task" {
@@ -2494,7 +2600,7 @@ impl AgentRunner {
                                         .await;
                                 }
                             }
-                            if tc.name == "preview_open" || (tc.name == "browser" && tc.arguments["action"] == "screenshot") {
+                            if tc.name == "preview_open" {
                                 if let Some(path) = val.get("path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
                                     let title = val.get("title").and_then(|v| v.as_str()).map(ToString::to_string);
                                     let _ = tx
@@ -3374,6 +3480,7 @@ fn is_sequential_only_tool(name: &str) -> bool {
     matches!(
         name,
         "question"
+            | "vcore_render"
             | "task"
             | "tool_search"
             | "terminal"
