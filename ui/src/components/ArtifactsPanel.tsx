@@ -524,19 +524,43 @@ export function ArtifactsPanel({
           </>
         ) : (
           <>
-            <div className="art-line flex-1">
+            {/* Underline sub-tabs - same pattern as Assistants/Skills/MCP. */}
+            <div className="flex flex-wrap items-center gap-5 border-b flex-1 min-w-0" style={{ borderColor: 'var(--border-muted)', alignSelf: 'stretch' }}>
               {[
-                'All',
-                'Recent',
-                'My Artifacts',
-                ...(!remote ? ['Shared with me'] : []),
-                'Archived',
-                ...(admin && !remote ? ['All (Admin)'] : []),
-              ].map((t) => (
-                <button key={t} className="art-btn" aria-pressed={t === tab} onClick={() => setTab(t)}>
-                  {t}
-                </button>
-              ))}
+                ['All', items.filter((i) => !i.archivedAt).length],
+                ['Recent', items.filter((i) => !i.archivedAt && i.lastOpened).length],
+                ['My Artifacts', items.filter((i) => !i.archivedAt && i.owner).length],
+                ...(!remote ? [['Shared with me', items.filter((i) => !i.archivedAt && !i.owner).length] as const] : []),
+                ['Archived', items.filter((i) => i.archivedAt).length],
+                ...(admin && !remote ? [['All (Admin)', items.length] as const] : []),
+              ].map(([t, cnt]) => {
+                const active = t === tab;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={active}
+                    className="pb-2.5 border-b-2 flex items-center gap-1.5 -mb-[1px]"
+                    style={{
+                      borderBottomColor: active ? 'var(--accent)' : 'transparent',
+                      color: active ? 'var(--text)' : 'var(--text-muted)',
+                      fontWeight: active ? 600 : 400,
+                    }}
+                    onClick={() => setTab(t as string)}
+                  >
+                    <span>{t}</span>
+                    <span
+                      className="px-1.5 rounded-full text-[10px] font-mono"
+                      style={{
+                        background: active ? 'var(--btn-primary-bg)' : 'var(--bg-subtle)',
+                        color: active ? 'var(--btn-primary-fg)' : 'var(--text-dim)',
+                      }}
+                    >
+                      {cnt}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             {!remote && (
               <label className="art-btn cursor-pointer">
