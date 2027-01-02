@@ -4,6 +4,17 @@
  */
 
 export type ViewMode = 'chat' | 'avatars' | 'studio' | 'settings';
+export type StudioTab =
+  | 'assistants'
+  | 'skills'
+  | 'mcp'
+  | 'vault'
+  | 'workflows'
+  | 'scheduler'
+  | 'artifacts'
+  | 'channels'
+  | 'rooms'
+  | 'database';
 export type RightTab = 'browser' | 'explorer' | 'search' | 'git' | 'terminal' | 'subagents' | 'context' | 'knowledge' | 'memory';
 export type KnowledgeTab = 'plans' | 'todos' | 'notes';
 export type ExecMode = 'agent' | 'plan' | 'ask';
@@ -12,6 +23,9 @@ export type PermMode = 'auto' | 'ask' | 'allow' | 'deny-readonly';
 const KEYS = {
   lastThread: 'vcore.lastThread',
   viewMode: 'vcore.viewMode',
+  studioTab: 'vcore.studioTab',
+  lastNonRoomStudioTab: 'vcore.lastNonRoomStudioTab',
+  settingsSection: 'vcore.settingsSection',
   theme: 'vcore.theme',
   sidebarOpen: 'vcore.sidebarOpen',
   sidebarWidth: 'vcore.sidebarWidth',
@@ -31,6 +45,18 @@ const KEYS = {
 } as const;
 
 const VALID_VIEW_MODES: ReadonlySet<string> = new Set(['chat', 'avatars', 'studio', 'settings']);
+const VALID_STUDIO_TABS: ReadonlySet<string> = new Set([
+  'assistants',
+  'skills',
+  'mcp',
+  'vault',
+  'workflows',
+  'scheduler',
+  'artifacts',
+  'channels',
+  'rooms',
+  'database',
+]);
 const VALID_RIGHT_TABS: ReadonlySet<string> = new Set(['browser', 'explorer', 'search', 'git', 'terminal', 'subagents', 'context', 'knowledge', 'memory']);
 const VALID_KNOWLEDGE_TABS: ReadonlySet<string> = new Set(['plans', 'todos', 'notes']);
 const VALID_EXEC_MODES: ReadonlySet<string> = new Set(['agent', 'plan', 'ask']);
@@ -98,6 +124,29 @@ export function readViewMode(): ViewMode {
 
 export function writeViewMode(mode: ViewMode): void {
   writeRaw(KEYS.viewMode, mode);
+}
+
+export function readStudioTab(): StudioTab {
+  const raw = readRaw(KEYS.studioTab);
+  return raw && VALID_STUDIO_TABS.has(raw) ? (raw as StudioTab) : 'assistants';
+}
+
+export function readLastNonRoomStudioTab(): StudioTab {
+  const raw = readRaw(KEYS.lastNonRoomStudioTab);
+  return raw && VALID_STUDIO_TABS.has(raw) && raw !== 'rooms' ? (raw as StudioTab) : 'assistants';
+}
+
+export function writeStudioTab(tab: StudioTab): void {
+  writeRaw(KEYS.studioTab, tab);
+  if (tab !== 'rooms') writeRaw(KEYS.lastNonRoomStudioTab, tab);
+}
+
+export function readSettingsSection(): string {
+  return readRaw(KEYS.settingsSection) || 'backends';
+}
+
+export function writeSettingsSection(section: string): void {
+  writeRaw(KEYS.settingsSection, section);
 }
 
 /**

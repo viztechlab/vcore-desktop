@@ -455,6 +455,7 @@ pub struct AgentRunner {
     on_background: Option<std::sync::Arc<dyn Fn(String, String) + Send + Sync>>,
     settings_call: Option<HostCall>,
     pilot_verify: bool,
+    database_studio: Option<String>,
     restart_provider: Option<String>,
     recovering: bool,
     interactive: bool,
@@ -487,6 +488,7 @@ impl AgentRunner {
             on_background: None,
             settings_call: None,
             pilot_verify: false,
+            database_studio: None,
             restart_provider: None,
             recovering: false,
             interactive: false,
@@ -499,6 +501,11 @@ impl AgentRunner {
     /// Kept as a callback so `vcore-agent` stays decoupled from server state.
     pub fn with_pilot_verification(mut self, enabled: bool) -> Self {
         self.pilot_verify = enabled;
+        self
+    }
+
+    pub fn with_database_studio(mut self, prompt: Option<String>) -> Self {
+        self.database_studio = prompt;
         self
     }
 
@@ -583,6 +590,7 @@ impl AgentRunner {
             registry_inner.remote_schema(ws.transport=="exe" || ws.agent_capabilities["agentInstalled"]==true);
         }
         if self.pilot_verify { registry_inner.enable_pilot_verification(); }
+        if self.database_studio.is_some() { registry_inner.enable_database_studio(); }
         if let Some((_,leader))=&self.channel_call{registry_inner.enable_team(*leader);}
         let registry = std::sync::Arc::new(registry_inner);
         let (assistant_name, assistant_prompt, default_skills_json, tool_policy_raw): (String, String, String, Option<String>) = sqlx::query_as(
@@ -684,6 +692,12 @@ impl AgentRunner {
             }
             combined_prompt.push_str("## Active Skills\n\n");
             combined_prompt.push_str(&skill_sections.join("\n\n"));
+        }
+        if let Some(ref db_prompt) = self.database_studio {
+            if !combined_prompt.is_empty() {
+                combined_prompt.push_str("\n\n");
+            }
+            combined_prompt.push_str(db_prompt.trim());
         }
         if let Some(instr) = &cfg.default_instruction {
             if !instr.trim().is_empty() {

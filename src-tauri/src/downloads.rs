@@ -159,6 +159,19 @@ pub fn default_download_dir() -> String {
     downloads_dir().to_string_lossy().to_string()
 }
 
+#[tauri::command]
+pub async fn pick_database_file(webview: tauri::Webview) -> Result<Option<String>, String> {
+    if webview.label() != "main" { return Err("Access denied.".into()); }
+    #[cfg(windows)]
+    {
+        let owner = owner_handle(&webview.window());
+        tauri::async_runtime::spawn_blocking(move || native::pick_database(owner))
+            .await.map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    Err("Enter an absolute path to your SQLite file.".into())
+}
+
 /// Pick the destination path BEFORE the frontend fetches/encodes the bytes.
 ///
 /// This is the fast path that fixes the "click Download, hang for seconds,
@@ -481,7 +494,22 @@ mod native {
         }
     }
 
-    /// Show the native Save As dialog and return the chosen target path.
+    /// Select an existing SQLite file without changing the process working directory.
+    pub fn pick_database(owner: isize) -> Option<String> {
+        use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST};
+        let filters = wide_double_null(&[("SQLite database", "*.sqlite;*.sqlite3;*.db;*.db3"), ("All files", "*.*")]);
+        let mut path = vec![0u16; 32768];
+        let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+        dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        dialog.hwndOwner = owner as HWND;
+        dialog.lpstrFilter = filters.as_ptr();
+        dialog.lpstrFile = path.as_mut_ptr();
+        dialog.nMaxFile = path.len() as u32;
+        dialog.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+        if with_com(|| unsafe { GetOpenFileNameW(&mut dialog) }) == 0 { return None; }
+        Some(String::from_utf16_lossy(&path[..path.iter().position(|c| *c == 0)?]))
+    }
+
     fn show_save_dialog(owner: isize, file_name: &str, initial_dir: &Path) -> Option<PathBuf> {
         let owner: HWND = owner as HWND;
         let mut buf: Vec<u16> = vec![0; 4096];

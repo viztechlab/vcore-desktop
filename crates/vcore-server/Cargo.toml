@@ -26,7 +26,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 socketioxide.workspace = true
-sqlx.workspace = true
+sqlx = { workspace = true, features = ["postgres", "mysql", "tls-rustls-ring-webpki", "bigdecimal"] }
+rusqlite = { version = "0.32", features = ["hooks", "limits", "backup"] }
+same-file = "1"
 reqwest.workspace = true
 base64.workspace = true
 tokio.workspace = true

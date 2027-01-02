@@ -24,6 +24,7 @@ pub mod voice_live;
 pub mod voice_routes;
 pub mod pilot_routes;
 pub mod pilot_tasks;
+pub mod database_studio;
 pub mod cdp_browser;
 pub mod settings_tools;
 mod agent_defaults;
@@ -3101,6 +3102,12 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
     let local_settings = !team && !remote && !linked && !req.from_guest;
     let verification = state.native_pilot && !run.pilot && !team && !remote && !linked && !is_wake && !req.from_guest
         && state.pilot.load_settings().await.allow_vcore_system;
+    let db_studio_prompt = if !team && !remote && !linked && !is_wake && !req.from_guest {
+        crate::database_studio::agent_prompt_for_thread(&thread_id).await
+    } else {
+        None
+    };
+    let db_studio_enabled = db_studio_prompt.is_some();
     let runner = AgentRunner::new(state.db.clone())
         .with_workspace_call(if linked{
           let state=state.clone();let thread=thread_id.clone();
@@ -3125,6 +3132,7 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
         .with_interactive_checks(interactive && local)
         .with_recovery(restart_provider, recovering)
         .with_pilot_verification(verification)
+        .with_database_studio(db_studio_prompt)
         .with_settings_call(Some(Arc::new(move |args: Value| {
             let state = settings_state.clone();
             let thread = verification_thread.clone();
@@ -3133,6 +3141,15 @@ Do not stop early with partial work or ask unnecessary confirmation questions wh
                 if args["__tool"] == "pilot_verify" {
                     anyhow::ensure!(verification, "Pilot verification is unavailable.");
                     return pilot_tasks::request_check(&state, thread, run, args).await;
+                }
+                if args["__tool"] == "database_studio" {
+                    anyhow::ensure!(
+                        db_studio_enabled,
+                        "Database Studio tools are only available inside Database Studio."
+                    );
+                    let op = args["op"].as_str().unwrap_or_default().to_string();
+                    let tool_args = args["args"].clone();
+                    return crate::database_studio::execute_agent_tool(&state, &thread, &op, tool_args).await;
                 }
                 if args.get("__tool").is_none() {
                     anyhow::ensure!(local_settings, "Use a local, private Agent chat to manage desktop settings.");

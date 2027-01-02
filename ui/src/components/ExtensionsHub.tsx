@@ -5,12 +5,15 @@ import {
   ArrowLeft, Blocks, Bot, CalendarClock, Copy, FolderOpen, Github, Globe, KeyRound, Loader2, MessageSquare, Pencil,
   Plus, RotateCcw, Search, Share2, Sparkles, Terminal, Trash2, Upload, Users, Workflow, X, Zap,
 } from 'lucide-react';
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { StudioChat } from '../database/model';
+const DatabaseStudio = lazy(() => import('../database/DatabaseStudio'));
 import {
   AssistantDto, AssistantToolPolicy, AutomationDto, AvatarDto, ChannelDto, CredentialDto, McpServerDto, McpTemplateDto,
   ProviderDto, ShareGrantDto, SkillDto, ToolCatalogItem, UserDto, vcoreApi, WorkflowDto,
 } from '../lib/api';
 import { isTauriDesktop } from '../lib/tauri';
+import { readStudioTab, writeRoomLaunch, writeStudioTab, type StudioTab } from '../lib/ui-state';
 import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
 import { McpServersPanel } from './McpServersPanel';
 import { AvatarCropModal, readImageFileAsDataUrl } from './AvatarCropModal';
@@ -26,8 +29,9 @@ import { AutomationsPanel } from './AutomationsPanel';
 
 import {Rooms, type Launch, type RoomActive} from '../rooms/Rooms'
 import type { RoomChatBridge } from '../rooms/Entry'
-import {DoorOpen} from 'lucide-react'
+import {Database, DoorOpen} from 'lucide-react'
 interface ExtensionsHubProps {
+  databaseChat?: StudioChat;
   launch?:Launch;
   onArtifactFix?: (id:string, text:string) => void;
   tabRequest?: { tab: StudioTab; nonce: number } | null;
@@ -48,7 +52,6 @@ interface ExtensionsHubProps {
   onGeneralArchived?: (hidden: boolean) => void;
 }
 
-type StudioTab = 'assistants' | 'skills' | 'mcp' | 'vault' | 'workflows' | 'scheduler' | 'artifacts' | 'channels' | 'rooms';
 type SubFilter = 'all' | 'official' | 'custom' | 'shared';
 
 const TILE_COLORS = ['#165dff', '#00b42a', '#722ed1', '#f5319d', '#f77234', '#14c9c9'];
@@ -86,6 +89,7 @@ function SkillTile({ name, size = 40 }: { name: string; size?: number }) {
 }
 
 const SECTION_META: Record<Exclude<StudioTab, 'mcp'>, { title: string; subtitle: string }> = {
+  database: { title: 'Database', subtitle: '' },
   assistants: {
     title: 'Assistants',
     subtitle: 'Pick a built-in specialist persona or create your own custom assistant with tailored system prompts, 24-character portrait art, and starter prompts.',
@@ -118,6 +122,7 @@ const SECTION_META: Record<Exclude<StudioTab, 'mcp'>, { title: string; subtitle:
 };
 
 export function ExtensionsHub({
+  databaseChat,
   launch,
   tabRequest,
   onArtifactFix,
@@ -134,7 +139,7 @@ export function ExtensionsHub({
   onGeneralArchived,
 }: ExtensionsHubProps) {
   const [tab, setTab] = useState<StudioTab>(
-    launch ? 'rooms' : tabRequest?.tab ?? 'assistants',
+    launch ? 'rooms' : tabRequest?.tab ?? readStudioTab(),
   );
   const [enteredLaunch, setEnteredLaunch] = useKeyedState<Launch | undefined>(launch, launch);
   const [inRoom, setInRoom] = useState(false);
@@ -148,6 +153,13 @@ export function ExtensionsHub({
       setInRoom(false);
     }
   }
+  useEffect(() => {
+    writeStudioTab(tab);
+    if (tab !== 'rooms') {
+      writeRoomLaunch(null);
+      onRoomActive?.(null);
+    }
+  }, [tab, onRoomActive]);
   useEffect(() => {
     if (tabRequest?.tab === 'rooms') onRoomActive?.(null);
   }, [tabRequest, onRoomActive]);
@@ -518,15 +530,16 @@ export function ExtensionsHub({
     setSkillEditorOpen(false);
   }
 
-  const activeMeta = tab !== 'mcp' ? SECTION_META[tab] : null;
+  const activeMeta = tab !== 'mcp' && tab !== 'database' ? SECTION_META[tab] : null;
   const isInsideRoom = tab === 'rooms' && inRoom;
+  const fullWidth = isInsideRoom || tab === 'database';
 
   return (
-    <div className={isInsideRoom ? 'flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden' : 'flex-1 overflow-y-auto p-3.5 sm:p-6 md:p-8 min-w-0'}>
-      <div className={isInsideRoom ? 'flex-1 min-h-0 flex flex-col w-full text-xs' : 'max-w-6xl mx-auto space-y-5 text-xs'}>
+    <div className={fullWidth ? 'flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden' : 'flex-1 overflow-y-auto p-3.5 sm:p-6 md:p-8 min-w-0'}>
+      <div className={fullWidth ? 'flex-1 min-h-0 flex flex-col w-full text-xs' : 'max-w-6xl mx-auto space-y-5 text-xs'}>
         {/* Top Studio Navigation Pill Bar (hidden inside an active room for more space) */}
         {!isInsideRoom && (
-        <div className="flex items-center md:justify-center gap-3 border-b pb-3" style={{ borderColor: 'var(--border-muted)' }}>
+        <div className={`flex items-center md:justify-center gap-3 border-b pb-3 ${tab === 'database' ? 'pt-3 px-3' : ''}`} style={{ borderColor: 'var(--border-muted)' }}>
           <div className="flex flex-nowrap md:flex-wrap p-1 rounded-xl border gap-0.5 max-w-full vc-scroll-x-clean" style={{ background: 'var(--bg-subtle)', borderColor: 'var(--border)' }}>
             {([
               ['assistants', 'Assistants', Users],
@@ -538,7 +551,9 @@ export function ExtensionsHub({
               ['scheduler', 'Automations', CalendarClock],
               ['artifacts', 'Artifacts', Globe],
               ['channels', 'Channels', Bot],
+              ['database', 'Database', Database],
             ] as const).map(([key, label, Icon]) => {
+              if (key === 'database' && !isTauriDesktop()) return null;
               const active = tab === key;
               return (
                 <button
@@ -563,6 +578,9 @@ export function ExtensionsHub({
         )}
 
         {/* Section Explanatory Header for non-MCP tabs (MCP renders its own header inside McpServersPanel) */}
+        {tab==='database' && <Suspense fallback={<div className="p-4">Loading Database Studio...</div>}>
+          <DatabaseStudio chat={databaseChat}/>
+        </Suspense>}
         {tab==='rooms' && (
           <Rooms
             key={tabRequest?.tab === 'rooms' ? tabRequest.nonce : 'rooms'}

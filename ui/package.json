@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.6",
   "type": "module",
-  "workspaces": ["agent-language"],
+  "workspaces": [
+    "agent-language"
+  ],
   "scripts": {
     "predev": "node scripts/emulator.mjs",
     "prebuild": "node scripts/emulator.mjs",
@@ -22,6 +24,7 @@
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/lang-rust": "^6.0.2",
+    "@codemirror/lang-sql": "^6.10.0",
     "@e965/xlsx": "^0.20.3",
     "@emulatorjs/core-a5200": "4.2.3",
     "@emulatorjs/core-beetle_vb": "4.2.3",
@@ -64,6 +67,7 @@
     "docx-preview": "^0.4.1",
     "jszip": "^3.10.2",
     "lucide-react": "^0.511.0",
+    "papaparse": "^5.7.2",
     "playwright-core": "^1.66.1",
     "pptx-preview": "^1.0.7",
     "qrcode": "^1.5.4",
@@ -72,10 +76,12 @@
     "react-markdown": "^10.1.0",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "sql-formatter": "^15.10.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.8",
+    "@types/papaparse": "^5.5.3",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.1.2",

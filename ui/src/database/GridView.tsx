@@ -1,0 +1,1335 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChartColumn,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  Copy,
+  Database,
+  Download,
+  ExternalLink,
+  Eye,
+  Filter,
+  KeyRound,
+  Link2,
+  Network,
+  Pin,
+  Plus,
+  RotateCcw,
+  Rows3,
+  Table2,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Action, Choice, Dialog } from './Controls';
+import { Chart } from './Charts';
+import {
+  browse,
+  eqPredicate,
+  literal,
+  objectKey,
+  qualified,
+  quote,
+  text,
+  uuid,
+  type AggKind,
+  type Cell,
+  type ChartKind,
+  type DbObject,
+  type FilterRule,
+  type Grid,
+  type Output,
+  type Source,
+} from './model';
+import {
+  buildWhereClause,
+  FILTER_OPERATORS,
+  formatRowsForCopy,
+  type CopyFormat,
+} from './sql-utils';
+
+type Density = 'compact' | 'cozy';
+
+type StagedEdit = {
+  /** Keyed by original row index -> Map<colIndex, newValue> */
+  updates: Map<number, Map<number, Cell>>;
+  deletes: Set<number>;
+  inserts: { id: string; values: Cell[] }[];
+};
+
+const emptyStage = (): StagedEdit => ({
+  updates: new Map(),
+  deletes: new Set(),
+  inserts: [],
+});
+
+function isJsonLike(v: Cell): boolean {
+  if (typeof v !== 'string') return false;
+  const t = v.trim();
+  return (t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'));
+}
+
+function prettyCell(v: Cell): { formatted: string; isJson: boolean } {
+  if (typeof v === 'string' && isJsonLike(v)) {
+    try {
+      return { formatted: JSON.stringify(JSON.parse(v), null, 2), isJson: true };
+    } catch {
+      return { formatted: v, isJson: false };
+    }
+  }
+  return { formatted: text(v), isJson: false };
+}
+
+function parseTypedInput(raw: string, orig: Cell): Cell {
+  if (typeof orig === 'number' && /^-?\d+(\.\d+)?$/.test(raw.trim())) return Number(raw.trim());
+  if (typeof orig === 'boolean' && (raw === 'true' || raw === 'false')) return raw === 'true';
+  return raw;
+}
+
+function measureColumnWidths(columns: string[], rows: Cell[][]): number[] {
+  const sample = rows.slice(0, 40);
+  return columns.map((col, i) => {
+    let chars = col.length + 4;
+    for (const r of sample) {
+      const s = text(r[i]);
+      if (s.length > chars) chars = s.length;
+    }
+    return Math.max(82, Math.min(260, Math.round(chars * 7.2 + 30)));
+  });
+}
+
+type Props = {
+  source: Source;
+  object?: DbObject;
+  editableObject?: DbObject;
+  page: number;
+  output: Output;
+  plan: boolean;
+  disabled: boolean;
+  where?: string;
+  sort?: string;
+  initialFilters?: FilterRule[];
+  initialFilterMode?: 'builder' | 'raw';
+  change: (sql: string, singleRow?: boolean) => void;
+  browse: (sql: string, page: number, where: string, sort: string, filters?: FilterRule[], filterMode?: 'builder' | 'raw') => void;
+  openRelated?: (targetTable: string, col: string, value: Cell) => void;
+  exportRows: (grid: Grid) => void;
+  onPinChart?: (cfg: { chartKind: ChartKind; labelCol: number; metricCol: number; agg: AggKind }) => void;
+};
+
+export function GridView({
+  source,
+  object,
+  editableObject,
+  page,
+  output,
+  plan,
+  disabled,
+  where: currentWhere,
+  sort: currentSort,
+  initialFilters,
+  initialFilterMode,
+  change,
+  browse: load,
+  openRelated,
+  exportRows,
+  onPinChart,
+}: Props) {
+  const [index, select] = useState(0);
+  const [view, show] = useState<'Results' | 'Chart' | 'Plan' | 'Messages'>(
+    plan ? 'Plan' : output.results[0]?.columns.length ? 'Results' : 'Messages',
+  );
+  const [density, setDensity] = useState<Density>(() =>
+    localStorage.getItem('vcore.db.density') === 'cozy' ? 'cozy' : 'compact',
+  );
+  const [filter, setFilter] = useState('');
+  const [clientSort, setClientSort] = useState<{ col: number; desc: boolean }>({ col: -1, desc: false });
+  const [offset, setOffset] = useState(0);
+
+  // Filter builder / Raw SQL WHERE state
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterMode, setFilterMode] = useState<'builder' | 'raw'>(initialFilterMode || 'builder');
+  const [rawWhere, setRawWhere] = useState(currentWhere || '');
+  const [rules, setRules] = useState<FilterRule[]>(() =>
+    initialFilters?.length
+      ? initialFilters
+      : [{ id: uuid(), logic: 'AND', column: object?.cols[0]?.name || '', operator: '=', value: '' }],
+  );
+
+  // Column visibility, pinning & widths
+  const grid = output.results[index];
+  const columns = useMemo(() => grid?.columns || [], [grid]);
+  const [colWidths, setColWidths] = useState<number[]>(() => measureColumnWidths(columns, grid?.rows || []));
+  const [hiddenCols, setHiddenCols] = useState<Set<number>>(() => new Set());
+  const [pinnedCols, setPinnedCols] = useState<Set<number>>(() => new Set());
+  const [colMenuOpen, setColMenuOpen] = useState(false);
+  const colMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Inline editing & staged changes
+  const [staged, setStaged] = useState<StagedEdit>(emptyStage);
+  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+  const [editingCell, setEditingCell] = useState<{ rowKey: string; colIdx: number; value: string } | null>(null);
+  const [previewSql, setPreviewSql] = useState('');
+
+  // Cell inspector drawer & context menu
+  const [inspectCell, setInspectCell] = useState<{ col: string; value: Cell; row: Cell[] } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; rowIdx: number; row: Cell[]; colIdx: number; isInsert?: string } | null>(null);
+  const ctxRef = useRef<HTMLDivElement | null>(null);
+  const [toast, setToast] = useState('');
+
+  // Virtualization scroll tracking
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(420);
+
+  const columnKeys = useMemo(() => columns.map((c, i) => `${c}#${i}`), [columns]);
+  const planRows = useMemo(
+    () => (grid?.rows || []).map((r, i) => ({ key: `p#${i}`, text: r.map(text).join('  ') })),
+    [grid],
+  );
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 420));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [view]);
+
+  useEffect(() => {
+    if (!colMenuOpen && !ctxMenu) return;
+    const onDown = (e: globalThis.MouseEvent) => {
+      if (colMenuOpen && colMenuRef.current && !colMenuRef.current.contains(e.target as Node)) {
+        setColMenuOpen(false);
+      }
+      if (ctxMenu && ctxRef.current && !ctxRef.current.contains(e.target as Node)) {
+        setCtxMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setColMenuOpen(false);
+        setCtxMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [colMenuOpen, ctxMenu]);
+
+  function flash(msg: string) {
+    setToast(msg);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2000);
+  }
+
+  const resultKeys = output.results.map((_, i) => 'Set ' + (i + 1));
+  const paged = !!(object && source.kind !== 'odbc');
+
+  // Parse active server sort column & direction when browsing a table
+  const serverSortInfo = useMemo(() => {
+    if (!currentSort) return { col: '', desc: false };
+    const m = currentSort.trim().match(/^["`]?([^"`\s]+)["`]?\s*(DESC|ASC)?$/i);
+    return m ? { col: m[1], desc: (m[2] || '').toUpperCase() === 'DESC' } : { col: '', desc: false };
+  }, [currentSort]);
+
+  const targetObj = object || editableObject;
+
+  const fkByCol = useMemo(() => {
+    const map = new Map<string, { table: string; to: string }>();
+    if (!targetObj) return map;
+    for (const l of targetObj.links) {
+      map.set(l.from, { table: l.table, to: l.to || 'id' });
+    }
+    return map;
+  }, [targetObj]);
+
+  const pkCols = useMemo(
+    () => new Set((targetObj?.cols.filter((c) => c.pk).map((c) => c.name.toLowerCase())) || []),
+    [targetObj],
+  );
+
+  const editable = !!(
+    source.kind !== 'local' &&
+    (source.kind !== 'sqlite' || source.writable) &&
+    targetObj?.type === 'table' &&
+    pkCols.size > 0 &&
+    Array.from(pkCols).every((pk) => columns.some((c) => c.toLowerCase() === pk))
+  );
+
+  // Ordered visible column indices (pinned columns first)
+  const visibleColIndices = useMemo(() => {
+    const all = columns.map((_, i) => i).filter((i) => !hiddenCols.has(i));
+    const pinned = all.filter((i) => pinnedCols.has(i));
+    const rest = all.filter((i) => !pinnedCols.has(i));
+    return [...pinned, ...rest];
+  }, [columns, hiddenCols, pinnedCols]);
+
+  // Indexed rows preserving original row index for staged edits
+  const indexedRows = useMemo(() => {
+    const base = (grid?.rows || []).map((r, origIdx) => ({ r, origIdx }));
+    const filtered = !filter
+      ? base
+      : base.filter(({ r }) => r.some((v) => text(v).toLowerCase().includes(filter.toLowerCase())));
+    if (!paged && clientSort.col >= 0) {
+      filtered.sort(
+        (a, b) =>
+          (clientSort.desc ? -1 : 1) *
+          text(a.r[clientSort.col]).localeCompare(text(b.r[clientSort.col]), undefined, { numeric: true }),
+      );
+    }
+    return filtered;
+  }, [grid, filter, paged, clientSort]);
+
+  const first = paged ? page * 100 : offset;
+  const pageSlice = paged ? indexedRows : indexedRows.slice(offset, offset + 100);
+
+  // Row virtualization math
+  const rowH = density === 'compact' ? 25 : 30;
+  const overscan = 10;
+  const totalVisible = pageSlice.length;
+  const startIdx = Math.max(0, Math.floor(scrollTop / rowH) - overscan);
+  const endIdx = Math.min(totalVisible, Math.ceil((scrollTop + viewportH) / rowH) + overscan);
+  const padTop = startIdx * rowH;
+  const padBottom = Math.max(0, (totalVisible - endIdx) * rowH);
+  const windowRows = pageSlice.slice(startIdx, endIdx);
+
+  const pendingCount = staged.updates.size + staged.deletes.size + staged.inserts.length;
+
+  function effectiveCell(origIdx: number, colIdx: number, original: Cell): Cell {
+    const rowMap = staged.updates.get(origIdx);
+    return rowMap && rowMap.has(colIdx) ? rowMap.get(colIdx)! : original;
+  }
+
+  function stageUpdate(origIdx: number, colIdx: number, newVal: Cell, original: Cell) {
+    setStaged((prev) => {
+      const updates = new Map(prev.updates);
+      const rowMap = new Map(updates.get(origIdx) || []);
+      if (newVal === original || (typeof original === 'number' && String(original) === newVal)) {
+        rowMap.delete(colIdx);
+      } else {
+        rowMap.set(colIdx, newVal);
+      }
+      if (rowMap.size) updates.set(origIdx, rowMap);
+      else updates.delete(origIdx);
+      return { ...prev, updates };
+    });
+  }
+
+  function stageInsertUpdate(insertId: string, colIdx: number, newVal: Cell) {
+    setStaged((prev) => ({
+      ...prev,
+      inserts: prev.inserts.map((ins) =>
+        ins.id === insertId
+          ? { ...ins, values: ins.values.map((v, i) => (i === colIdx ? newVal : v)) }
+          : ins,
+      ),
+    }));
+  }
+
+  function buildStagedSql(): string {
+    if (!targetObj) return '';
+    const table = qualified(source, targetObj);
+    const qCols = columns.map((c) => quote(source, c));
+    const pkIndices = columns
+      .map((c, i) => (pkCols.has(c.toLowerCase()) ? i : -1))
+      .filter((i) => i >= 0);
+    const whereIndices = pkIndices.length ? pkIndices : columns.map((_, i) => i);
+    const stmts: string[] = [];
+
+    for (const ins of staged.inserts) {
+      const colList: string[] = [];
+      const valList: string[] = [];
+      for (let i = 0; i < columns.length; i += 1) {
+        const val = ins.values[i];
+        const isPk = pkCols.has(columns[i].toLowerCase());
+        if (isPk && (val === null || val === '')) continue;
+        colList.push(qCols[i]);
+        valList.push(literal(val));
+      }
+      if (colList.length) {
+        stmts.push(`INSERT INTO ${table} (${colList.join(', ')}) VALUES (${valList.join(', ')});`);
+      } else {
+        stmts.push(`INSERT INTO ${table} DEFAULT VALUES;`);
+      }
+    }
+    for (const [origIdx, colMap] of staged.updates.entries()) {
+      if (staged.deletes.has(origIdx)) continue;
+      const origRow = grid?.rows[origIdx];
+      if (!origRow) continue;
+      const sets: string[] = [];
+      for (const [ci, val] of colMap.entries()) {
+        sets.push(`${qCols[ci]} = ${literal(val)}`);
+      }
+      if (!sets.length) continue;
+      const wheres = whereIndices.map((i) => eqPredicate(source, columns[i], origRow[i]));
+      stmts.push(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${wheres.join(' AND ')};`);
+    }
+    for (const origIdx of staged.deletes) {
+      const origRow = grid?.rows[origIdx];
+      if (!origRow) continue;
+      const wheres = whereIndices.map((i) => eqPredicate(source, columns[i], origRow[i]));
+      stmts.push(`DELETE FROM ${table} WHERE ${wheres.join(' AND ')};`);
+    }
+    return stmts.join('\n');
+  }
+
+  function commitStaged() {
+    try {
+      const sql = buildStagedSql();
+      if (!sql) return;
+      const single = pendingCount === 1;
+      setPreviewSql('');
+      change(sql, single);
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function handleHeaderClick(colIdx: number) {
+    const colName = columns[colIdx];
+    if (paged && object) {
+      const nextDesc = serverSortInfo.col === colName && !serverSortInfo.desc;
+      const nextSort = `${quote(source, colName)} ${nextDesc ? 'DESC' : 'ASC'}`;
+      load(browse(source, object, 0, currentWhere || '', nextSort), 0, currentWhere || '', nextSort, rules, filterMode);
+    } else {
+      setClientSort((prev) => ({ col: colIdx, desc: prev.col === colIdx && !prev.desc }));
+    }
+  }
+
+  function applyWhere(nextWhere: string, nextRules = rules, nextMode = filterMode) {
+    if (!object) return;
+    load(browse(source, object, 0, nextWhere, currentSort || ''), 0, nextWhere, currentSort || '', nextRules, nextMode);
+  }
+
+  function loadPage(p: number, reset = false) {
+    if (!object) return;
+    const w = reset ? '' : currentWhere || '';
+    const s = reset ? '' : currentSort || '';
+    if (reset) {
+      setRawWhere('');
+      setRules([{ id: uuid(), logic: 'AND', column: object.cols[0]?.name || '', operator: '=', value: '' }]);
+    }
+    load(browse(source, object, p, w, s), p, w, s, reset ? undefined : rules, filterMode);
+  }
+
+  function startColResize(e: MouseEvent, colIdx: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const origW = colWidths[colIdx] || 120;
+    const onMove = (mv: globalThis.MouseEvent) => {
+      const w = Math.max(54, Math.min(560, origW + (mv.clientX - startX)));
+      setColWidths((prev) => prev.map((v, i) => (i === colIdx ? w : v)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
+  function copyWithFormat(fmt: CopyFormat, targetRows: Cell[][], colIdx = 0) {
+    try {
+      const content = formatRowsForCopy(source, object, columns, targetRows, fmt, colIdx);
+      void navigator.clipboard.writeText(content);
+      flash(`Copied as ${fmt.toUpperCase()}`);
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function toggleDensity() {
+    const next: Density = density === 'compact' ? 'cozy' : 'compact';
+    setDensity(next);
+    localStorage.setItem('vcore.db.density', next);
+  }
+
+  function openCellEditor(rowKey: string, colIdx: number, val: Cell) {
+    if (!editable) return;
+    if (!rowKey.startsWith('ins:') && pkCols.has((columns[colIdx] || '').toLowerCase())) {
+      flash('Primary key columns cannot be edited on existing rows.');
+      return;
+    }
+    if (val !== null && typeof val === 'object') {
+      flash('Binary values cannot be edited inline.');
+      return;
+    }
+    setEditingCell({ rowKey, colIdx, value: val === null ? '' : String(val) });
+  }
+
+  function finishCellEdit(commit: boolean) {
+    if (!editingCell) return;
+    if (commit) {
+      if (editingCell.rowKey.startsWith('ins:')) {
+        const insId = editingCell.rowKey.slice(4);
+        stageInsertUpdate(insId, editingCell.colIdx, editingCell.value);
+      } else {
+        const origIdx = Number(editingCell.rowKey.slice(4));
+        const origVal = grid?.rows[origIdx]?.[editingCell.colIdx] ?? null;
+        stageUpdate(origIdx, editingCell.colIdx, parseTypedInput(editingCell.value, origVal), origVal);
+      }
+    }
+    setEditingCell(null);
+  }
+
+  // Compute left sticky offsets for pinned columns
+  const pinnedOffsets = useMemo(() => {
+    const map = new Map<number, number>();
+    let left = 38; // row number column width
+    for (const ci of visibleColIndices) {
+      if (pinnedCols.has(ci)) {
+        map.set(ci, left);
+        left += colWidths[ci] || 120;
+      }
+    }
+    return map;
+  }, [visibleColIndices, pinnedCols, colWidths]);
+
+  const filteredRawRows = useMemo(() => indexedRows.map((x) => x.r), [indexedRows]);
+
+  return (
+    <section className="db-results">
+      <div className="db-bar db-results-header">
+        {(
+          [
+            ['Results', Table2],
+            ['Chart', ChartColumn],
+            ['Plan', Network],
+            ['Messages', Terminal],
+          ] as const
+        ).map(([name, Icon]) =>
+          name !== 'Plan' || plan ? (
+            <Action key={name} icon={Icon} label={name} active={name === view} click={() => show(name)} />
+          ) : null,
+        )}
+        <span className="grow" />
+        {toast && <span className="db-toast">{toast}</span>}
+        <small>{output.ms} ms</small>
+        <Action
+          icon={Rows3}
+          title={density === 'compact' ? 'Switch to cozy rows' : 'Switch to compact rows'}
+          active={density === 'compact'}
+          click={toggleDensity}
+        />
+        <Action icon={Download} title="Export filtered rows" click={() => exportRows({ ...grid, rows: filteredRawRows })} />
+      </div>
+
+      {view === 'Messages' ? (
+        <div className="db-scroll db-body">
+          {output.results.map((g, i) => (
+            <p key={resultKeys[i]}>
+              Statement {i + 1} · {g.rows.length} rows returned · {Math.max(0, g.affected)} affected
+              {g.truncated ? ' · Truncated at 1,000 rows (use Export to stream full results)' : ''}
+            </p>
+          ))}
+        </div>
+      ) : view === 'Chart' ? (
+        <div className="db-scroll">
+          {grid && <Chart grid={{ ...grid, rows: filteredRawRows }} onPin={onPinChart} />}
+        </div>
+      ) : view === 'Plan' ? (
+        <div className="db-scroll db-body">
+          {planRows.map((p) => (
+            <pre key={p.key}>{p.text}</pre>
+          ))}
+        </div>
+      ) : (
+        <>
+          <div className="db-bar db-filter">
+            {output.results.length > 1 && (
+              <Choice
+                options={resultKeys}
+                value={'Set ' + (index + 1)}
+                set={(v) => {
+                  const nextIdx = Number(v.slice(4)) - 1;
+                  const nextGrid = output.results[nextIdx];
+                  select(nextIdx);
+                  setClientSort({ col: -1, desc: false });
+                  setOffset(0);
+                  setFilter('');
+                  setColWidths(measureColumnWidths(nextGrid?.columns || [], nextGrid?.rows || []));
+                  setHiddenCols(new Set());
+                  setPinnedCols(new Set());
+                  setStaged(emptyStage());
+                  setSelectedRows(new Set());
+                  setEditingCell(null);
+                }}
+              />
+            )}
+            <Filter size={12} />
+            <input
+              placeholder="Quick filter loaded rows..."
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setOffset(0);
+              }}
+            />
+            {paged && (
+              <Action
+                label={currentWhere ? 'Where (active)' : 'Where'}
+                active={filterOpen || !!currentWhere}
+                click={() => setFilterOpen(!filterOpen)}
+              />
+            )}
+            <Action
+              icon={Plus}
+              label="New row"
+              disabled={!editable}
+              title={editable ? 'Stage a new row at the top' : 'Read-only result (needs writable table with primary key)'}
+              click={() =>
+                setStaged((prev) => ({
+                  ...prev,
+                  inserts: [{ id: uuid(), values: columns.map(() => null) }, ...prev.inserts],
+                }))
+              }
+            />
+            <Action
+              icon={Trash2}
+              label={selectedRows.size ? `Delete (${selectedRows.size})` : 'Delete'}
+              disabled={!editable || selectedRows.size === 0}
+              title={editable ? 'Mark selected rows for deletion' : 'Read-only result'}
+              click={() => {
+                setStaged((prev) => {
+                  const deletes = new Set(prev.deletes);
+                  for (const idx of selectedRows) deletes.add(idx);
+                  return { ...prev, deletes };
+                });
+                setSelectedRows(new Set());
+              }}
+            />
+            <div className="db-popover-wrap" ref={colMenuRef}>
+              <Action
+                icon={Columns3}
+                title="Show, hide, or pin columns"
+                active={colMenuOpen || hiddenCols.size > 0 || pinnedCols.size > 0}
+                click={() => setColMenuOpen(!colMenuOpen)}
+              />
+              {colMenuOpen && (
+                <div className="db-popover oc-surface-floating">
+                  <div className="db-popover-head">
+                    <strong>Columns ({columns.length - hiddenCols.size}/{columns.length})</strong>
+                    <button
+                      type="button"
+                      className="db-link-btn"
+                      onClick={() => {
+                        setHiddenCols(new Set());
+                        setPinnedCols(new Set());
+                      }}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div className="db-popover-list">
+                    {columns.map((c, i) => (
+                      <div key={columnKeys[i]} className="db-popover-row">
+                        <label className="db-check">
+                          <input
+                            type="checkbox"
+                            checked={!hiddenCols.has(i)}
+                            onChange={(e) => {
+                              setHiddenCols((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.delete(i);
+                                else if (next.size < columns.length - 1) next.add(i);
+                                return next;
+                              });
+                            }}
+                          />
+                          <span className="truncate">{c}</span>
+                        </label>
+                        <button
+                          type="button"
+                          className={'db-pin-btn' + (pinnedCols.has(i) ? ' db-pinned' : '')}
+                          title={pinnedCols.has(i) ? 'Unpin column' : 'Pin column left'}
+                          onClick={() =>
+                            setPinnedCols((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(i)) next.delete(i);
+                              else next.add(i);
+                              return next;
+                            })
+                          }
+                        >
+                          <Pin size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <Action
+              icon={Copy}
+              title="Copy loaded rows (TSV)"
+              click={() => copyWithFormat('tsv', filteredRawRows)}
+            />
+            <span className="db-grid-status" title={editable && targetObj ? `Editable table: ${objectKey(targetObj)} (double-click cells to edit)` : 'Read-only (local DB, join/view, or missing primary key)'}>
+              {editable && targetObj ? (
+                <>
+                  <Database size={11} /> {objectKey(targetObj)}
+                </>
+              ) : (
+                'Read-only'
+              )}
+            </span>
+          </div>
+
+          {filterOpen && paged && (
+            <div className="db-filter-builder">
+              <div className="db-fb-head">
+                <Action
+                  label={filterMode === 'builder' ? 'Builder' : 'Raw SQL'}
+                  active
+                  click={() => setFilterMode(filterMode === 'builder' ? 'raw' : 'builder')}
+                />
+                {filterMode === 'builder' && (
+                  <Action
+                    icon={Plus}
+                    label="Condition"
+                    click={() =>
+                      setRules((prev) => [
+                        ...prev,
+                        { id: uuid(), logic: 'AND', column: columns[0] || '', operator: '=', value: '' },
+                      ])
+                    }
+                  />
+                )}
+                <span className="grow" />
+                <Action
+                  primary
+                  label="Apply filter"
+                  click={() => {
+                    const nextW =
+                      filterMode === 'raw' ? rawWhere.trim() : buildWhereClause(source, rules);
+                    setRawWhere(nextW);
+                    applyWhere(nextW, rules, filterMode);
+                  }}
+                />
+                <Action label="Reset" click={() => loadPage(0, true)} />
+              </div>
+              {filterMode === 'raw' ? (
+                <input
+                  className="db-raw-where border"
+                  placeholder="SQL WHERE condition, e.g. status = 'active' AND id > 10"
+                  value={rawWhere}
+                  onChange={(e) => setRawWhere(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') applyWhere(rawWhere.trim(), rules, 'raw');
+                  }}
+                />
+              ) : (
+                <div className="db-fb-rows">
+                  {rules.map((r, idx) => (
+                    <div key={r.id} className="db-fb-row">
+                      {idx === 0 ? (
+                        <span className="db-fb-tag">WHERE</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="db-fb-logic"
+                          onClick={() =>
+                            setRules((prev) =>
+                              prev.map((x) =>
+                                x.id === r.id ? { ...x, logic: x.logic === 'AND' ? 'OR' : 'AND' } : x,
+                              ),
+                            )
+                          }
+                        >
+                          {r.logic}
+                        </button>
+                      )}
+                      <Choice
+                        value={r.column || columns[0] || ''}
+                        options={columns}
+                        set={(col) =>
+                          setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, column: col } : x)))
+                        }
+                      />
+                      <Choice
+                        value={r.operator}
+                        options={[...FILTER_OPERATORS]}
+                        set={(operator) =>
+                          setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, operator } : x)))
+                        }
+                      />
+                      {r.operator !== 'IS NULL' && r.operator !== 'IS NOT NULL' && (
+                        <input
+                          className="border db-fb-input"
+                          placeholder={
+                            r.operator === 'IN'
+                              ? 'a, b, c'
+                              : r.operator === 'BETWEEN'
+                                ? 'min, max'
+                                : 'Value'
+                          }
+                          value={r.value}
+                          onChange={(e) =>
+                            setRules((prev) =>
+                              prev.map((x) => (x.id === r.id ? { ...x, value: e.target.value } : x)),
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              const nextW = buildWhereClause(source, rules);
+                              setRawWhere(nextW);
+                              applyWhere(nextW, rules, 'builder');
+                            }
+                          }}
+                        />
+                      )}
+                      {rules.length > 1 && (
+                        <Action
+                          icon={X}
+                          title="Remove condition"
+                          click={() => setRules((prev) => prev.filter((x) => x.id !== r.id))}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {pendingCount > 0 && (
+            <div className="db-pending-bar">
+              <span>
+                <strong>{pendingCount}</strong> pending change{pendingCount === 1 ? '' : 's'}
+                {staged.updates.size ? ` · ${staged.updates.size} edited` : ''}
+                {staged.inserts.length ? ` · ${staged.inserts.length} inserted` : ''}
+                {staged.deletes.size ? ` · ${staged.deletes.size} deleted` : ''}
+              </span>
+              <span className="grow" />
+              <Action
+                icon={Eye}
+                label="Preview SQL"
+                click={() => {
+                  try {
+                    setPreviewSql(buildStagedSql());
+                  } catch (e) {
+                    flash(e instanceof Error ? e.message : String(e));
+                  }
+                }}
+              />
+              <Action
+                icon={RotateCcw}
+                label="Discard"
+                click={() => {
+                  setStaged(emptyStage());
+                  setEditingCell(null);
+                }}
+              />
+              <Action
+                icon={Check}
+                label="Apply changes"
+                primary
+                disabled={disabled}
+                click={commitStaged}
+              />
+            </div>
+          )}
+
+          <div
+            ref={scrollRef}
+            className={'db-scroll db-grid ' + (density === 'compact' ? 'db-grid-compact' : 'db-grid-cozy')}
+            onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th className="db-gutter-col">
+                    {editable ? (
+                      <input
+                        type="checkbox"
+                        className="db-gutter-check"
+                        title="Select all visible rows"
+                        checked={pageSlice.length > 0 && pageSlice.every(({ origIdx }) => selectedRows.has(origIdx))}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedRows(new Set(pageSlice.map((x) => x.origIdx)));
+                          } else {
+                            setSelectedRows(new Set());
+                          }
+                        }}
+                      />
+                    ) : (
+                      '#'
+                    )}
+                  </th>
+                  {visibleColIndices.map((ci) => {
+                    const colName = columns[ci];
+                    const isSorted = paged
+                      ? serverSortInfo.col === colName
+                      : clientSort.col === ci;
+                    const isDesc = paged ? serverSortInfo.desc : clientSort.desc;
+                    const pinLeft = pinnedOffsets.get(ci);
+                    const isPk = pkCols.has(colName.toLowerCase());
+                    const isFk = fkByCol.has(colName);
+                    return (
+                      <th
+                        key={`${colName}:${ci}`}
+                        style={{
+                          width: colWidths[ci] || 120,
+                          minWidth: colWidths[ci] || 120,
+                          maxWidth: colWidths[ci] || 120,
+                          ...(pinLeft !== undefined ? { left: pinLeft, zIndex: 3 } : {}),
+                        }}
+                        className={pinLeft !== undefined ? 'db-col-pinned' : ''}
+                      >
+                        <button type="button" onClick={() => handleHeaderClick(ci)} title={colName}>
+                          {isPk && <KeyRound size={10} className="db-icon-pk" />}
+                          {!isPk && isFk && <Link2 size={10} className="db-icon-fk" />}
+                          <span className="truncate">{colName}</span>
+                          {isSorted && (isDesc ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+                        </button>
+                        <span
+                          className="db-col-resizer"
+                          onMouseDown={(e) => startColResize(e, ci)}
+                        />
+                      </th>
+                    );
+                  })}
+                  <th className="db-filler-col" />
+                </tr>
+              </thead>
+              <tbody>
+                {staged.inserts.map((ins, iIdx) => (
+                  <tr key={ins.id} className="db-row-insert">
+                    <td className="db-gutter-col">
+                      <button
+                        type="button"
+                        className="db-del-insert"
+                        title="Remove staged row"
+                        onClick={() =>
+                          setStaged((prev) => ({
+                            ...prev,
+                            inserts: prev.inserts.filter((x) => x.id !== ins.id),
+                          }))
+                        }
+                      >
+                        +{iIdx + 1}
+                      </button>
+                    </td>
+                    {visibleColIndices.map((ci) => {
+                      const val = ins.values[ci];
+                      const rKey = 'ins:' + ins.id;
+                      const isEd = editingCell?.rowKey === rKey && editingCell.colIdx === ci;
+                      const pinLeft = pinnedOffsets.get(ci);
+                      return (
+                        <td
+                          key={ci}
+                          style={{
+                            width: colWidths[ci] || 120,
+                            maxWidth: colWidths[ci] || 120,
+                            ...(pinLeft !== undefined ? { left: pinLeft } : {}),
+                          }}
+                          className={pinLeft !== undefined ? 'db-col-pinned' : ''}
+                          onClick={() => openCellEditor(rKey, ci, val)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setCtxMenu({ x: e.clientX, y: e.clientY, rowIdx: -1, row: ins.values, colIdx: ci, isInsert: ins.id });
+                          }}
+                        >
+                          {isEd ? (
+                            <input
+                              autoFocus
+                              className="db-cell-input"
+                              value={editingCell.value}
+                              onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                              onBlur={() => finishCellEdit(true)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  finishCellEdit(true);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  finishCellEdit(false);
+                                }
+                              }}
+                            />
+                          ) : (
+                            <span className={val === null ? 'db-null-pill' : ''}>{text(val)}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="db-filler-col" />
+                  </tr>
+                ))}
+
+                {padTop > 0 && (
+                  <tr className="db-spacer-row" style={{ height: padTop }}>
+                    <td colSpan={visibleColIndices.length + 2} />
+                  </tr>
+                )}
+
+                {windowRows.map(({ r, origIdx }, localIdx) => {
+                  const displayIdx = startIdx + localIdx;
+                  const isDeleted = staged.deletes.has(origIdx);
+                  const isSelected = selectedRows.has(origIdx);
+                  const rowEdits = staged.updates.get(origIdx);
+                  return (
+                    <tr
+                      key={origIdx}
+                      className={
+                        isDeleted
+                          ? 'db-row-delete'
+                          : rowEdits
+                            ? 'db-row-dirty'
+                            : isSelected
+                              ? 'db-row-selected'
+                              : ''
+                      }
+                    >
+                      <td
+                        className="db-gutter-col"
+                        onClick={() => {
+                          if (editable) {
+                            setSelectedRows((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(origIdx)) next.delete(origIdx);
+                              else next.add(origIdx);
+                              return next;
+                            });
+                          } else {
+                            setInspectCell({ col: columns[0] || '', value: r[0] ?? null, row: r });
+                          }
+                        }}
+                        onDoubleClick={() => setInspectCell({ col: columns[0] || '', value: r[0] ?? null, row: r })}
+                        title={editable ? 'Click to select row, double-click to inspect' : 'Inspect row'}
+                      >
+                        {editable ? (
+                          <input
+                            type="checkbox"
+                            className="db-gutter-check"
+                            checked={isSelected}
+                            onChange={() => {}}
+                            aria-label={`Select row ${first + displayIdx + 1}`}
+                          />
+                        ) : (
+                          first + displayIdx + 1
+                        )}
+                      </td>
+                      {visibleColIndices.map((ci) => {
+                        const origVal = r[ci];
+                        const val = effectiveCell(origIdx, ci, origVal);
+                        const isDirty = rowEdits?.has(ci) || false;
+                        const rKey = 'row:' + origIdx;
+                        const isEd = editingCell?.rowKey === rKey && editingCell.colIdx === ci;
+                        const pinLeft = pinnedOffsets.get(ci);
+                        const isNum = typeof val === 'number';
+                        const isBool = typeof val === 'boolean';
+                        const fk = fkByCol.get(columns[ci]);
+                        return (
+                          <td
+                            key={ci}
+                            style={{
+                              width: colWidths[ci] || 120,
+                              maxWidth: colWidths[ci] || 120,
+                              ...(pinLeft !== undefined ? { left: pinLeft } : {}),
+                            }}
+                            className={[
+                              pinLeft !== undefined ? 'db-col-pinned' : '',
+                              isDirty ? 'db-cell-dirty' : '',
+                              isNum ? 'db-cell-num' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                            onDoubleClick={() => {
+                              if (editable && !isDeleted) openCellEditor(rKey, ci, val);
+                              else setInspectCell({ col: columns[ci], value: val, row: r });
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setCtxMenu({ x: e.clientX, y: e.clientY, rowIdx: origIdx, row: r, colIdx: ci });
+                            }}
+                          >
+                            {isEd ? (
+                              <input
+                                autoFocus
+                                className="db-cell-input"
+                                value={editingCell.value}
+                                onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
+                                onBlur={() => finishCellEdit(true)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    finishCellEdit(true);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    finishCellEdit(false);
+                                  } else if (e.key === 'Tab') {
+                                    e.preventDefault();
+                                    finishCellEdit(true);
+                                    const pos = visibleColIndices.indexOf(ci);
+                                    const nextCi = visibleColIndices[pos + (e.shiftKey ? -1 : 1)];
+                                    if (nextCi !== undefined) {
+                                      openCellEditor(rKey, nextCi, effectiveCell(origIdx, nextCi, r[nextCi]));
+                                    }
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <div className="db-cell-inner">
+                                <span
+                                  className={
+                                    val === null
+                                      ? 'db-null-pill'
+                                      : isBool
+                                        ? 'db-bool-pill'
+                                        : typeof val === 'object'
+                                          ? 'db-blob-pill'
+                                          : columns[ci] === 'status'
+                                            ? 'db-badge'
+                                            : 'truncate'
+                                  }
+                                  title={val === null ? 'NULL' : text(val)}
+                                >
+                                  {text(val)}
+                                </span>
+                                {fk && val !== null && openRelated && (
+                                  <button
+                                    type="button"
+                                    className="db-fk-jump"
+                                    title={`Jump to ${fk.table}.${fk.to} = ${text(val)}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openRelated(fk.table, fk.to, val);
+                                    }}
+                                  >
+                                    <ExternalLink size={10} />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="db-filler-col" />
+                    </tr>
+                  );
+                })}
+
+                {padBottom > 0 && (
+                  <tr className="db-spacer-row" style={{ height: padBottom }}>
+                    <td colSpan={visibleColIndices.length + 2} />
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            {!pageSlice.length && !staged.inserts.length && <p className="db-empty">No matching rows.</p>}
+          </div>
+
+          <div className="db-bar db-pager">
+            <span>
+              {indexedRows.length ? first + 1 : 0} - {first + pageSlice.length}{' '}
+              {paged ? 'on this page' : 'of ' + indexedRows.length}
+              {grid?.truncated ? ' · Truncated (1,000 cap)' : ''}
+              {editable ? ' · Double-click cell to edit' : ''}
+            </span>
+            <span className="grow" />
+            <Action
+              icon={ChevronLeft}
+              title="Previous page"
+              disabled={disabled || first === 0}
+              click={() => (paged ? loadPage(page - 1) : setOffset(Math.max(0, offset - 100)))}
+            />
+            <Action
+              icon={ChevronRight}
+              title="Next page"
+              disabled={disabled || (paged ? (grid?.rows.length || 0) < 100 : indexedRows.length <= offset + 100)}
+              click={() => (paged ? loadPage(page + 1) : setOffset(offset + 100))}
+            />
+          </div>
+        </>
+      )}
+
+      {ctxMenu && (
+        <div
+          ref={ctxRef}
+          className="db-ctx-menu oc-surface-floating"
+          style={{
+            left: Math.min(ctxMenu.x, window.innerWidth - 220),
+            top: Math.min(ctxMenu.y, window.innerHeight - 310),
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const v = ctxMenu.isInsert
+                ? ctxMenu.row[ctxMenu.colIdx]
+                : effectiveCell(ctxMenu.rowIdx, ctxMenu.colIdx, ctxMenu.row[ctxMenu.colIdx]);
+              void navigator.clipboard.writeText(v === null ? '' : text(v));
+              flash('Copied cell value');
+              setCtxMenu(null);
+            }}
+          >
+            <Copy size={12} /> Copy cell value
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const v = ctxMenu.isInsert
+                ? ctxMenu.row[ctxMenu.colIdx]
+                : effectiveCell(ctxMenu.rowIdx, ctxMenu.colIdx, ctxMenu.row[ctxMenu.colIdx]);
+              setInspectCell({ col: columns[ctxMenu.colIdx], value: v, row: ctxMenu.row });
+              setCtxMenu(null);
+            }}
+          >
+            <Eye size={12} /> Inspect cell / JSON
+          </button>
+          {paged && object && (
+            <>
+              <div className="db-ctx-sep" />
+              <button
+                type="button"
+                onClick={() => {
+                  const col = columns[ctxMenu.colIdx];
+                  const val = ctxMenu.row[ctxMenu.colIdx];
+                  const w = eqPredicate(source, col, val);
+                  setRawWhere(w);
+                  applyWhere(w);
+                  setCtxMenu(null);
+                }}
+              >
+                <Filter size={12} /> Filter by this value
+              </button>
+            </>
+          )}
+          {fkByCol.has(columns[ctxMenu.colIdx]) && openRelated && ctxMenu.row[ctxMenu.colIdx] !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                const fk = fkByCol.get(columns[ctxMenu.colIdx])!;
+                openRelated(fk.table, fk.to, ctxMenu.row[ctxMenu.colIdx]);
+                setCtxMenu(null);
+              }}
+            >
+              <ExternalLink size={12} /> Jump to {fkByCol.get(columns[ctxMenu.colIdx])!.table}
+            </button>
+          )}
+          <div className="db-ctx-sep" />
+          <button type="button" onClick={() => { copyWithFormat('insert', [ctxMenu.row]); setCtxMenu(null); }}>
+            Copy row as SQL INSERT
+          </button>
+          <button type="button" onClick={() => { copyWithFormat('update', [ctxMenu.row]); setCtxMenu(null); }}>
+            Copy row as SQL UPDATE
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              copyWithFormat('in', filteredRawRows.slice(0, 200), ctxMenu.colIdx);
+              setCtxMenu(null);
+            }}
+          >
+            Copy column as SQL IN (...)
+          </button>
+          <button type="button" onClick={() => { copyWithFormat('json', [ctxMenu.row]); setCtxMenu(null); }}>
+            Copy row as JSON
+          </button>
+          <button type="button" onClick={() => { copyWithFormat('markdown', [ctxMenu.row]); setCtxMenu(null); }}>
+            Copy row as Markdown
+          </button>
+          {editable && (
+            <>
+              <div className="db-ctx-sep" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.isInsert) stageInsertUpdate(ctxMenu.isInsert, ctxMenu.colIdx, null);
+                  else stageUpdate(ctxMenu.rowIdx, ctxMenu.colIdx, null, ctxMenu.row[ctxMenu.colIdx]);
+                  setCtxMenu(null);
+                }}
+              >
+                Set cell to NULL
+              </button>
+              {!ctxMenu.isInsert && (
+                <button
+                  type="button"
+                  className="db-ctx-danger"
+                  onClick={() => {
+                    setStaged((prev) => {
+                      const deletes = new Set(prev.deletes);
+                      if (deletes.has(ctxMenu.rowIdx)) deletes.delete(ctxMenu.rowIdx);
+                      else deletes.add(ctxMenu.rowIdx);
+                      return { ...prev, deletes };
+                    });
+                    setCtxMenu(null);
+                  }}
+                >
+                  <Trash2 size={12} /> {staged.deletes.has(ctxMenu.rowIdx) ? 'Undo delete row' : 'Stage delete row'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {inspectCell && (
+        <Dialog title={`Inspect · ${inspectCell.col}`} close={() => setInspectCell(null)} wide>
+          {(() => {
+            const { formatted, isJson } = prettyCell(inspectCell.value);
+            return (
+              <>
+                <div className="db-row">
+                  <span className="db-badge">
+                    {inspectCell.value === null
+                      ? 'NULL'
+                      : isJson
+                        ? 'JSON'
+                        : typeof inspectCell.value}
+                  </span>
+                  <small>{formatted.length} chars</small>
+                  <span className="grow" />
+                  <Action
+                    icon={Copy}
+                    label="Copy value"
+                    click={() => {
+                      void navigator.clipboard.writeText(formatted);
+                      flash('Copied value');
+                    }}
+                  />
+                </div>
+                <pre>{formatted}</pre>
+                <strong>Full row</strong>
+                <div className="db-inspect-grid">
+                  {columns.map((c, i) => (
+                    <div key={columnKeys[i]} className="db-inspect-item">
+                      <small>{c}</small>
+                      <span className="truncate" title={text(inspectCell.row[i])}>
+                        {text(inspectCell.row[i])}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
+        </Dialog>
+      )}
+
+      {previewSql && (
+        <Dialog title="Review staged SQL changes" close={() => setPreviewSql('')} wide>
+          <p className="db-muted">
+            These {pendingCount} change{pendingCount === 1 ? '' : 's'} will execute together inside one transaction.
+          </p>
+          <pre>{previewSql}</pre>
+          <div className="db-row">
+            <Action label="Close" click={() => setPreviewSql('')} />
+            <span className="grow" />
+            <Action primary icon={Check} label="Apply changes" disabled={disabled} click={commitStaged} />
+          </div>
+        </Dialog>
+      )}
+    </section>
+  );
+}

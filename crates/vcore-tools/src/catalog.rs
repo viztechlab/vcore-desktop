@@ -550,6 +550,143 @@ impl BuiltinRegistry {
         });
     }
 
+    /// Enable Database Studio tools EXCLUSIVELY for an active Database Studio thread.
+    /// Never registered in normal Chat, Room, or Team threads.
+    pub fn enable_database_studio(&mut self) {
+        let defs: &[(&str, &str, bool, Value)] = &[
+            (
+                "sql_schema",
+                "List tables, views, stored procedures, functions, indexes, and triggers on the active Database Studio connection. Call this before writing SQL so you reference real objects. Read-only.",
+                true,
+                json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional substring filter on object names."}}}),
+            ),
+            (
+                "sql_columns",
+                "List columns of a table or view on the active connection (name, type, primary key, nullable, default). Read-only.",
+                true,
+                json!({"type":"object","properties":{"table":{"type":"string","description":"Table name or schema.table."}},"required":["table"]}),
+            ),
+            (
+                "sql_object_definition",
+                "Read the CREATE DDL or source definition of a table, view, stored procedure, function, index, or trigger. Read-only.",
+                true,
+                json!({"type":"object","properties":{"name":{"type":"string","description":"Object name or schema.name."}},"required":["name"]}),
+            ),
+            (
+                "sql_relationships",
+                "List foreign-key relationships (from -> to) on the active connection. Pass table to filter to one table. Read-only.",
+                true,
+                json!({"type":"object","properties":{"table":{"type":"string","description":"Optional table filter."}}}),
+            ),
+            (
+                "sql_indexes",
+                "List indexes for a table (or all indexes if table is omitted). Read-only.",
+                true,
+                json!({"type":"object","properties":{"table":{"type":"string","description":"Optional table name."}}}),
+            ),
+            (
+                "sql_search",
+                "Search tables, views, stored procedures, functions, and column names by substring. Read-only.",
+                true,
+                json!({"type":"object","properties":{"term":{"type":"string","description":"Substring to search (case-insensitive)."}},"required":["term"]}),
+            ),
+            (
+                "sql_table_stats",
+                "List tables with row counts on the active connection, largest first. Read-only.",
+                true,
+                json!({"type":"object","properties":{"top":{"type":"integer","description":"Maximum tables to return (1-50, default 25)."}}}),
+            ),
+            (
+                "sql_list_connections",
+                "List configured Database Studio connections (id, name, engine, environment; never passwords). Read-only.",
+                true,
+                json!({"type":"object","properties":{}}),
+            ),
+            (
+                "sql_review",
+                "Review a SQL batch statically without running it: classify statement type (READ/WRITE/DDL/DESTRUCTIVE) and report safety risks. Read-only.",
+                true,
+                json!({"type":"object","properties":{"sql":{"type":"string","description":"SQL batch to review."}},"required":["sql"]}),
+            ),
+            (
+                "sql_validate",
+                "Validate referenced tables and alias-qualified columns in a SQL query against the real catalog without executing it. Read-only.",
+                true,
+                json!({"type":"object","properties":{"sql":{"type":"string","description":"SQL query to validate."}},"required":["sql"]}),
+            ),
+            (
+                "sql_explain",
+                "Run EXPLAIN QUERY PLAN (SQLite) or EXPLAIN (PostgreSQL/MySQL) on a read-only SELECT/WITH query to inspect scans and index usage. Read-only.",
+                true,
+                json!({"type":"object","properties":{"sql":{"type":"string","description":"Single SELECT/WITH query to explain."}},"required":["sql"]}),
+            ),
+            (
+                "sql_read",
+                "Run a read-only SELECT, WITH, PRAGMA, or SHOW query on the active Database Studio connection (capped at 200 rows) to inspect data for analysis. Rejects writes/DDL. Read-only.",
+                true,
+                json!({"type":"object","properties":{"sql":{"type":"string","description":"Single read-only query."}},"required":["sql"]}),
+            ),
+            (
+                "sql_list_tabs",
+                "List open tabs in Database Studio (id, title, isActive, table, lineCount, preview). Read-only.",
+                true,
+                json!({"type":"object","properties":{}}),
+            ),
+            (
+                "sql_active_tab",
+                "Read the currently focused Database Studio tab: id, title, table name if browsing, and full SQL text. Read-only.",
+                true,
+                json!({"type":"object","properties":{}}),
+            ),
+            (
+                "sql_create_tab",
+                "Create a new SQL query tab in Database Studio with the given title and SQL text. Updates the editor live. Set focus:true to switch to it.",
+                false,
+                json!({"type":"object","properties":{"title":{"type":"string","description":"Short tab title."},"sql":{"type":"string","description":"SQL text for the new tab."},"focus":{"type":"boolean","description":"Switch editor focus to the new tab (default true)."}},"required":["title","sql"]}),
+            ),
+            (
+                "sql_update_tab",
+                "Replace the SQL text and/or title of an existing Database Studio tab (defaults to the active tab). Preserves previous SQL for instant revert. Updates the editor live.",
+                false,
+                json!({"type":"object","properties":{"tabId":{"type":"string","description":"Optional tab id (defaults to active tab)."},"title":{"type":"string","description":"Optional exact title match when tabId is omitted."},"sql":{"type":"string","description":"Replacement SQL text."},"newTitle":{"type":"string","description":"Optional new tab title."}}}),
+            ),
+            (
+                "sql_edit_tab",
+                "Surgically replace an exact SQL snippet (oldText) with newText in a Database Studio tab (defaults to active tab). Preserves previous SQL for instant revert.",
+                false,
+                json!({"type":"object","properties":{"tabId":{"type":"string","description":"Optional tab id (defaults to active tab)."},"oldText":{"type":"string","description":"Exact snippet to replace."},"newText":{"type":"string","description":"Replacement snippet."},"replaceAll":{"type":"boolean","description":"Replace all occurrences (default false)."}},"required":["oldText","newText"]}),
+            ),
+            (
+                "sql_focus_tab",
+                "Switch Database Studio's active tab to a tab by tabId or exact title.",
+                false,
+                json!({"type":"object","properties":{"tabId":{"type":"string"},"title":{"type":"string"}}}),
+            ),
+            (
+                "sql_revert_tab",
+                "Revert the last AI edit on a Database Studio tab back to its prior SQL text (defaults to active tab).",
+                false,
+                json!({"type":"object","properties":{"tabId":{"type":"string"}}}),
+            ),
+            (
+                "sql_execute",
+                "Execute a SQL batch on the active Database Studio connection and push results directly into the active Database Studio grid. Requires user approval unless permission mode is Allow All.",
+                false,
+                json!({"type":"object","properties":{"sql":{"type":"string","description":"SQL batch to execute."},"tabId":{"type":"string","description":"Optional tab id to display results in (defaults to active tab)."}},"required":["sql"]}),
+            ),
+        ];
+        for (name, desc, read_only, params) in defs {
+            self.tools.push(ToolMetadata {
+                name: (*name).into(),
+                category: "database".into(),
+                tier: ToolTier::Core,
+                read_only: *read_only,
+                description: (*desc).into(),
+                parameters: params.clone(),
+            });
+        }
+    }
+
     /// Enable collaboration only for a live channel with a server-side handler.
     pub fn enable_team(&mut self,leader:bool){
         let text=json!({"type":"string"});

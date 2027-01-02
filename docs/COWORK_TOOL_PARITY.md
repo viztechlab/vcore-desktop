@@ -1,5 +1,11 @@
 # Cowork Desktop tool audit
 
+## Native Database Studio
+
+The [Desktop workbench](DATABASE_STUDIO.md) uses native main-window IPC, separate SQLite connections, pooled remote sessions (PostgreSQL, MySQL, and a persistent Windows .NET SQL Server/ODBC worker), full local catalog inspection (defaulting to each user's personal local database in Join mode rather than the remote Host database), and the compact Cowork ChatStage. Desktop stores drafts, layout, history, dashboards, and encrypted credentials in a dedicated profile SQLite state store, supports manual transactions and streaming file exports, and opens a full working copy via SQLite's online Backup API for safe edits or snapshot inspection. While Database Studio is open, its dedicated Agent thread dynamically attaches 20 scoped `sql_*` tools (`sql_schema`, `sql_columns`, `sql_object_definition`, `sql_relationships`, `sql_indexes`, `sql_search`, `sql_table_stats`, `sql_list_connections`, `sql_review`, `sql_validate`, `sql_explain`, `sql_read`, `sql_list_tabs`, `sql_active_tab`, `sql_create_tab`, `sql_update_tab`, `sql_edit_tab`, `sql_focus_tab`, `sql_revert_tab`, `sql_execute`) that push live updates over Socket.IO (`db_studio:sync`) and are strictly cleared when leaving Database Studio. The [gap analysis](DATABASE_STUDIO_GAP_ANALYSIS.md) lists the separate Web tool inventory.
+
+Do not use DbPool::open for browsing external files because it runs application migrations, seeds and message reconciliation. Portable app backups require asset_files::pack_backup after VACUUM INTO. The pairing gateway shares build_http_routes, so a generic SQL route there would also reach the gateway. The server filters thread settings in apply_thread_settings. Store the database conversation ID with the local connection rather than relying on an arbitrary settings key surviving creation.
+
 ## Pilot and Chat threads
 
 Pilot integration uses desktop-only Tauri IPC. The web reference in checkout <dpwise-web-checkout>/apps/web/app/ai/chat/page.tsx provides conversation and search. Automatic helper thread selection, Pilot access, pilot_verify visual review and the task drawer are native extensions. The pilot_verify tool is added per run after access checks. The static BuiltinRegistry list does not reflect these conditional tools.

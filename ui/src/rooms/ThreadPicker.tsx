@@ -40,6 +40,7 @@ export function ThreadPicker({
   onRename,
   onDelete,
   disabled,
+  placeholder,
 }: {
   threads: ThreadDto[];
   activeId: string | null;
@@ -48,6 +49,7 @@ export function ThreadPicker({
   onRename: (id: string, title: string) => void | Promise<void>;
   onDelete: (thread: ThreadDto) => void;
   disabled?: boolean;
+  placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -155,7 +157,9 @@ export function ThreadPicker({
         aria-expanded={open}
         title="Switch conversation"
       >
-        <span className="rs-picker-current">{current?.title || 'No conversation yet'}</span>
+        <span className="rs-picker-current">
+          {current?.title || placeholder || 'No conversation yet'}
+        </span>
         <ChevronDown size={13} className={'rs-picker-chevron' + (open ? ' open' : '')} />
       </button>
       {open && (

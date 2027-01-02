@@ -24,6 +24,22 @@ mod splash;
 mod updater;
 static PILOT_SERVER: OnceLock<AppState> = OnceLock::new();
 
+/// Keep database operations off the shared HTTP and pairing routes.
+#[tauri::command]
+async fn database_studio(
+    webview: tauri::Webview,
+    token: Option<String>,
+    args: Value,
+) -> Result<Value, String> {
+    if webview.label() != "main" {
+        return Err("Access denied.".into());
+    }
+    let state = PILOT_SERVER.get().ok_or("Desktop server is starting.")?;
+    vcore_server::database_studio::command(state, token, args)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn pilot_system(webview: tauri::Webview, token: Option<String>, args: Value) -> Result<Value, String> {
     if !matches!(webview.label(), "main" | "pilot-bar") {
@@ -879,6 +895,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            database_studio,
+            downloads::pick_database_file,
             performance::desktop_hidden,
             performance::memory_report,
             performance::memory_target,

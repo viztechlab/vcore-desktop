@@ -40,6 +40,7 @@ import {
   PermMode,
   readExecMode,
   readKnowledgeTab,
+  readLastNonRoomStudioTab,
   readLastThread,
   readPermMode,
   readPreviewWidth,
@@ -49,13 +50,16 @@ import {
   readRightTab,
   readRightWidth,
   readSelectedAssistant,
+  readSettingsSection,
   readSidebarOpen,
   readSidebarWidth,
+  readStudioTab,
   readThreadManualUnreadIds,
   readThreadPanel,
   readThreadReadAtMap,
   readViewMode,
   RightTab,
+  StudioTab,
   ViewMode,
   writeExecMode,
   writeKnowledgeTab,
@@ -68,6 +72,7 @@ import {
   writeRightWidth,
   writeRoomLaunch,
   writeSelectedAssistant,
+  writeSettingsSection,
   writeSidebarOpen,
   writeSidebarWidth,
   writeTheme,
@@ -421,12 +426,17 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'all' | 'conversations'>('all');
   const [settingsFocusSearchNonce, setSettingsFocusSearchNonce] = useState(0);
-  const [studioTabReq, setStudioTabReq] = useState<{ tab: 'scheduler' | 'rooms'; nonce: number } | null>(null);
+  const [studioTabReq, setStudioTabReq] = useState<{ tab: StudioTab; nonce: number } | null>(null);
   const [authUser, setAuthUser] = useState<UserDto | null>(null);
   const profile=authUser||users[0];
   /** Discord-style presence of the signed-in user (sidebar status dot + message). */
   const [myPresence, setMyPresence] = useState<PresenceSnapshot | null>(null);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('backends');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(
+    () => readSettingsSection() as SettingsSection,
+  );
+  useEffect(() => {
+    writeSettingsSection(settingsSection);
+  }, [settingsSection]);
   const [threadContext, setThreadContext] = useState<ThreadContextInfo | null>(null);
   type QueueItem = {
     text: string;
@@ -1366,6 +1376,9 @@ export function App() {
       if (pilotWindows.isNativeAvailable()) void pilotWindows.openBar();
     });
     sock.on('settings:changed', applyDesktopPrefEvent);
+    sock.on('db_studio:sync', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('vcore:db-studio-sync', { detail: payload }));
+    });
     sock.on('message:new', (ev: MessageDto | { payload?: { messageId?: string; senderId?: string; senderName?: string; content?: string } }) => {
       // Case A: Posted/persisted MessageDto from another device (or current user confirm)
       const rawMsg = ev as MessageDto;
@@ -2969,6 +2982,8 @@ export function App() {
 
   function openAutomations() {
     launchRoom(undefined);
+    writeRoomLaunch(null);
+    setActiveRoom(null);
     setStudioTabReq({ tab: 'scheduler', nonce: Date.now() });
     navigateTo('studio', activeThreadId);
     if (isMobile) setSidebarOpen(false);
@@ -4332,7 +4347,21 @@ export function App() {
           }}
           onNewRoom={() => {openRooms({ create: true }); if (isMobile) setSidebarOpen(false);}}
           onOpenAutomations={openAutomations}
-          onOpenStudio={() => {launchRoom(undefined);navigateTo(viewMode === 'studio' ? 'chat' : 'studio', activeThreadId); if (isMobile) setSidebarOpen(false);}}
+          onOpenStudio={() => {
+            const currentStudioTab = readStudioTab();
+            const leavingRoom = Boolean(activeRoom || roomLaunch || currentStudioTab === 'rooms');
+            launchRoom(undefined);
+            writeRoomLaunch(null);
+            setActiveRoom(null);
+            if (viewMode !== 'studio' || leavingRoom) {
+              const targetTab = currentStudioTab === 'rooms' ? readLastNonRoomStudioTab() : currentStudioTab;
+              setStudioTabReq({ tab: targetTab, nonce: Date.now() });
+              navigateTo('studio', activeThreadId);
+            } else {
+              navigateTo('chat', activeThreadId);
+            }
+            if (isMobile) setSidebarOpen(false);
+          }}
           generalActive={generalRoomActive}
           studioActive={viewMode === 'studio' && !generalRoomActive}
           onOpenProfile={() => {
@@ -4707,6 +4736,59 @@ export function App() {
                 navigateTo('chat', id);
               }}
               roomChat={roomChat}
+              databaseChat={{
+                threadId: activeThread?.threadType === 'ai' ? activeThread.id : undefined,
+                threads,
+                projects: projects.map((p) => ({ id: p.id, name: p.name })),
+                render: () => renderChatStage(true),
+                start: async (previous, name) => {
+                  if (composerText.trim() || workspaceFiles.length) throw new Error('Finish your current chat draft before switching conversations.');
+                  let thread = threads.find(t => t.id === previous && t.threadType === 'ai');
+                  if (!thread) {
+                    thread = await vcoreApi.createThread({
+                      title: 'Database - ' + name,
+                      settings: { mode: 'agent', permissionMode: 'ask', modelId: activeProvider?.id ?? null },
+                    });
+                    const created = thread;
+                    setThreads(prev => [created, ...prev.filter(t => t.id !== created.id)]);
+                  }
+                  openRoomThread(thread.id);
+                  setFocusComposerSignal(n => n + 1);
+                  return thread.id;
+                },
+                createNew: async (name) => {
+                  if (composerText.trim() || workspaceFiles.length) throw new Error('Finish your current chat draft before switching conversations.');
+                  const created = await vcoreApi.createThread({
+                    title: 'Database - ' + name,
+                    settings: { mode: 'agent', permissionMode: 'ask', modelId: activeProvider?.id ?? null },
+                  });
+                  setThreads(prev => [created, ...prev.filter(t => t.id !== created.id)]);
+                  openRoomThread(created.id);
+                  setFocusComposerSignal(n => n + 1);
+                  return created.id;
+                },
+                openThread: (id) => {
+                  openRoomThread(id);
+                  setFocusComposerSignal(n => n + 1);
+                },
+                renameThread: renameRoomThread,
+                deleteThread: deleteRoomThread,
+                refreshThreads: () => {
+                  void vcoreApi.listThreads().then(setThreads).catch(() => {});
+                },
+                openFullChat: (id) => {
+                  openRoomThread(id);
+                  navigateTo('chat', id);
+                },
+                openPreviewFile: (path, threadIdOverride) => openPreviewFile(path, threadIdOverride),
+                addFileToChat: (path) =>
+                  setWorkspaceFiles((files) => (files.includes(path) ? files : [...files, path])),
+                insert: text => {
+                  setComposerText(prev => [prev, text].filter(Boolean).join('\n\n'));
+                  setFocusComposerSignal(n => n + 1);
+                },
+                suggestion: findLastMatching(messages, m => m.threadId === activeThreadId && m.senderType === 'assistant')?.content?.match(/`{3}(?:sql|sqlite|mysql|postgresql|tsql)\s*\n([\s\S]*?)`{3}/i)?.[1]?.trim() ?? '',
+              }}
               serverOnline={serverOnline}
               activeThreadId={activeThreadId}
               assistants={assistants}

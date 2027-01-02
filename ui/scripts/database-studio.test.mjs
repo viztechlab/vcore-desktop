@@ -1,0 +1,290 @@
+// Run with node scripts/database-studio.test.mjs from ui/. No customer data is used.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+import tailwindcss from '@tailwindcss/vite';
+
+const server = await createServer({
+  configFile: false,
+  cacheDir: 'node_modules/.vite-database-studio',
+  plugins: [
+    tailwindcss(),
+    {
+      name: 'database-studio-test',
+      resolveId(id) {
+        if (id === '/db-entry.js') return id;
+      },
+      load(id) {
+        if (id === '/db-entry.js')
+          return [
+            "import '/src/styles/theme.css'",
+            "export {createRoot} from 'react-dom/client'",
+            "export {createElement} from 'react'",
+            "export {default as Studio} from '/src/database/DatabaseStudio.tsx'",
+          ].join(';');
+      },
+    },
+  ],
+  appType: 'custom',
+  logLevel: 'error',
+  server: { host: '127.0.0.1', port: 0, hmr: false },
+  esbuild: { jsx: 'automatic' },
+});
+server.middlewares.use((req, res, next) => {
+  if (req.url !== '/studio-test') return next();
+  res.setHeader('Content-Type', 'text/html');
+  res.end('<div id="root" style="display:flex;height:100vh"></div>');
+});
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({ channel: process.env.VCORE_TEST_BROWSER || 'chrome' });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/studio-test');
+  await page.evaluate(async () => {
+    const { createRoot, createElement, Studio } = await import('/db-entry.js');
+    window.queries = [];
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWebview: { label: 'main' } },
+      async invoke(command, { args }) {
+        if (command !== 'database_studio') throw Error('Unexpected command');
+        switch (args.op) {
+          case 'init':
+            return { key: 'isolated-test', windows: true, storedSecrets: [] };
+          case 'state_get':
+            return { value: null };
+          case 'state_put':
+          case 'history_add':
+          case 'history_clear':
+          case 'secret_save':
+          case 'secret_delete':
+          case 'pool_close':
+          case 'agent_context':
+          case 'agent_context_clear':
+            return { ok: true };
+          case 'history_list':
+            return { items: [] };
+          case 'drivers':
+            return { dsns: [] };
+          case 'databases':
+            return { databases: ['app_prod', 'analytics_db', 'master'] };
+          case 'test':
+            return { databases: ['app_prod', 'analytics_db', 'master'] };
+          case 'schema':
+            return {
+              objects: [
+                {
+                  type: 'table',
+                  name: 'cowork_threads',
+                  ddl: 'CREATE TABLE "cowork_threads" ("id" INTEGER PRIMARY KEY, "title" TEXT);',
+                  links: [{ from: 'project_id', table: 'cowork_projects', to: 'id' }],
+                  cols: [
+                    { name: 'id', type: 'INTEGER', pk: true, nullable: false },
+                    { name: 'title', type: 'TEXT', pk: false, nullable: true },
+                  ],
+                },
+                {
+                  type: 'table',
+                  name: 'cowork_projects',
+                  ddl: 'CREATE TABLE "cowork_projects" ("id" INTEGER PRIMARY KEY, "name" TEXT);',
+                  links: [],
+                  cols: [
+                    { name: 'id', type: 'INTEGER', pk: true, nullable: false },
+                    { name: 'name', type: 'TEXT', pk: false, nullable: false },
+                  ],
+                },
+                {
+                  type: 'procedure',
+                  name: 'sp_archive_threads',
+                  params: 'days INTEGER',
+                  returns: '',
+                  ddl: 'CREATE PROCEDURE sp_archive_threads(days INTEGER) LANGUAGE SQL AS $$ DELETE FROM cowork_threads; $$;',
+                  links: [],
+                  cols: [],
+                },
+              ],
+            };
+          case 'query':
+            window.queries.push(args);
+            return {
+              ms: 2,
+              results: [{ columns: ['id', 'title'], rows: [[1, 'First thread']], affected: 0, truncated: false }],
+            };
+          default:
+            throw Error('Unexpected operation ' + args.op);
+        }
+      },
+    };
+    createRoot(document.getElementById('root')).render(
+      createElement(Studio, {
+        chat: {
+          threadId: 'conversation',
+          threads: [
+            {
+              id: 'conversation',
+              title: 'Existing SQL Thread',
+              threadType: 'ai',
+              createdAt: new Date().toISOString(),
+              lastMessageAt: new Date().toISOString(),
+            },
+          ],
+          projects: [],
+          start: async () => 'conversation',
+          createNew: async () => 'conversation',
+          openThread: () => {},
+          renameThread: () => {},
+          deleteThread: () => {},
+          refreshThreads: () => {},
+          openFullChat: () => {},
+          insert: (text) => {
+            window.draft = text;
+          },
+          render: () => createElement('div', null, 'Composer fixture'),
+          suggestion: 'SELECT 42;',
+        },
+      }),
+    );
+  });
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+  const wait = (name) => page.getByText(name, { exact: true }).first().waitFor();
+  await wait('cowork_threads');
+  assert.equal(await page.evaluate(() => window.queries.length), 0);
+
+  // Single-click selects object without opening query; right-click opens SSMS-style context menu
+  await page.getByText('cowork_threads', { exact: true }).first().click();
+  assert.equal(await page.evaluate(() => window.queries.length), 0);
+  await page.getByText('cowork_threads', { exact: true }).first().click({ button: 'right' });
+  await click('Edit Top 200 Rows');
+  await wait('First thread');
+  assert.match(await page.evaluate(() => window.queries[0].sql), /^SELECT \* FROM "cowork_threads"/);
+  const rowHeight = await page.locator('.db-grid tbody tr td').first().evaluate((el) => el.getBoundingClientRect().height);
+  assert(rowHeight <= 27, `Expected compact grid row <= 27px, got ${rowHeight}`);
+
+  // Stored procedure right-click context menu -> Execute Stored Procedure...
+  await wait('sp_archive_threads');
+  await page.getByText('sp_archive_threads', { exact: true }).first().click({ button: 'right' });
+  await click('Execute Stored Procedure...');
+  assert.match(await page.locator('.cm-content').innerText(), /CALL "sp_archive_threads"/);
+
+  // Interactive ER Diagram
+  await click('Schema map');
+  await wait('ER Diagram');
+
+  // Switch back to table tab, test Chart & AI assistant (Room-style thread picker, no auto-create)
+  await click('cowork_threads');
+  await click('Chart');
+  await wait('Bars');
+  await click('Open SQL');
+  await wait('Select conversation...');
+  await page.locator('.rs-picker-trigger').click();
+  await wait('Existing SQL Thread');
+  await page.getByRole('option', { name: /Existing SQL Thread/i }).click();
+  await wait('Composer fixture');
+  await click('Generate');
+  assert.match(await page.evaluate(() => window.draft), /cowork_threads/);
+  await click('Review SQL');
+  await click('Apply to draft');
+  await click('Revert draft');
+  // Test live AI tool sync event creating a tab and opening AI diff review panel
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent('vcore:db-studio-sync', {
+        detail: {
+          threadId: 'conversation',
+          action: 'create_tab',
+          tabId: 'ai-tab-1',
+          title: 'AI Live Tab',
+          sql: 'SELECT 777 AS lucky;',
+          focus: true,
+        },
+      }),
+    );
+  });
+  assert.match(await page.locator('.cm-content').innerText(), /SELECT 777 AS lucky;/);
+  await wait('AI edit');
+  await click('Accept AI changes');
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent('vcore:db-studio-sync', {
+        detail: {
+          threadId: 'conversation',
+          action: 'update_tab',
+          tabId: 'ai-tab-1',
+          sql: 'SELECT 888 AS updated;',
+        },
+      }),
+    );
+  });
+  await wait('AI edit');
+  assert.match(await page.locator('.cm-content').innerText(), /SELECT 888 AS updated;/);
+  await click('Undo AI changes and restore previous SQL');
+  assert.match(await page.locator('.cm-content').innerText(), /SELECT 777 AS lucky;/);
+  assert.equal(await page.evaluate(() => window.queries.length), 1);
+  await click('Close assistant');
+
+  // Quick Search modal via toolbar
+  await click('Quick search (Ctrl+P)');
+  await wait('Quick search (Ctrl+P)');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+  // Backdrop drag dismissal (must NOT close on drag release outside dialog)
+  await click('Add connection');
+  await page.getByText('PostgreSQL', { exact: true }).click();
+  const box = await page.getByLabel('Connection name').boundingBox();
+  await page.mouse.move(box.x + 12, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(15, 15);
+  await page.mouse.up();
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  await page.mouse.click(15, 15);
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+  // Light theme + remote connection + no password leaked to localStorage
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+  await click('Add connection');
+  await page.getByText('PostgreSQL', { exact: true }).click();
+  await page.getByLabel('Username', { exact: true }).fill('postgres');
+  await page.getByPlaceholder(/Database name|Type to filter/i).click();
+  await wait('analytics_db');
+  await page.getByRole('option', { name: 'analytics_db', exact: true }).dispatchEvent('mousedown');
+  await page.getByLabel('Password', { exact: true }).fill('fixture-only-password');
+  await click('Save and connect');
+  await wait('Server permissions');
+  assert(!(await page.evaluate(() => JSON.stringify(localStorage).includes('fixture-only-password'))));
+  await page.locator('.cm-content').click();
+  await page.keyboard.insertText('SELECT 1;');
+  await click('Run selection or tab (Ctrl+Enter)');
+  await wait('Run reviewed SQL');
+  assert.equal(await page.evaluate(() => window.queries.length), 1);
+  await click('Run reviewed SQL');
+  await wait('First thread');
+  assert.equal(await page.evaluate(() => window.queries[1].source.kind), 'postgres');
+
+  // Import wizard with CSV quoting
+  await click('Import data or SQL');
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'items.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from("name,quantity\n\"O'Brien, Ltd\",3\n"),
+  });
+  await click('Review import SQL');
+  assert.match(await page.locator('.cm-content').innerText(), /O''Brien, Ltd/);
+  assert.equal(await page.evaluate(() => window.queries.length), 2);
+
+  // Saved queries & Escape
+  await click('Save query');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await click('Saved queries');
+  await wait('Import items');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+  console.log('Database Studio UI checks passed.');
+} finally {
+  await browser?.close();
+  await server.close();
+}

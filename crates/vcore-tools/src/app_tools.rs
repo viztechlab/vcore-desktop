@@ -151,13 +151,22 @@ pub fn definitions() -> Vec<ToolMetadata> {
 }
 
 pub fn handles(name: &str) -> bool {
-    name.starts_with("artifact_") || matches!(name, "pilot_verify" | "vcore_setup_guide" | "vcore_settings" | "automation")
+    name.starts_with("artifact_")
+        || name.starts_with("sql_")
+        || matches!(name, "pilot_verify" | "vcore_setup_guide" | "vcore_settings" | "automation")
 }
 
 pub async fn execute(name: &str, args: Value, ctx: &ToolContext) -> Result<Value> {
     if let Some(op)=name.strip_prefix("artifact_") {
         let call=ctx.host_call.as_ref().ok_or_else(||anyhow!("Artifacts require a personal desktop workspace"))?;
         return call(json!({"__tool":"artifacts","op":op,"args":args,"thread":ctx.thread_id})).await;
+    }
+    if name.starts_with("sql_") {
+        let call = ctx
+            .host_call
+            .as_ref()
+            .ok_or_else(|| anyhow!("Database Studio tools are only available inside Database Studio."))?;
+        return call(json!({"__tool":"database_studio","op":name,"args":args,"thread":ctx.thread_id})).await;
     }
     match name {
         "pilot_verify" => {
