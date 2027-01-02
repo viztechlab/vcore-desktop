@@ -558,6 +558,42 @@ const TaskMessageCardRow = memo(function TaskMessageCardRow({
   );
 });
 
+interface DraftAttachment {
+  id: string;
+  file: File;
+  previewUrl?: string;
+}
+
+/**
+ * Module-level per-conversation draft attachment store.
+ * Keeps pasted/picked files isolated per thread/room AND preserves them when
+ * ChatStage unmounts/remounts (e.g. switching between Chat and a Room).
+ */
+const draftAttachmentsStore = new Map<string, DraftAttachment[]>();
+const draftAttachmentsListeners = new Set<() => void>();
+
+function notifyDraftAttachments() {
+  draftAttachmentsListeners.forEach((fn) => fn());
+}
+
+function getDraftAttachments(scopeKey: string): DraftAttachment[] {
+  return draftAttachmentsStore.get(scopeKey) ?? [];
+}
+
+function updateDraftAttachments(
+  scopeKey: string,
+  updater: DraftAttachment[] | ((prev: DraftAttachment[]) => DraftAttachment[]),
+) {
+  const prev = draftAttachmentsStore.get(scopeKey) ?? [];
+  const next = typeof updater === 'function' ? updater(prev) : updater;
+  if (next.length === 0) {
+    draftAttachmentsStore.delete(scopeKey);
+  } else {
+    draftAttachmentsStore.set(scopeKey, next);
+  }
+  notifyDraftAttachments();
+}
+
 function extractRenderCardData(t: UiToolCall): {
   html: string;
   title: string;
@@ -1231,6 +1267,7 @@ const MessageRow = memo(function MessageRow({
                     <RenderPageCard
                       key={t.id}
                       threadId={threadId}
+                      rawBase={rawBase}
                       title={data.title}
                       html={data.html}
                       statusBadge={data.statusBadge}
@@ -1598,7 +1635,26 @@ export function ChatStage(props: Props) {
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
   const [imageMenu, setImageMenu] = useState<ImageMenuState | null>(null);
   const composerOverlayRef = useRef<HTMLDivElement>(null);
-  const [attachments, setAttachments] = useState<Array<{ id: string; file: File; previewUrl?: string }>>([]);
+  const attachmentScopeKey = props.threadId
+    ? `thread:${props.threadId}`
+    : props.assetTeam
+      ? `room:${props.assetTeam}`
+      : 'draft:new';
+  const [, setAttachmentVersion] = useState(0);
+  useEffect(() => {
+    const onStoreChange = () => setAttachmentVersion((v) => v + 1);
+    draftAttachmentsListeners.add(onStoreChange);
+    return () => {
+      draftAttachmentsListeners.delete(onStoreChange);
+    };
+  }, []);
+  const attachments = getDraftAttachments(attachmentScopeKey);
+  const setAttachments = useCallback(
+    (updater: DraftAttachment[] | ((prev: DraftAttachment[]) => DraftAttachment[])) => {
+      updateDraftAttachments(attachmentScopeKey, updater);
+    },
+    [attachmentScopeKey],
+  );
   const [uploadError,showUploadError]=useState('');
   const [uploadingAttach, setUploadingAttach] = useState(false);
   const [dragOverComposer, setDragOverComposer] = useState(false);
@@ -3543,6 +3599,7 @@ export function ChatStage(props: Props) {
                           <RenderPageCard
                             key={tool.id}
                             threadId={props.threadId}
+                            rawBase={rawBase}
                             title={data.title}
                             html={data.html}
                             pendingQuestionId={isPendingCard ? renderPendingQuestionId : undefined}

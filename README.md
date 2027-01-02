@@ -5,8 +5,8 @@
 <h1 align="center">VCORE Cowork Desktop</h1>
 
 <p align="center">
-  <strong>The All-in-One Local AI Harness</strong><br />
-  Multi-CLI Agent Runtime &middot; Remote MCP Connector &middot; 5-Channel Media Proxy &middot; Database Studio &middot; Living Pixel Rooms &middot; Team Cowork &middot; VCORE Pilot
+  <strong>Your team. Your agents.</strong><br />
+  A local-first workspace where people and AI agents chat, write code, and ship together.
 </p>
 
 <p align="center">
@@ -24,206 +24,252 @@
 </p>
 
 <p align="center">
-  <a href="#1-all-in-one-agent-harness">Agent Harness</a> &middot;
-  <a href="#2-remote-mcp-connector">Remote MCP</a> &middot;
-  <a href="#3-5-channel-multimodal-media-proxy">Media Proxy</a> &middot;
-  <a href="#4-database-studio">Database Studio</a> &middot;
-  <a href="#5-living-pixel-rooms-office-cinema--37-console-arcade">Pixel Rooms</a> &middot;
-  <a href="#6-multi-user-cowork--remote-pairing">Team Cowork</a> &middot;
-  <a href="#7-zero-leak-resource-sharing--studio-hub">Sharing &amp; Studio</a> &middot;
-  <a href="#8-vcore-pilot">VCORE Pilot</a> &middot;
-  <a href="#download--auto-updates">Download</a>
+  <a href="#1-team-channels">Team Channels</a> &middot;
+  <a href="#2-agent-harness">Agent Harness</a> &middot;
+  <a href="#3-media-proxy">Media Proxy</a> &middot;
+  <a href="#4-automations">Automations</a> &middot;
+  <a href="#5-vcore-pilot">Pilot</a> &middot;
+  <a href="#6-database-studio">Database Studio</a> &middot;
+  <a href="#7-remote-mcp">Remote MCP</a> &middot;
+  <a href="#8-working-area">Working Area</a> &middot;
+  <a href="#9-cinema">Cinema</a> &middot;
+  <a href="#10-gaming-room">Gaming Room</a> &middot;
+  <a href="#under-the-hood">Under the Hood</a> &middot;
+  <a href="#download-auto-updates">Download</a>
 </p>
 
 <p align="center">
-  <img src="docs/images/hero-banner.jpg" alt="VCORE Cowork Desktop - All-in-One Local AI Harness" width="100%" />
+  <img src="docs/images/hero-banner.webp" alt="VCORE Cowork Desktop - General room with the team and AI assistants at their desks; Coder is Working on a delegated Checkout.tsx fix while its thread shows the delegation exchange" width="100%" />
+</p>
+
+<p align="center">
+  <a href="https://viztechlab.net/"><strong>viztechlab.net</strong></a> - watch the 91-second guided showreel and explore every chapter below in the live product tour.
 </p>
 
 ---
 
-## Why VCORE? One Local Harness Instead of Ten Disconnected Tools
+## Why VCORE instead of another harness?
 
-**VCORE Cowork Desktop** is a native, local-first **Rust + Tauri 2** desktop application that unifies your entire AI engineering, data, automation, and team collaboration workflow into one fast, self-hosted workspace backed by local SQLite.
+Most AI harnesses give you one thing well and a pile of glue code for everything else. VCORE is built as one local-first system: a native Rust server and SQLite storage **on your machine**, a single workspace for people, assistants, code, data, and automation - and no cloud account in the middle.
 
-| What You Usually Juggle | How VCORE Unifies It |
+| | Typical AI harness / chat zoo | VCORE Cowork Desktop |
+| --- | --- | --- |
+| **Where work runs** | Cloud tabs, hosted sessions, or a terminal you babysit | Native Rust + Tauri 2 app on Windows - local-first, SQLite on disk, your files never leave unless you choose a cloud model |
+| **Models & CLIs** | One vendor at a time; copy-paste between Claude, Codex, Gemini, Copilot and API chats | 10+ built-in CLI agents (Antigravity, Claude Code, Codex, Copilot, OpenCode ACP, Cursor, Kiro, Qwen, Cline) **plus** direct APIs (OpenAI, Anthropic, Google, Ollama, any OpenAI-compatible endpoint, Orchestrator) in one picker, warm ACP session pooling, and `Native` / `VCORE MCP` / `Hybrid` execution modes |
+| **Media input** | Text-only model? You lose the screenshot, PDF, audio and video | **6-route media proxy**: keep your favorite text model and fan PDF, vision, audio, video input, video gen, and image gen out to specialist models in parallel, then merge everything back into one thread |
+| **Web AI subscriptions** | Claude/ChatGPT/Gemini web quotas sit idle, sealed away from your codebase | **Remote MCP Connector** exposes your local workspace tools + upstream MCPs over HTTPS with OAuth 2.1, desktop approvals, and one-click revocation - web clients edit your real files with your permission |
+| **Review loop** | Logs shuttled between chat tabs and terminals | Isolated **Git worktrees per subagent**, one combined diff in **Preview Merge**, apply reviewed changes in place, verification loops and LSP diagnostics before merge |
+| **Team work** | Solo chats; sharing means screenshots and paste | **LAN Host/Join team channels** with crowned Leader agent, per-member permissions, live screen share, voice, shared music, Kanban delegation - plus phone/browser pairing |
+| **Data work** | Separate SQL client, manual schema spelunking, export gymnastics | Full **Database Studio** IDE (6 engine families, ER diagrams, schema diff, BI charts, Backup & Restore, streaming exports) with 20 scoped `sql_*` AI tools that only exist inside it |
+| **Sharing resources** | Share API keys by hand (and regret it) | **Zero-leak sharing**: share backends, groups, assistants, skills, MCP servers, workflows, and artifacts to everyone or named teammates - recipients use them without ever seeing your keys |
+
+### By the numbers
+
+| | |
 | --- | --- |
-| Separate terminal tabs for Claude Code, Codex, Gemini CLI, Copilot, OpenCode, and API chats | **One unified harness** with a native Rust agent loop + **10+ built-in CLI agents** (`Native`, `VCORE MCP`, and `Hybrid` modes) and warm ACP session pooling |
-| Web AI subscriptions (Claude.ai, ChatGPT, Gemini, Grok) trapped without local files or MCPs | **Remote MCP Connector** exposes local workspace tools + upstream MCPs over OAuth 2.1 HTTPS (`/mcp`) with desktop approval gates |
-| Text-only or coding LLMs that cannot read screenshots, PDFs, audio, or video | **5-Channel Multimodal Media Proxy** routes images, PDFs, audio, video, and image generation through specialist proxy models with run-level hash caching |
-| Standalone SQL clients + manual schema inspection + separate BI charts | **Database Studio** connects to 6 DB families with ER diagrams, schema diff, BI dashboards, backup/restore, and **20 dedicated `sql_*` AI tools** |
-| Isolated solo AI chats with no shared presence or team hangout | **Living Pixel Rooms** (Office, Cinema Hall, 37-console Retro Arcade) + **LAN Host/Join Team Channels** + **Zero-Leak Resource Sharing** |
-| Fragile OS macros or separate voice/computer-use wrappers | **VCORE Pilot** floating companion orb with Windows UIA, pixel-diff verification, local Whisper voice, input guards, and review overlays |
+| **100%** | Local-first Rust server & local SQLite storage on your machine |
+| **24+** | Built-in specialist assistants for code, office, and UI |
+| **8+** | Model providers & per-media proxy routes in one workspace |
+| **0** | Cloud lock-in - bring local Ollama models or your own keys |
 
 ---
 
 ## Feature Showcase
 
-### 1. All-in-One Agent Harness
+The sections below mirror the interactive tour at [viztechlab.net](https://viztechlab.net). The animated GIFs were recorded from the live product tour on that site; the hero image is a still from the same tour.
+
+### 1. Team Channels
 
 <p align="center">
-  <img src="docs/images/all-in-one-harness.jpg" alt="VCORE All-in-One Multi-CLI Agent Harness" width="100%" />
+  <img src="docs/images/collaboration.gif" alt="VCORE team channel with teammates and AI assistants, live screen share, and Kanban delegation" width="100%" />
 </p>
 
-Run VCORE's **native Rust agent runtime** alongside every major coding CLI and direct model provider from one interface - with full streaming diffs, thinking blocks, checkpoints/undo, thread forks, and context compaction.
+Bring people and agents into the same conversation. Create a team channel with teammates and AI assistants, inspect a live shared screen, send a screenshot to VCORE AI, and track delegated tasks on the Kanban board.
 
-- **10+ Built-in CLI Agents + Direct APIs:** First-class support for **Antigravity CLI**, **Claude Code**, **OpenAI Codex CLI**, **GitHub Copilot CLI**, **Gemini CLI**, **OpenCode ACP**, **Cursor CLI**, **Kiro CLI**, **Qwen Code CLI**, and **Cline CLI**, plus direct **OpenAI**, **Anthropic**, **Google**, **Ollama**, **OpenAI-compatible**, and **Orchestrator** backends.
-- **3 Execution Modes (`Native` / `VCORE MCP` / `Hybrid`):** Let a CLI use its own tools, lock it to VCORE's workspace & permission bridge, or combine both. For **remote workspaces**, non-Antigravity CLIs run locally in `VCORE MCP` or `Hybrid` mode via `vcore_remote` with **zero remote CLI installation**.
-- **Warm ACP Session Pool & Watermark Resume:** Consecutive turns resume upstream sessions (`--conversation`, `--resume`, `codex exec resume`) and reuse pooled ACP processes (10-minute idle reaper, mid-thread `session/set_model`) so prompt caches stay hot instead of replaying from turn 1.
-- **Git Worktree Isolation & Writable Subagents:** Spawn isolated detached checkouts per writable subagent, inspect the unified diff in **Preview Merge** (digest-verified), and apply clean patches without touching your main working tree prematurely.
-- **Automatic Verification, LSP Diagnostics & Model Lab:** Configure automatic foreground test verification loops (`npm test`, `cargo test`), get built-in **JS/TS** and external **Rust / Python / Go / C++** LSP diagnostics on edits, race 2-4 models side-by-side in **Model Benchmark Lab**, and track USD costs per run.
+- **One channel for humans + assistants:** crowned **Leader** agent coordinates the roster; mention an assistant with `@` and it replies in turn using the sending computer's model and credentials.
+- **Live screen share & screenshots-to-AI:** spot the bug together on screen, then send the screenshot straight to the leader agent for analysis.
+- **Delegation board:** fan work out to subagents and watch tasks return - the channel, the code, and the review stay in one place.
+- **Granular member permissions:** Viewer, Editor, or Editor + full host terminal - granted per member, revocable when the work is done.
+- **Shared everything, safely:** unlimited staged attachments, conflict-aware live file editing, LAN voice + screen share, and a synchronized music queue.
 
 ---
 
-### 2. Remote MCP Connector
+### 2. Agent Harness
 
 <p align="center">
-  <img src="docs/images/remote-mcp-connector.jpg" alt="VCORE Remote MCP Connector Architecture" width="100%" />
+  <img src="docs/images/agent-harness.gif" alt="VCORE agent harness - isolated Git worktrees reviewed as one combined diff in Preview Merge" width="100%" />
 </p>
 
-Already paying for **Claude web, ChatGPT, Gemini web, or Grok** and want to put that extra subscription quota to work on your real local codebase?
+Two checkouts. One review. Give each coding agent a Git worktree, inspect the combined patch, then decide what to apply. Compare models in Benchmark Lab before the next run.
 
-- **One HTTPS Endpoint (`https://<tunnel>/mcp`):** Exposes VCORE's built-in workspace tools (files, search, Git, terminal) **and** all of your active upstream MCP servers over standard **MCP Streamable HTTP**.
-- **Standards-Compliant OAuth 2.1 + Bearer Auth:** Full **PKCE + Dynamic Client Registration + RFC 9728 / RFC 8414 discovery** with a **6-digit VCORE PIN** browser approval flow, plus optional static Bearer tokens for scripts and custom clients.
-- **Built-in Tunnel Providers:** Rides on the same gateway as Device Pairing - pick **Cloudflare Quick Tunnel**, **Cloudflare Named Tunnel** (browser login or Zero Trust token), **Microsoft Dev Tunnels**, **Tailscale Funnel**, **ngrok**, **LAN**, or a custom reverse proxy.
-- **Desktop Approval Gates & Instant Revocation:** Bind requests to a specific thread or workspace, enforce your permission policy (`Ask`, `Auto`, `Allow`, `Read-Only`), approve sensitive tool calls live on your PC (`Allow Once` / `Allow Always` / `Deny`), and revoke any connected client in one click.
+- **Native Rust agent loop** with streaming diffs, thinking blocks, checkpoints/undo, thread forks, context compaction, and replayable recorded steps.
+- **10+ built-in CLI agents + direct APIs:** Antigravity CLI, Claude Code, OpenAI Codex CLI, GitHub Copilot CLI, OpenCode ACP, Cursor CLI, Kiro CLI, Qwen Code CLI, and Cline CLI, plus OpenAI, Anthropic, Google, Ollama, OpenAI-compatible, and Orchestrator backends.
+- **3 execution modes (`Native` / `VCORE MCP` / `Hybrid`):** let a CLI use its own tools, lock it to VCORE's workspace & permission bridge, or combine both. On remote workspaces, non-Antigravity CLIs run locally via `vcore_remote` with **zero remote CLI installation**.
+- **Warm ACP session pool & watermark resume:** consecutive turns resume upstream sessions (`--conversation`, `--resume`, `codex exec resume`) and reuse pooled ACP processes (10-minute idle reaper, mid-thread `session/set_model`) so prompt caches stay hot instead of replaying from turn 1.
+- **Git worktree isolation for writable subagents:** spawn detached checkouts, preview the unified diff in **Preview Merge** (digest-verified), and apply clean patches without touching your main working tree prematurely.
+- **Verification before merge:** automatic foreground test loops (`npm test`, `cargo test`), built-in **JS/TS** and external **Rust / Python / Go / C++** LSP diagnostics on edits, edit-then-verify retries, model cost tracking per run, and a **Model Benchmark Lab** to race 2-4 models side-by-side.
 
 ---
 
-### 3. 5-Channel Multimodal Media Proxy
+### 3. Media Proxy
 
 <p align="center">
-  <img src="docs/images/multimodal-media-proxy.jpg" alt="VCORE 5-Channel Multimodal Media Proxy" width="100%" />
+  <img src="docs/images/media-proxy-demo.gif" alt="VCORE parallel media routing - DeepSeek fans PDF, video, vision, audio, and image tasks out to specialist models and merges the results back" width="100%" />
 </p>
 
-Never compromise between your favorite reasoning/coding model and multimodal input again. VCORE intercepts media attachments before each LLM call and routes them cleanly through per-modality proxy backends:
+<p align="center">
+  <sub>Recorded from the live tour at <a href="https://viztechlab.net/#proxy-lab">viztechlab.net</a> - six specialist routes fan out in parallel and merge back into the main model.</sub>
+</p>
 
-- **Vision Proxy (Images & UI Mockups):** Uses an adaptive dual-mode analyzer - automatically outputting either a structured visual description or a **developer-ready UI/design spec** (component hierarchy, layout structure, exact HEX colors, typography, spacing, and verbatim text) so any text-only coding LLM can rebuild mockups accurately.
-- **PDF Proxy:** Extracts document structure, headings, verbatim body text, Markdown tables, and figure descriptions for models without native PDF input.
-- **Audio Proxy:** Produces `[MM:SS]` timestamped, speaker-diarized transcriptions and non-speech audio cues.
-- **Video Proxy:** Generates chronological `[MM:SS]` scene logs covering on-screen actions, verbatim OCR text, and spoken dialogue.
-- **Image Gen Proxy:** Delegates image generation requests to a dedicated image-capable backend from any chat model.
-- **Process-Wide Hash Caching & App-Wide Reach:** Successful proxy analyses are hash-cached so multi-step agent loops describe each attachment once - and your Vision Proxy works seamlessly across **Chat**, **Avatar Studio**, and **VCORE Pilot**.
+Choose a model for each job. DeepSeek fans out PDF, video, vision, audio, and image tasks to specialists in parallel, or choose a route below. Stay on your favorite text model while specialists handle media:
+
+- **PDF proxy** (Claude): headings, verbatim body text, Markdown tables, and figure descriptions for models without native PDF input.
+- **Vision proxy** (GPT): structured visual descriptions or developer-ready UI/design specs - component hierarchy, layout, exact HEX colors, typography, spacing, and verbatim text - so any text-only coding LLM can rebuild mockups accurately.
+- **Audio proxy** (Muse): `[MM:SS]` timestamped, speaker-diarized transcriptions plus non-speech audio cues.
+- **Video input proxy** (Gemini): chronological `[MM:SS]` scene logs with on-screen actions, verbatim OCR, and spoken dialogue.
+- **Video gen** (Veo) and **image gen** (GPT): delegate generation to dedicated backends from any chat model.
+- **Process-wide hash caching:** each attachment is analyzed once even across multi-step agent loops - and the Vision Proxy works across **Chat**, **Avatar Studio**, and **VCORE Pilot**.
 
 ---
 
-### 4. Database Studio
+### 4. Automations
 
 <p align="center">
-  <img src="docs/images/database-studio.jpg" alt="VCORE Database Studio" width="100%" />
+  <img src="docs/images/automations.gif" alt="VCORE Workflow Studio - visual DAG automation with run trace for a daily checkout health check" width="100%" />
 </p>
 
-A full native SQL IDE built directly into **VCORE AI Studio -> Database**, backed by pooled Rust connections (`PgPool`, `MySqlPool`, persistent Windows .NET SQL Server/ODBC worker) and an AI assistant with **20 dedicated `sql_*` tools**.
+Catch the next regression. Schedule a daily checkout test summary, connect the report to an AI prompt, inspect the run trace, and share the workflow with a teammate.
 
-- **6 Engine Families:**
-  - **SQLite** (active local profile DB, WAL-safe online editable working copies, or arbitrary `.db` files)
-  - **PostgreSQL family** (PostgreSQL, CockroachDB, Redshift, YugabyteDB, Aurora PostgreSQL, Neon, Supabase)
-  - **MySQL family** (MySQL, MariaDB, TiDB, Aurora MySQL, SingleStore)
-  - **SQL Server & Azure SQL** (Windows or SQL authentication)
-  - **Microsoft Access** (`.accdb` / `.mdb` 64-bit DSN-less ODBC / ACE OLE DB)
-  - **Windows ODBC** (64-bit system/user DSNs)
-- **Visual Schema & Data Power Tools:** Compact virtualized grid (up to 50,000 rows/page + **500,000-row streaming export** to CSV/JSON/JSONL/SQL), **Interactive ER Diagram** (draggable cards, Bezier FK arrows, 1-hop focus, SVG export), **Structural Schema Diff** with reviewable migration SQL, **Table Designer**, **Smart Import Wizard** (CSV/JSON/JSONL/multi-sheet Excel), **BI Charts & Dashboards**, **Execution Plan View**, **Activity Monitor**, and **Quick Search (`Ctrl+P` / `Ctrl+K`)**.
-- **Native Backup & Restore Manager:** 3-tab manager (**Backup / Restore / History**) supporting native SQL Server `BACKUP/RESTORE DATABASE`, `pg_dump`/`pg_restore`, `mysqldump`/`mysql` (with pure-Rust SQL fallback), WAL-safe SQLite online backups, and atomic Access backups.
-- **Enterprise-Safe Connectivity:** AES-256-GCM encrypted passwords, OpenSSH bastion **SSH Tunnels**, `LOCAL / DEV / STAGING / PROD` environment warning accents, bind parameters, manual **`Begin TX / Commit / Rollback`** sessions, and staged inline cell editing with SQL preview.
-- **20 Scoped `sql_*` AI Tools:** Strictly isolated to Database Studio (never leaked into regular chats) - read/analyze (`sql_schema`, `sql_columns`, `sql_relationships`, `sql_indexes`, `sql_explain`, `sql_review`, `sql_validate`, `sql_table_stats`, ...) and edit/run (`sql_create_tab`, `sql_update_tab`, `sql_edit_tab`, `sql_execute`).
+- **Visual DAG workflows:** triggers, LLM/agent steps, conditional branches, HTTP calls, shell commands, and logic/data nodes on one canvas.
+- **Four action types:** `prompt`, `shell`, `workflow`, and sandboxed `node:vm` JS `code` actions.
+- **Flexible triggers:** cron schedules, fixed intervals, one-shot timers, and agent lifecycle events (`agent.run.finished`, workflow completion, manual runs, webhook-style events).
+- **Run history & traces:** every scheduled execution is inspectable step-by-step, with concurrency control and missed-slot handling in the automation engine.
 
 ---
 
-### 5. Living Pixel Rooms: Office, Cinema & 37-Console Arcade
+### 5. VCORE Pilot
 
 <p align="center">
-  <img src="docs/images/living-pixel-rooms.jpg" alt="VCORE Living Pixel Rooms - Office, Cinema Hall, and Retro Arcade" width="100%" />
+  <img src="docs/images/vcore-pilot.gif" alt="VCORE Pilot controlling YouTube in the browser and handing a coding task into VCORE Desktop by voice" width="100%" />
 </p>
 
-Turn your local AI workspace into a living pixel-art studio where assistants and teammates actually inhabit the room alongside you:
+Across every app. Control YouTube, draft an email to a teammate, and hand off a coding task straight into VCORE Desktop by voice - all from the floating Pilot orb.
 
-- **Pixel Office & Working Areas:** Persistent pixel-art rooms (General Office, Team Rooms, Personal Spaces) with seated AI assistants walking to their desks, live paper speech bubbles, follow camera, **Seats dock**, per-room shared files, synced music player, screen sharing, and the same full-power compact `ChatStage` in a resizable side panel.
-- **Working Area & Multi-Floor Editor:** Design custom layouts in **Canvas Studio**, paint with custom 32px PNG/WebP sprite sheets in **Custom Layout**, stack **Multi-Floor Buildings** (up to 10 floors / 100 desks), or let **AI Assist** redesign your floor plan from text or image references.
-- **Avatar Studio:** Customize human or robot pixel characters with adaptive color palettes, auto shading, randomizer, and **AI palette generation** (including vision reference image input).
-- **Cinema Hall:** Gather teammates in a tiered velvet-seat watch-party theater with dimmed house lights, curtains, synchronized stage screen sharing, live speech bubbles, and click-a-seat direct messaging.
-- **Retro Gaming & Arcade Room:** Built-in **EmulatorJS / libretro** engine supporting **37 classic consoles & arcade systems** (NES, SNES, N64, PlayStation, Sega Saturn, Sega CD, Mega Drive, Game Boy / GBC / GBA, Nintendo DS, Neo Geo, Arcade FBNeo & MAME 2003+, PC Engine, Atari 2600-Jaguar, Amiga, Commodore 64, and more) with host ROM library scanning, quick save states, physical controller & on-screen virtual gamepad support, and couch multiplayer/spectating.
+- **Screen vision + Windows UI Automation (UIA):** captures windows and combines vision models (including your configured Vision Proxy or a local vision model) with native UIA inspection for accurate targeting.
+- **Pixel-diff verification & input guard:** screen state is verified after native mouse/keyboard actions, with a live **Review Overlay** and cost tracker before anything risky lands.
+- **Live & continuous voice:** local **Whisper** transcription plus **Kokoro / Edge / local TTS**, sharing unified Voice & Audio settings between Chat and Pilot.
+- **Window-aware tasks & workflows:** target a specific window, or save multi-step desktop routines as reusable Pilot workflows.
+- **Zero-friction handoff:** finish a Pilot task by handing the coding run straight into a VCORE Cowork thread.
 
 ---
 
-### 6. Multi-User Cowork & Remote Pairing
+### 6. Database Studio
 
 <p align="center">
-  <img src="docs/images/team-cowork-pairing.jpg" alt="VCORE Multi-User Cowork and Remote Pairing" width="100%" />
+  <img src="docs/images/database-studio.gif" alt="VCORE Database Studio - SQL query with results turned into a BI chart" width="100%" />
 </p>
 
-Collaborate with human teammates and AI agents across machines without handing your source code to a third-party cloud:
+Follow the money. Ask your data a question, review the SQL, run it on sample orders, and turn the results into a chart.
 
-- **LAN Host / Join Team Channels (`:8790` TLS):** Enable Host mode to share a live workspace folder over a locally generated TLS certificate using one-time 30-minute invite codes. Assign granular permissions per member (**Viewer**, **Editor**, or **Editor + full host terminal**), assemble multi-assistant rosters with a crowned **Leader** agent, use conflict-aware live file editing, upload unlimited-size staged attachments, join LAN voice/screen share, and listen together via a synchronized **Music queue**.
-- **Remote Device Pairing Gateway:** Access your desktop's full VCORE UI, API, and real-time Socket.IO stream from any phone, tablet, or remote browser by redeeming a short-lived **6-digit pairing code** (HttpOnly `vcore_pair` cookie) over LAN, Cloudflare Tunnel, Dev Tunnels, Tailscale Funnel, or ngrok.
-- **Remote Workspaces & Desktop as Agent:** Connect directly to **Linux SSH** servers (automatically adopting existing `~/.vcore-agent` installs from the Cowork web ecosystem without disruption) or **Windows HTTPS Agents** - or pair another VCORE desktop as a private remote workspace agent.
+A full native SQL IDE built into **VCORE AI Studio -> Database**, backed by pooled Rust connections and an AI assistant with **20 dedicated `sql_*` tools** that exist only inside Database Studio and never leak into regular chats:
+
+- **6 engine families:** SQLite (active profile DB, WAL-safe online editable copies, arbitrary `.db` files), PostgreSQL family (PostgreSQL, CockroachDB, Redshift, YugabyteDB, Aurora PostgreSQL, Neon, Supabase), MySQL family (MySQL, MariaDB, TiDB, Aurora MySQL, SingleStore), SQL Server & Azure SQL (Windows or SQL auth), Microsoft Access (`.accdb` / `.mdb`, DSN-less 64-bit ODBC / ACE OLE DB), and generic Windows ODBC.
+- **Visual schema & data power tools:** compact virtualized grid (up to 50,000 rows/page + **500,000-row streaming export** to CSV/JSON/JSONL/SQL), interactive **ER diagram** (draggable cards, FK arrows, 1-hop focus, SVG export), structural **schema diff** with reviewable migration SQL, **Table Designer**, **Smart Import Wizard** (CSV/JSON/JSONL/multi-sheet Excel), **BI charts & dashboards**, **Execution Plan view**, **Activity Monitor**, and **Quick Search (`Ctrl+P` / `Ctrl+K`)**.
+- **Native Backup & Restore manager:** 3-tab manager (**Backup / Restore / History**) with SQL Server `BACKUP/RESTORE DATABASE`, `pg_dump`/`pg_restore`, `mysqldump`/`mysql` (pure-Rust fallback included), WAL-safe SQLite backups, and atomic Access backups - plus safe pre-restore copies.
+- **Enterprise-safe connectivity:** AES-256-GCM encrypted passwords, OpenSSH bastion **SSH tunnels**, `LOCAL / DEV / STAGING / PROD` environment warning accents, bind parameters, manual **`Begin TX / Commit / Rollback`** sessions, and staged inline cell editing with SQL preview.
 
 ---
 
-### 7. Zero-Leak Resource Sharing & Studio Hub
+### 7. Remote MCP
 
 <p align="center">
-  <img src="docs/images/studio-sharing-hub.jpg" alt="VCORE Zero-Leak Workspace Sharing and Studio Hub" width="100%" />
+  <img src="docs/images/remote-mcp.gif" alt="Remote MCP Connector - Gemini in the browser reads, edits, and tests files inside local VCORE Desktop over HTTPS MCP" width="100%" />
 </p>
 
-Configure your AI stack once on Host and share it safely across your entire team - plus automate everything from **VCORE AI Studio**:
+Edit locally from Web AI. Ask Gemini in the browser to fix a bug and watch it read files, apply patches, and run tests inside your local VCORE Desktop over HTTPS MCP.
 
-- **Zero-Leak Workspace Sharing:** Toggle sharing to **Everyone in VCORE Workspace** or **Named Teammates** for **AI Backends**, **Provider Groups**, **Custom Assistants**, **Skills**, **MCP Servers**, **DAG Workflows**, and **Hosted Artifacts**. Recipients can use shared resources directly in Host & team workspaces without ever viewing raw API keys or modifying your originals.
-- **Skills & Slash Playbooks:** Reusable `/skill` playbooks and auto-injected workspace rules. Ships with built-in **Antislop** quality packs and **Taste Skill 2.6**, plus one-click GitHub and local folder import.
-- **Credentials Vault:** AES-256-GCM encrypted secrets injected safely as `{cred.<code>.token}` placeholders **only** for allowlisted destination hostnames.
-- **Visual DAG Workflows & Cron/Event Automations:** Build visual multi-node workflows (triggers, LLM/agent steps, conditional branches, shell commands) and schedule `prompt`, `shell`, `workflow`, or sandboxed `node:vm` JS `code` actions on cron schedules, intervals, one-shot timers, or agent lifecycle events (`agent.run.finished`, etc.).
-- **Hosted Artifacts (Dev -> Live):** Build full HTML + Node + SQLite interactive web apps right inside VCORE, iterate in Dev, publish to Live, and export/import portable `.json` source bundles.
-- **External Chat Channels & Persistent Memory:** Bridge **Telegram, Slack, Discord, and WhatsApp** bots into Cowork threads via isolated webhook tokens, and keep lasting AI context across layered memory files (`user-instructions`, `preferences`, `lessons`, `session`, todos, plans, and automatic `AGENTS.md` / `CLAUDE.md` discovery).
+Already paying for **Claude web, ChatGPT, Gemini web, or Grok** and want that quota working on your real local codebase?
+
+- **One HTTPS endpoint (`https://<tunnel>/mcp`):** exposes VCORE's built-in workspace tools (files, search, Git, terminal) **and** all your active upstream MCP servers over standard **MCP Streamable HTTP**.
+- **Standards-compliant OAuth 2.1 + bearer auth:** PKCE + Dynamic Client Registration + RFC 9728 / RFC 8414 discovery, a **6-digit VCORE PIN** browser approval flow, plus optional static bearer tokens for scripts and custom clients.
+- **Built-in tunnel providers:** rides the same gateway as device pairing - **Cloudflare Quick/Named Tunnel**, **Microsoft Dev Tunnels**, **Tailscale Funnel**, **ngrok**, LAN, or a custom reverse proxy.
+- **Desktop approval gates & instant revocation:** scope each session to one project/workspace, enforce your permission policy (`Ask`, `Auto`, `Allow`, `Read-Only`), approve sensitive tool calls live on your PC (`Allow Once` / `Allow Always` / `Deny`), and revoke any connected client in one click.
 
 ---
 
-### 8. VCORE Pilot
+### 8. Working Area
 
 <p align="center">
-  <img src="docs/images/vcore-pilot.jpg" alt="VCORE Pilot - Voice-First Desktop Companion" width="100%" />
+  <img src="docs/images/working-area.gif" alt="VCORE Working Area - pixel team room with seated AI assistants, live chat bubbles, and the compact ChatStage panel" width="100%" />
 </p>
 
-Meet **VCORE Pilot** - a floating desktop companion orb that sees your Windows screen, understands your voice, and operates native desktop apps with verifiable safety:
+Create your avatar. Step inside. Customize your pixel avatar, enter the Working Area, assign tasks to AI assistants, and chat with teammates on your server.
 
-- **Screen Vision & Windows UI Automation (UIA):** Captures windows and combines vision models (including your configured **Vision Proxy** or local vision model) with native Windows UIA inspection for accurate targeting.
-- **Pixel-Diff Verification & Safe Input Guard:** Verifies screen state changes after native mouse/keyboard actions via pixel-diff checks, protects you with an input guard, and surfaces a live **Review Overlay** and cost tracker.
-- **Live & Continuous Voice:** Talk hands-free using local **Whisper** transcription and **Kokoro / Edge / local TTS**, sharing unified Voice & Audio settings between Chat and Pilot.
-- **Window-Aware Tasks & Repeatable Workflows:** Run targeted tasks against specific windows and save multi-step desktop routines as reusable Pilot workflows.
+- **Living pixel rooms:** persistent office rooms where assistants walk to their desks, show paper speech bubbles, and work beside you - with follow camera, a **Seats dock**, per-room shared files, and a synced music player.
+- **Same chat, resizable panel:** the room's side panel renders the full compact `ChatStage` (thread picker, files overlay, all tools) - rooms never grow a second, lesser chat UI.
+- **Working Area & Multi-Floor Editor:** design layouts in Canvas Studio, paint with custom 32px PNG/WebP sprite sheets, stack **multi-floor buildings** (up to 10 floors / 100 desks), or let **AI Assist** redesign a floor plan from text or image references.
+- **Avatar Studio:** human or robot pixel characters with adaptive color palettes, auto shading, a randomizer, and **AI palette generation** (vision reference images supported).
 
 ---
 
-### 9. Built-in Workspace & Productivity Suite
+### 9. Cinema
+
+<p align="center">
+  <img src="docs/images/cinema.gif" alt="VCORE Cinema Hall - tiered velvet-seat watch-party theater with a shared screen" width="100%" />
+</p>
+
+Save me a seat. Share your screen, chat from your seat, and watch together in a full tiered theater - dimmed house lights, curtains, synchronized stage screen sharing, live speech bubbles, and click-a-seat direct messaging.
+
+---
+
+### 10. Gaming Room
+
+<p align="center">
+  <img src="docs/images/gaming-room.gif" alt="VCORE Gaming Room - multi-console game library and couch multiplayer on the room TV (Midnight Arcade)" width="100%" />
+</p>
+
+One more round. Browse the multi-console game library, claim a controller slot, and chat with friends while playing on the TV.
+
+- **37 classic consoles & arcade systems** via the built-in **EmulatorJS / libretro** engine (NES, SNES, N64, PlayStation, Sega Saturn, Sega CD, Mega Drive, Game Boy / GBC / GBA, Nintendo DS, Neo Geo, FBNeo & MAME 2003+, PC Engine, Atari 2600-Jaguar, Amiga, Commodore 64, and more).
+- Host ROM library scanning with persistent disk cache, **quick save states**, physical controllers plus an on-screen virtual pad, and couch multiplayer / spectating in the shared room.
+
+---
+
+### Built-in Workspace & Productivity Suite
 
 | Capability | Details |
 | --- | --- |
 | **Office Suite** | Inline preview and authoring for `.docx`, `.xlsx`, and `.pptx` via on-demand **ONLYOFFICE Document Server (`onlyoffice-x2t-wasm`)** and optional **OfficeCLI** |
-| **Built-in Browser & CDP** | Embedded WebView2 browser panel plus headless/CDP browser automation tools |
-| **Terminal, Git & Explorer** | Native PTY terminal sessions, interactive Git panel (stage, diff, commit, remotes, worktrees), file explorer with live preview, and OCR/media conversion |
+| **Built-in Browser & CDP** | Embedded WebView2 browser panel plus headless/CDP browser automation tools and screencast streaming for paired clients |
+| **Terminal, Git & Explorer** | Native PTY terminal sessions, interactive Git panel (stage, diff, commit, remotes, worktrees, branch delete), file explorer with live preview, and OCR/media conversion |
 | **Multi-Profile Isolation** | Run isolated color-coded profiles (Work, Personal, Testing) simultaneously with separate SQLite databases, settings, and automatic non-colliding ports |
 | **Presence & Notifications** | Shared manual presence & status messages (with auto-expiry), desktop notifications, and optional SMTP email alerts |
 
 ---
 
-## Download & Auto-Updates
+## Under the Hood
 
-Prebuilt Windows 10/11 packages are published on **[GitHub Releases](https://github.com/viztechlab/vcore-desktop/releases)**:
-
-| Package | File Pattern | Best For |
-| --- | --- | --- |
-| **Installer (NSIS)** | `VCORE-Cowork-Desktop-Setup-<version>.exe` | Per-user install to `%LOCALAPPDATA%\Programs\VCORE Cowork Desktop` (no admin / UAC required), Start Menu & Desktop shortcuts; data stored in `%LOCALAPPDATA%\VCORE\CoworkDesktop` |
-| **Portable (ZIP)** | `VCORE-Cowork-Desktop-Portable-<version>.zip` | Extract anywhere and run `vcore-cowork-desktop.exe`; ships `portable.flag` so all DBs, profiles, logs, and WebView2 cache stay in `<exe folder>\data` on separate ports (`8798/8799/8800`), running side-by-side with an installed copy |
-
-The app automatically checks GitHub Releases for updates matching your install mode (`Installer` or `Portable`), verifies **SHA-256 checksums** before applying, and updates in place without touching your data. You can also check manually via **VC menu -> Check for Updates** or **Settings -> Storage & Updates**.
-
----
-
-## Architecture & Tech Stack
+<p align="center">
+  <img src="docs/images/database-studio.gif" alt="VCORE under the hood - local-first Rust server, SQLite storage, and encrypted credentials" width="100%" />
+</p>
 
 | Layer | Technology |
 | --- | --- |
 | **Desktop Shell** | Tauri 2 (`src-tauri/`), Rust 2021, Windows Job Object lifecycle management |
 | **Backend Server** | Rust workspace - Axum 0.7, SQLx (SQLite WAL), Tokio, Socket.IO, `rustls`, OAuth 2.1 / MCP Streamable HTTP |
-| **AI & Pilot Runtime** | `vcore-llm`, `vcore-agent` (tool loop, 5-channel media proxy, compaction, worktrees), `vcore-tools`, `vcore-mcp` (MCP + ACP), `vcore-workflow`, `vcore-pilot` |
+| **AI & Pilot Runtime** | `vcore-llm`, `vcore-agent` (tool loop, 6-route media proxy, compaction, worktrees), `vcore-tools`, `vcore-mcp` (MCP + ACP), `vcore-pilot` (UIA, pixel-diff, Whisper) |
 | **Frontend UI** | React 19, Vite 8, Tailwind CSS 4, CodeMirror 6, TypeScript, EmulatorJS |
 | **Local Storage** | SQLite (WAL) with versioned migrations in `crates/vcore-db/migrations/` and AES-256-GCM encrypted secrets |
+
+Seven principles the site calls out, and the app actually ships:
+
+1. **Local first** - your machine, your call. Rust server + local SQLite; choose a local Ollama model or connect a cloud provider, and cloud requests send only the relevant context to that provider.
+2. **Team access** - host a workspace and invite teammates; talk in a channel, switch to DMs, join voice/screen share, and manage shared audio together. Grant fine-grained access to assistants, skills, backends, provider groups, MCP servers, artifacts, and workflows.
+3. **Pairing** - work on a remote project from your desktop, or pair a phone/browser to follow a thread away from your desk (6-digit pairing code, LAN/tunnel saturated, per-host read/edit/command permissions).
+4. **Remote MCP** - connect a compatible MCP client over HTTPS, scope it to a project, review requests on the desktop, revoke when done.
+5. **Handoff** - run a coding CLI or the native agent, keep decisions in task notes and project knowledge, replay recorded steps, and hand off summaries; Git changes, terminal output, and browser previews sit alongside the chat.
+6. **Budgets** - set a test command to run after edits, review language diagnostics, compare reported usage across runs, and configure step, tool, time, and token limits for native agents.
+7. **Triggers** - bridge Telegram, Discord, Slack, or WhatsApp into Cowork threads; schedule prompts, scripts, shell commands, or workflows (or fire them on events) and inspect every run in automation history.
 
 <details>
 <summary><strong>Explore Repository Layout</strong></summary>
@@ -235,7 +281,7 @@ VCORE-DESKTOP/
     vcore-db/         # SQLite pool + migrations + seed
     vcore-llm/        # LLM providers (OpenAI, Anthropic, Google, Ollama, ACP, CLI adapters), media encoding
     vcore-tools/      # built-in tool implementations (fs, shell, git, browser, office, ...)
-    vcore-agent/      # agent runner: tool loop, 5-channel media proxy, compaction, worktree subagents
+    vcore-agent/      # agent runner: tool loop, 6-route media proxy, compaction, worktree subagents
     vcore-terminal/   # PTY / terminal sessions
     vcore-git/        # git operations
     vcore-remote/     # remote workspace (host/join, SSH, HTTPS agent) transport
@@ -254,6 +300,19 @@ VCORE-DESKTOP/
 ```
 
 </details>
+
+---
+
+## Download & Auto-Updates
+
+Prebuilt Windows 10/11 packages are published on **[GitHub Releases](https://github.com/viztechlab/vcore-desktop/releases)**:
+
+| Package | File Pattern | Best For |
+| --- | --- | --- |
+| **Installer (NSIS)** | `VCORE-Cowork-Desktop-Setup-<version>.exe` | Per-user install to `%LOCALAPPDATA%\Programs\VCORE Cowork Desktop` (no admin / UAC required), Start Menu & Desktop shortcuts; data stored in `%LOCALAPPDATA%\VCORE\CoworkDesktop` |
+| **Portable (ZIP)** | `VCORE-Cowork-Desktop-Portable-<version>.zip` | Extract anywhere and run `vcore-cowork-desktop.exe`; ships `portable.flag` so all DBs, profiles, logs, and WebView2 cache stay in `<exe folder>\data` on separate ports (`8798/8799/8800`), running side-by-side with an installed copy |
+
+The app automatically checks GitHub Releases for updates matching your install mode (`Installer` or `Portable`), verifies **SHA-256 checksums** before applying, and updates in place without touching your data. You can also check manually via **VC menu -> Check for Updates** or **Settings -> Storage & Updates**.
 
 ---
 
@@ -337,6 +396,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipTests
 
 ## Documentation
 
+- [viztechlab.net](https://viztechlab.net) - the live product tour: 91-second showreel, guided chapters, room explorer, and downloads.
 - [AGENTS.md](AGENTS.md) - engineering guardrails, architecture conventions, modal/theming rules, room/panel specs, and live-verification recipe.
 - [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md) - native agent runs, CLI execution modes, ACP session pooling, worktree subagents, verification, and LSP setup.
 - [docs/DATABASE_STUDIO.md](docs/DATABASE_STUDIO.md) - SQL IDE, 6 database transports, ER diagrams, backup/restore, BI dashboards, and 20 `sql_*` tools.

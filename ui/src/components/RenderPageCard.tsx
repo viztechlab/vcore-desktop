@@ -7,6 +7,8 @@ import { useBackdropDismiss } from '../lib/use-backdrop-dismiss';
 
 interface RenderPageCardProps {
   threadId?: string | null;
+  /** Pre-resolved `/api/ai-cowork/fm/raw/<token>` base URL from ChatStage to avoid mount flicker. */
+  rawBase?: string | null;
   title: string;
   html: string;
   /** Active question ID when vcore_render was called with waitForResponse: true. */
@@ -53,28 +55,63 @@ function bodyOf(html: string): string {
     .trim();
 }
 
+function resolveApiOrigin(): string {
+  const base = getApiBase().trim().replace(/\/+$/, '');
+  if (base) return base;
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    return window.location.origin;
+  }
+  return '';
+}
+
+function rewriteSingleUrl(val: string, rawBase: string | null): string | null {
+  const trimmed = val.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('#') ||
+    /^(https?:|data:|blob:|mailto:|tel:|javascript:)/i.test(trimmed)
+  ) {
+    return null;
+  }
+  const origin = resolveApiOrigin();
+  if (trimmed.startsWith('/api/')) {
+    return origin ? `${origin}${trimmed}` : trimmed;
+  }
+  if (!rawBase) return null;
+  let normalized = trimmed;
+  if (/^file:\/\//i.test(normalized)) {
+    normalized = normalized.replace(/^file:\/\/(?:localhost)?\//i, '');
+    try {
+      normalized = decodeURIComponent(normalized);
+    } catch {
+      // Keep raw string if percent-encoding is malformed.
+    }
+  }
+  normalized = normalized.replace(/\\/g, '/').replace(/^\.\//, '');
+  // Preserve Windows drive paths (e.g. X:/foo/bar.png) and strip only a single leading slash for workspace-relative paths.
+  if (!/^[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.replace(/^\/+/, '');
+  }
+  const encoded = normalized
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `${rawBase}/${encoded}`;
+}
+
 function rewriteRelativeWorkspaceUrls(html: string, rawBase: string | null): string {
-  if (!rawBase) return html;
-  return html.replace(
+  const withAttrs = html.replace(
     /\b(src|href|poster)=(["'])([^"']+)\2/gi,
     (full, attr: string, quote: string, val: string) => {
-      const trimmed = val.trim();
-      if (
-        !trimmed ||
-        trimmed.startsWith('#') ||
-        /^(https?:|data:|blob:|mailto:|tel:|javascript:)/i.test(trimmed)
-      ) {
-        return full;
-      }
-      if (trimmed.startsWith('/api/')) {
-        return `${attr}=${quote}${getApiBase()}${trimmed}${quote}`;
-      }
-      const clean = trimmed.replace(/^\.?\//, '');
-      const encoded = clean
-        .split('/')
-        .map((seg) => encodeURIComponent(seg))
-        .join('/');
-      return `${attr}=${quote}${rawBase}/${encoded}${quote}`;
+      const next = rewriteSingleUrl(val, rawBase);
+      return next ? `${attr}=${quote}${next}${quote}` : full;
+    },
+  );
+  return withAttrs.replace(
+    /url\(\s*(["']?)([^)"']+)\1\s*\)/gi,
+    (full, quote: string, val: string) => {
+      const next = rewriteSingleUrl(val, rawBase);
+      return next ? `url(${quote}${next}${quote})` : full;
     },
   );
 }
@@ -121,6 +158,7 @@ audio{max-width:100%;width:100%}
 
 export function RenderPageCard({
   threadId,
+  rawBase: rawBaseProp,
   title,
   html,
   pendingQuestionId,
@@ -130,7 +168,8 @@ export function RenderPageCard({
   statusBadge,
   submittedText,
 }: RenderPageCardProps) {
-  const [rawBase, setRawBase] = useState<string | null>(null);
+  const [fetchedRawBase, setFetchedRawBase] = useState<string | null>(null);
+  const rawBase = rawBaseProp ?? fetchedRawBase;
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -156,20 +195,21 @@ export function RenderPageCard({
   }, [pendingQuestionId, onSubmitPending, onDismissPending, onSendMessage]);
 
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || rawBaseProp) return;
     let active = true;
     vcoreApi
       .getPreviewToken(threadId)
       .then((res) => {
         if (active && res?.token) {
-          setRawBase(`${getApiBase()}/api/ai-cowork/fm/raw/${res.token}`);
+          const origin = resolveApiOrigin();
+          setFetchedRawBase(`${origin}/api/ai-cowork/fm/raw/${res.token}`);
         }
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [threadId]);
+  }, [threadId, rawBaseProp]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
@@ -229,7 +269,7 @@ export function RenderPageCard({
   }, []);
 
   const srcDoc = useMemo(() => {
-    const apiOrigin = getApiBase();
+    const apiOrigin = resolveApiOrigin();
     const csp = [
       "default-src 'none'",
       `img-src data: blob: https: http://127.0.0.1:* http://localhost:* ${apiOrigin}`,
@@ -299,6 +339,8 @@ export function RenderPageCard({
     }catch(e){}
   }
   window.addEventListener('load',sendHeight);
+  document.addEventListener('load',sendHeight,true);
+  document.addEventListener('error',sendHeight,true);
   document.addEventListener('loadedmetadata',sendHeight,true);
   if(window.ResizeObserver){new ResizeObserver(sendHeight).observe(document.body);}
   setTimeout(sendHeight,120);setTimeout(sendHeight,500);
