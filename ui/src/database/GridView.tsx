@@ -26,10 +26,12 @@ import {
   KeyRound,
   Link2,
   Network,
+  PanelRight,
   Pin,
   Plus,
   RotateCcw,
   Rows3,
+  Search,
   Table2,
   Terminal,
   Trash2,
@@ -38,6 +40,8 @@ import {
 import { Combobox } from '../components/ui/Combobox';
 import { Action, Choice, Dialog } from './Controls';
 import { Chart } from './Charts';
+import { CellEditorModal } from './CellEditorModal';
+import { ExecutionPlanView } from './ExecutionPlanView';
 import {
   browse,
   DEFAULT_PAGE_SIZE,
@@ -88,27 +92,20 @@ const PAGE_SIZE_OPTIONS = PAGE_SIZES.map((n) => ({
   label: `${n.toLocaleString()} / page`,
 }));
 
-function isJsonLike(v: Cell): boolean {
-  if (typeof v !== 'string') return false;
-  const t = v.trim();
-  return (t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'));
-}
-
-function prettyCell(v: Cell): { formatted: string; isJson: boolean } {
-  if (typeof v === 'string' && isJsonLike(v)) {
-    try {
-      return { formatted: JSON.stringify(JSON.parse(v), null, 2), isJson: true };
-    } catch {
-      return { formatted: v, isJson: false };
-    }
-  }
-  return { formatted: text(v), isJson: false };
-}
-
 function parseTypedInput(raw: string, orig: Cell): Cell {
   if (typeof orig === 'number' && /^-?\d+(\.\d+)?$/.test(raw.trim())) return Number(raw.trim());
   if (typeof orig === 'boolean' && (raw === 'true' || raw === 'false')) return raw === 'true';
   return raw;
+}
+
+function measureSingleColumnWidth(col: string, rows: Cell[][], colIdx: number): number {
+  const sample = rows.slice(0, 200);
+  let chars = col.length + 4;
+  for (const r of sample) {
+    const s = text(r[colIdx]);
+    if (s.length > chars) chars = s.length;
+  }
+  return Math.max(72, Math.min(420, Math.round(chars * 7.2 + 30)));
 }
 
 function measureColumnWidths(columns: string[], rows: Cell[][]): number[] {
@@ -169,6 +166,9 @@ type Props = {
   openRelated?: (targetTable: string, col: string, value: Cell) => void;
   exportRows: (grid: Grid) => void;
   onPinChart?: (cfg: { chartKind: ChartKind; labelCol: number; metricCol: number; agg: AggKind }) => void;
+  pinnedGrid?: { label: string; grid: Grid };
+  onPinResult?: (grid: Grid) => void;
+  onUnpinResult?: () => void;
 };
 
 export const GridView = memo(function GridView({
@@ -190,11 +190,17 @@ export const GridView = memo(function GridView({
   openRelated,
   exportRows,
   onPinChart,
+  pinnedGrid,
+  onPinResult,
+  onUnpinResult,
 }: Props) {
   const [index, select] = useState(0);
-  const [view, show] = useState<'Results' | 'Chart' | 'Plan' | 'Messages'>(
+  const [view, show] = useState<'Results' | 'Pinned' | 'Chart' | 'Plan' | 'Messages'>(
     plan ? 'Plan' : output.results[0]?.columns.length ? 'Results' : 'Messages',
   );
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [recordSearch, setRecordSearch] = useState('');
+  const [pageJump, setPageJump] = useState('');
   const [density, setDensity] = useState<Density>(() =>
     localStorage.getItem('vcore.db.density') === 'cozy' ? 'cozy' : 'compact',
   );
@@ -232,8 +238,15 @@ export const GridView = memo(function GridView({
   const [cellSel, setCellSel] = useState<CellRange | null>(null);
   const draggingSelRef = useRef(false);
 
-  // Cell inspector drawer & context menu
-  const [inspectCell, setInspectCell] = useState<{ col: string; value: Cell; row: Cell[] } | null>(null);
+  // Cell inspector / code editor modal & context menu
+  const [inspectCell, setInspectCell] = useState<{
+    col: string;
+    colIdx: number;
+    rowIdx: number;
+    isInsert?: string;
+    value: Cell;
+    row: Cell[];
+  } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
@@ -262,9 +275,13 @@ export const GridView = memo(function GridView({
   }, []);
 
   const columnKeys = useMemo(() => columns.map((c, i) => `${c}#${i}`), [columns]);
-  const planRows = useMemo(
-    () => (grid?.rows || []).map((r, i) => ({ key: `p#${i}`, text: r.map(text).join('  ') })),
-    [grid],
+  const pinnedColMeta = useMemo(
+    () => (pinnedGrid?.grid.columns || []).map((name, i) => ({ name, key: `pc:${name}#${i}`, idx: i })),
+    [pinnedGrid],
+  );
+  const pinnedSlice = useMemo(
+    () => (pinnedGrid?.grid.rows || []).slice(0, 1000).map((r, i) => ({ row: r, num: i + 1, key: `pr#${i}` })),
+    [pinnedGrid],
   );
 
   useEffect(() => {
@@ -316,7 +333,7 @@ export const GridView = memo(function GridView({
   }
 
   const resultKeys = output.results.map((_, i) => 'Set ' + (i + 1));
-  const paged = !!(object && source.kind !== 'odbc');
+  const paged = !!(object && source.kind !== 'odbc' && source.kind !== 'access');
 
   // Parse active server sort column & direction when browsing a table
   const serverSortInfo = useMemo(() => {
@@ -583,6 +600,38 @@ export const GridView = memo(function GridView({
       setRules([{ id: uuid(), logic: 'AND', column: object.cols[0]?.name || '', operator: '=', value: '' }]);
     }
     load(browse(source, object, p, w, s, pageSize), p, w, s, reset ? undefined : rules, filterMode);
+  }
+
+  function autoFitCol(colIdx: number) {
+    const w = measureSingleColumnWidth(columns[colIdx] || '', grid?.rows || [], colIdx);
+    setColWidths((prev) => prev.map((v, i) => (i === colIdx ? w : v)));
+  }
+
+  function cloneRow(srcRow: Cell[], origIdx: number) {
+    if (!editable) return;
+    const values = columns.map((col, ci) => {
+      if (pkCols.has(col.toLowerCase())) return null;
+      return origIdx >= 0 ? effectiveCell(origIdx, ci, srcRow[ci]) : srcRow[ci];
+    });
+    setStaged((prev) => ({
+      ...prev,
+      inserts: [{ id: uuid(), values }, ...prev.inserts],
+    }));
+    flash('Staged cloned row at top');
+  }
+
+  function jumpToPage(raw: string) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) return;
+    setCellSel(null);
+    if (paged) {
+      loadPage(n - 1);
+    } else {
+      const maxPage = Math.max(1, Math.ceil(indexedRows.length / pageSize));
+      const clamped = Math.min(maxPage, n);
+      setOffset((clamped - 1) * pageSize);
+    }
+    setPageJump('');
   }
 
   function startColResize(e: MouseEvent, colIdx: number) {
@@ -867,6 +916,16 @@ export const GridView = memo(function GridView({
       flash('Binary values cannot be edited inline.');
       return;
     }
+    if (typeof val === 'boolean') {
+      if (rowKey.startsWith('ins:')) {
+        stageInsertUpdate(rowKey.slice(4), colIdx, !val);
+      } else {
+        const origIdx = Number(rowKey.slice(4));
+        const origVal = grid?.rows[origIdx]?.[colIdx] ?? null;
+        stageUpdate(origIdx, colIdx, !val, origVal);
+      }
+      return;
+    }
     setEditingCell({ rowKey, colIdx, value: val === null ? '' : String(val) });
   }
 
@@ -902,9 +961,52 @@ export const GridView = memo(function GridView({
             <Action key={name} icon={Icon} label={name} active={name === view} click={() => show(name)} />
           ) : null,
         )}
+        {pinnedGrid && (
+          <div className="db-pinned-tab">
+            <Action
+              icon={Pin}
+              label={`Pinned (${pinnedGrid.grid.rows.length.toLocaleString()})`}
+              active={view === 'Pinned'}
+              click={() => show('Pinned')}
+            />
+            {onUnpinResult && (
+              <button
+                type="button"
+                className="db-pin-close"
+                title="Unpin comparison result"
+                aria-label="Unpin comparison result"
+                onClick={() => {
+                  if (view === 'Pinned') show('Results');
+                  onUnpinResult();
+                }}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        )}
         <span className="grow" />
         {toast && <span className="db-toast">{toast}</span>}
         <small>{output.ms} ms</small>
+        {onPinResult && grid && view === 'Results' && (
+          <Action
+            icon={Pin}
+            title="Pin current result set for comparison"
+            active={!!pinnedGrid}
+            click={() => {
+              onPinResult({ ...grid, rows: filteredRawRows });
+              flash('Pinned result set');
+            }}
+          />
+        )}
+        {view === 'Results' && (
+          <Action
+            icon={PanelRight}
+            title={recordOpen ? 'Hide record view (transpose)' : 'Show record view (transpose active row)'}
+            active={recordOpen}
+            click={() => setRecordOpen((v) => !v)}
+          />
+        )}
         <Action
           icon={Rows3}
           title={density === 'compact' ? 'Switch to cozy rows' : 'Switch to compact rows'}
@@ -923,16 +1025,46 @@ export const GridView = memo(function GridView({
             </p>
           ))}
         </div>
+      ) : view === 'Pinned' && pinnedGrid ? (
+        <div className="db-scroll db-grid db-grid-compact">
+          <table>
+            <thead>
+              <tr>
+                <th className="db-gutter-col">#</th>
+                {pinnedColMeta.map((c) => (
+                  <th key={c.key}>{c.name}</th>
+                ))}
+                <th className="db-filler-col" />
+              </tr>
+            </thead>
+            <tbody>
+              {pinnedSlice.map((entry) => (
+                <tr key={entry.key}>
+                  <td className="db-gutter-col">{entry.num}</td>
+                  {pinnedColMeta.map((c) => (
+                    <td key={c.key}>
+                      <span className={entry.row[c.idx] === null ? 'db-null-pill' : 'truncate'}>
+                        {text(entry.row[c.idx])}
+                      </span>
+                    </td>
+                  ))}
+                  <td className="db-filler-col" />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {pinnedGrid.grid.rows.length > 1000 && (
+            <p className="db-muted p-2">
+              Showing first 1,000 of {pinnedGrid.grid.rows.length.toLocaleString()} pinned rows.
+            </p>
+          )}
+        </div>
       ) : view === 'Chart' ? (
         <div className="db-scroll">
           {grid && <Chart grid={{ ...grid, rows: filteredRawRows }} onPin={onPinChart} />}
         </div>
       ) : view === 'Plan' ? (
-        <div className="db-scroll db-body">
-          {planRows.map((p) => (
-            <pre key={p.key}>{p.text}</pre>
-          ))}
-        </div>
+        <ExecutionPlanView grid={grid} />
       ) : (
         <>
           <div className="db-bar db-filter">
@@ -1245,6 +1377,7 @@ export const GridView = memo(function GridView({
             </div>
           )}
 
+          <div className="db-grid-stage">
           <div
             ref={scrollRef}
             tabIndex={0}
@@ -1321,7 +1454,12 @@ export const GridView = memo(function GridView({
                         </button>
                         <span
                           className="db-col-resizer"
+                          title="Drag to resize, double-click to auto-fit"
                           onMouseDown={(e) => startColResize(e, ci)}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            autoFitCol(ci);
+                          }}
                         />
                       </th>
                     );
@@ -1453,7 +1591,15 @@ export const GridView = memo(function GridView({
                             scrollRef.current?.focus({ preventScroll: true });
                           }
                         }}
-                        onDoubleClick={() => setInspectCell({ col: columns[0] || '', value: r[0] ?? null, row: r })}
+                        onDoubleClick={() =>
+                          setInspectCell({
+                            col: columns[0] || '',
+                            colIdx: 0,
+                            rowIdx: origIdx,
+                            value: effectiveCell(origIdx, 0, r[0] ?? null),
+                            row: r,
+                          })
+                        }
                         title={
                           editable
                             ? 'Click to select row for delete, double-click to inspect'
@@ -1537,7 +1683,14 @@ export const GridView = memo(function GridView({
                             }}
                             onDoubleClick={() => {
                               if (editable && !isDeleted) openCellEditor(rKey, ci, val);
-                              else setInspectCell({ col: columns[ci], value: val, row: r });
+                              else
+                                setInspectCell({
+                                  col: columns[ci],
+                                  colIdx: ci,
+                                  rowIdx: origIdx,
+                                  value: val,
+                                  row: r,
+                                });
                             }}
                             onContextMenu={(e) => {
                               e.preventDefault();
@@ -1640,6 +1793,86 @@ export const GridView = memo(function GridView({
             {!pageSlice.length && !staged.inserts.length && <p className="db-empty">No matching rows.</p>}
           </div>
 
+          {recordOpen && (() => {
+            const activeRowEntry = pageSlice[focusPos?.r ?? 0];
+            const rq = recordSearch.trim().toLowerCase();
+            return (
+              <aside className="db-record-pane">
+                <div className="db-record-head">
+                  <strong>
+                    {activeRowEntry ? `Row #${first + (focusPos?.r ?? 0) + 1}` : 'Record view'}
+                  </strong>
+                  <span className="grow" />
+                  <Action icon={X} title="Close record view" click={() => setRecordOpen(false)} />
+                </div>
+                <div className="db-record-search">
+                  <Search size={12} />
+                  <input
+                    value={recordSearch}
+                    placeholder="Filter columns..."
+                    onChange={(e) => setRecordSearch(e.target.value)}
+                  />
+                </div>
+                <div className="db-scroll db-record-list">
+                  {!activeRowEntry ? (
+                    <p className="db-muted p-2">Select a row to inspect fields vertically.</p>
+                  ) : (
+                    columns.map((col, ci) => {
+                      if (rq && !col.toLowerCase().includes(rq)) return null;
+                      const val = effectiveCell(activeRowEntry.origIdx, ci, activeRowEntry.r[ci]);
+                      const isPk = pkCols.has(col.toLowerCase());
+                      return (
+                        <div key={columnKeys[ci]} className="db-record-item">
+                          <div className="db-record-col">
+                            {isPk && <KeyRound size={10} className="db-icon-pk" />}
+                            <span className="truncate" title={col}>
+                              {col}
+                            </span>
+                            <span className="grow" />
+                            <button
+                              type="button"
+                              className="db-record-btn"
+                              title="Copy value"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(val === null ? '' : text(val));
+                                flash(`Copied ${col}`);
+                              }}
+                            >
+                              <Copy size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="db-record-btn"
+                              title="Open in code editor"
+                              onClick={() =>
+                                setInspectCell({
+                                  col,
+                                  colIdx: ci,
+                                  rowIdx: activeRowEntry.origIdx,
+                                  value: val,
+                                  row: activeRowEntry.r,
+                                })
+                              }
+                            >
+                              <Eye size={11} />
+                            </button>
+                          </div>
+                          <div
+                            className={'db-record-val' + (val === null ? ' db-muted' : '')}
+                            title={val === null ? 'NULL' : text(val)}
+                          >
+                            {val === null ? <span className="db-null-pill">NULL</span> : text(val)}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </aside>
+            );
+          })()}
+          </div>
+
           <div className="db-bar db-pager">
             <span>
               {indexedRows.length ? (first + 1).toLocaleString() : 0} - {(first + pageSlice.length).toLocaleString()}{' '}
@@ -1681,6 +1914,27 @@ export const GridView = memo(function GridView({
                 setCellSel(null);
                 if (paged) loadPage(page - 1);
                 else setOffset(Math.max(0, offset - pageSize));
+              }}
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              className="db-page-jump"
+              aria-label="Jump to page"
+              title="Current page (type a number and press Enter to jump)"
+              value={pageJump}
+              placeholder={`Pg ${paged ? page + 1 : Math.floor(offset / pageSize) + 1}`}
+              onChange={(e) => setPageJump(e.target.value.replace(/[^0-9]/g, ''))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  jumpToPage(pageJump);
+                } else if (e.key === 'Escape') {
+                  setPageJump('');
+                }
+              }}
+              onBlur={() => {
+                if (pageJump) jumpToPage(pageJump);
               }}
             />
             <Action
@@ -1794,11 +2048,18 @@ export const GridView = memo(function GridView({
               const v = ctxMenu.isInsert
                 ? ctxMenu.row[ctxMenu.colIdx]
                 : effectiveCell(ctxMenu.rowIdx, ctxMenu.colIdx, ctxMenu.row[ctxMenu.colIdx]);
-              setInspectCell({ col: columns[ctxMenu.colIdx], value: v, row: ctxMenu.row });
+              setInspectCell({
+                col: columns[ctxMenu.colIdx],
+                colIdx: ctxMenu.colIdx,
+                rowIdx: ctxMenu.rowIdx,
+                isInsert: ctxMenu.isInsert,
+                value: v,
+                row: ctxMenu.row,
+              });
               setCtxMenu(null);
             }}
           >
-            <Eye size={12} /> Inspect cell / JSON
+            <Eye size={12} /> {editable ? 'Edit / inspect JSON & text' : 'Inspect cell / JSON'}
           </button>
           {paged && object && (
             <button
@@ -1887,21 +2148,32 @@ export const GridView = memo(function GridView({
                 Set cell to NULL
               </button>
               {!ctxMenu.isInsert && (
-                <button
-                  type="button"
-                  className="db-ctx-danger"
-                  onClick={() => {
-                    setStaged((prev) => {
-                      const deletes = new Set(prev.deletes);
-                      if (deletes.has(ctxMenu.rowIdx)) deletes.delete(ctxMenu.rowIdx);
-                      else deletes.add(ctxMenu.rowIdx);
-                      return { ...prev, deletes };
-                    });
-                    setCtxMenu(null);
-                  }}
-                >
-                  <Trash2 size={12} /> {staged.deletes.has(ctxMenu.rowIdx) ? 'Undo delete row' : 'Stage delete row'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cloneRow(ctxMenu.row, ctxMenu.rowIdx);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <Plus size={12} /> Clone / duplicate row
+                  </button>
+                  <button
+                    type="button"
+                    className="db-ctx-danger"
+                    onClick={() => {
+                      setStaged((prev) => {
+                        const deletes = new Set(prev.deletes);
+                        if (deletes.has(ctxMenu.rowIdx)) deletes.delete(ctxMenu.rowIdx);
+                        else deletes.add(ctxMenu.rowIdx);
+                        return { ...prev, deletes };
+                      });
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <Trash2 size={12} /> {staged.deletes.has(ctxMenu.rowIdx) ? 'Undo delete row' : 'Stage delete row'}
+                  </button>
+                </>
               )}
             </>
           )}
@@ -1909,46 +2181,34 @@ export const GridView = memo(function GridView({
       )}
 
       {inspectCell && (
-        <Dialog title={`Inspect · ${inspectCell.col}`} close={() => setInspectCell(null)} wide>
-          {(() => {
-            const { formatted, isJson } = prettyCell(inspectCell.value);
-            return (
-              <>
-                <div className="db-row">
-                  <span className="db-badge">
-                    {inspectCell.value === null
-                      ? 'NULL'
-                      : isJson
-                        ? 'JSON'
-                        : typeof inspectCell.value}
-                  </span>
-                  <small>{formatted.length} chars</small>
-                  <span className="grow" />
-                  <Action
-                    icon={Copy}
-                    label="Copy value"
-                    click={() => {
-                      void navigator.clipboard.writeText(formatted);
-                      flash('Copied value');
-                    }}
-                  />
-                </div>
-                <pre>{formatted}</pre>
-                <strong>Full row</strong>
-                <div className="db-inspect-grid">
-                  {columns.map((c, i) => (
-                    <div key={columnKeys[i]} className="db-inspect-item">
-                      <small>{c}</small>
-                      <span className="truncate" title={text(inspectCell.row[i])}>
-                        {text(inspectCell.row[i])}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            );
-          })()}
-        </Dialog>
+        <CellEditorModal
+          col={inspectCell.col}
+          value={inspectCell.value}
+          row={inspectCell.row}
+          columns={columns}
+          columnKeys={columnKeys}
+          kind={source.kind}
+          editable={
+            editable &&
+            (!!inspectCell.isInsert || !pkCols.has(inspectCell.col.toLowerCase())) &&
+            (inspectCell.value === null || typeof inspectCell.value !== 'object')
+          }
+          onApply={(nextVal) => {
+            if (inspectCell.isInsert) {
+              stageInsertUpdate(inspectCell.isInsert, inspectCell.colIdx, nextVal);
+            } else if (inspectCell.rowIdx >= 0) {
+              const origVal = grid?.rows[inspectCell.rowIdx]?.[inspectCell.colIdx] ?? null;
+              stageUpdate(
+                inspectCell.rowIdx,
+                inspectCell.colIdx,
+                parseTypedInput(nextVal, origVal),
+                origVal,
+              );
+            }
+            flash(`Updated ${inspectCell.col}`);
+          }}
+          onClose={() => setInspectCell(null)}
+        />
       )}
 
       {previewSql && (

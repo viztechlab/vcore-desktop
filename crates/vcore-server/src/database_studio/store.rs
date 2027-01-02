@@ -43,7 +43,25 @@ fn open_store(dir: &Path) -> Result<Connection> {
              sealed TEXT NOT NULL,
              updated_at INTEGER NOT NULL,
              PRIMARY KEY (owner, conn_id, kind)
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS backup_history (
+             id TEXT PRIMARY KEY,
+             owner TEXT NOT NULL,
+             conn_id TEXT NOT NULL,
+             conn_name TEXT NOT NULL,
+             engine TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             database_name TEXT NOT NULL,
+             operation TEXT NOT NULL,
+             file_path TEXT NOT NULL,
+             size_bytes INTEGER,
+             duration_ms INTEGER,
+             status TEXT NOT NULL,
+             message TEXT NOT NULL DEFAULT '',
+             created_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_backup_history_owner
+             ON backup_history(owner, created_at DESC);",
     )?;
     Ok(db)
 }
@@ -265,4 +283,104 @@ pub(super) fn history_clear(dir: &Path, owner: &str, conn_id: &str) -> Result<()
         params![owner, conn_id],
     )?;
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn backup_history_add(
+    dir: &Path,
+    owner: &str,
+    id: &str,
+    conn_id: &str,
+    conn_name: &str,
+    engine: &str,
+    kind: &str,
+    database_name: &str,
+    operation: &str,
+    file_path: &str,
+    size_bytes: Option<i64>,
+    duration_ms: i64,
+    status: &str,
+    message: &str,
+) -> Result<()> {
+    let db = open_store(dir)?;
+    let trunc_msg: String = message.chars().take(4_096).collect();
+    db.execute(
+        "INSERT OR REPLACE INTO backup_history
+         (id, owner, conn_id, conn_name, engine, kind, database_name, operation, file_path, size_bytes, duration_ms, status, message, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            id,
+            owner,
+            conn_id,
+            conn_name,
+            engine,
+            kind,
+            database_name,
+            operation,
+            file_path,
+            size_bytes,
+            duration_ms,
+            status,
+            trunc_msg,
+            now_ms()
+        ],
+    )?;
+    db.execute(
+        "DELETE FROM backup_history WHERE owner = ?1 AND id NOT IN (
+            SELECT id FROM backup_history WHERE owner = ?1
+            ORDER BY created_at DESC LIMIT 200
+         )",
+        params![owner],
+    )?;
+    Ok(())
+}
+
+pub(super) fn backup_history_list(
+    dir: &Path,
+    owner: &str,
+    conn_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Value>> {
+    let db = open_store(dir)?;
+    let lim = limit.clamp(1, 200);
+    let mut out = Vec::new();
+    let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Value> {
+        Ok(json!({
+            "id": r.get::<_, String>(0)?,
+            "connId": r.get::<_, String>(1)?,
+            "connName": r.get::<_, String>(2)?,
+            "engine": r.get::<_, String>(3)?,
+            "kind": r.get::<_, String>(4)?,
+            "databaseName": r.get::<_, String>(5)?,
+            "operation": r.get::<_, String>(6)?,
+            "filePath": r.get::<_, String>(7)?,
+            "sizeBytes": r.get::<_, Option<i64>>(8)?,
+            "durationMs": r.get::<_, Option<i64>>(9)?,
+            "status": r.get::<_, String>(10)?,
+            "message": r.get::<_, String>(11)?,
+            "startedAt": r.get::<_, i64>(12)?,
+        }))
+    };
+    if let Some(cid) = conn_id.filter(|s| !s.is_empty()) {
+        let mut stmt = db.prepare(
+            "SELECT id, conn_id, conn_name, engine, kind, database_name, operation, file_path, size_bytes, duration_ms, status, message, created_at
+             FROM backup_history WHERE owner = ?1 AND conn_id = ?2
+             ORDER BY created_at DESC LIMIT ?3",
+        )?;
+        let mut iter = stmt.query(params![owner, cid, lim])?;
+        while let Some(r) = iter.next()? {
+            out.push(map_row(r)?);
+        }
+    } else {
+        let mut stmt = db.prepare(
+            "SELECT id, conn_id, conn_name, engine, kind, database_name, operation, file_path, size_bytes, duration_ms, status, message, created_at
+             FROM backup_history WHERE owner = ?1
+             ORDER BY created_at DESC LIMIT ?2",
+        )?;
+        let mut iter = stmt.query(params![owner, lim])?;
+        while let Some(r) = iter.next()? {
+            out.push(map_row(r)?);
+        }
+    }
+    Ok(out)
 }

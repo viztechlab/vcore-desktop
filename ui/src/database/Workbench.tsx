@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent,
 } from 'react';
 import { sql as sqlLanguage, SQLite, MySQL, PostgreSQL, MSSQL, StandardSQL } from '@codemirror/lang-sql';
@@ -17,14 +18,17 @@ import { diffLines } from 'diff';
 import {
   Activity,
   Bookmark,
+  Braces,
   Check,
   Code2,
+  Copy,
   Database,
   FileCode2,
   FolderOpen,
   GitCommitHorizontal,
   GitCompareArrows,
   KeyRound,
+  Link2,
   ListFilter,
   ListTree,
   Maximize2,
@@ -40,7 +44,9 @@ import {
   Trash2,
   Undo2,
   Waypoints,
+  WrapText,
   X,
+  Zap,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CollapsibleWidth } from '../components/ui/CollapsibleWidth';
@@ -53,6 +59,7 @@ import { DbEngineIcon } from './DbIcons';
 import { ExplorerSidebar } from './ExplorerSidebar';
 import { SqlEditorPane } from './SqlEditorPane';
 import { AiAssistantSidebar } from './AiAssistantSidebar';
+import { ActivityMonitor } from './ActivityMonitor';
 import { GridView } from './GridView';
 import { DashboardPanel } from './Charts';
 import { ErDiagram } from './ErDiagram';
@@ -139,6 +146,66 @@ const highlight = syntaxHighlighting(
     { tag: tags.operator, color: 'var(--warning)' },
   ]),
 );
+
+const RunningTimer = memo(function RunningTimer() {
+  const [ms, setMs] = useState(0);
+  useEffect(() => {
+    const started = performance.now();
+    const id = window.setInterval(() => setMs(performance.now() - started), 100);
+    return () => window.clearInterval(id);
+  }, []);
+  return <span className="db-run-timer">{(ms / 1000).toFixed(1)}s</span>;
+});
+
+function parseErrorLine(err: string): number | null {
+  const m =
+    err.match(/\bLine\s+(\d+)\b/i) ||
+    err.match(/\bLINE\s+(\d+):/i) ||
+    err.match(/\bat line\s+(\d+)\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function sqlSnippets(kind: Source['kind']): { label: string; desc: string; sql: string }[] {
+  const limitTop = kind === 'sqlserver' || kind === 'access' ? 'SELECT TOP 100 *' : 'SELECT *';
+  const limitTail = kind === 'sqlserver' || kind === 'access' ? '' : '\nLIMIT 100';
+  return [
+    {
+      label: 'CTE (WITH)',
+      desc: 'Common Table Expression query',
+      sql: `WITH summary AS (\n  SELECT col1, COUNT(*) AS total\n  FROM table_name\n  GROUP BY col1\n)\n${limitTop}\nFROM summary\nORDER BY total DESC${limitTail};`,
+    },
+    {
+      label: 'Window function',
+      desc: 'ROW_NUMBER() partitioned ranking',
+      sql: `SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY created_at DESC) AS rn\nFROM table_name;`,
+    },
+    {
+      label: 'Group & Having',
+      desc: 'Find duplicates or grouped aggregates',
+      sql: `SELECT key_col, COUNT(*) AS cnt\nFROM table_name\nGROUP BY key_col\nHAVING COUNT(*) > 1\nORDER BY cnt DESC;`,
+    },
+    {
+      label: 'Upsert / Merge',
+      desc: 'Insert or update existing row',
+      sql:
+        kind === 'sqlserver'
+          ? `MERGE INTO target_table AS t\nUSING (SELECT 1 AS id, 'value' AS name) AS s\n  ON t.id = s.id\nWHEN MATCHED THEN UPDATE SET t.name = s.name\nWHEN NOT MATCHED THEN INSERT (id, name) VALUES (s.id, s.name);`
+          : kind === 'mysql'
+            ? `INSERT INTO table_name (id, name)\nVALUES (1, 'value')\nON DUPLICATE KEY UPDATE name = VALUES(name);`
+            : `INSERT INTO table_name (id, name)\nVALUES (1, 'value')\nON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;`,
+    },
+    {
+      label: 'Transaction block',
+      desc: 'Atomic BEGIN / COMMIT template',
+      sql:
+        kind === 'sqlserver'
+          ? `BEGIN TRANSACTION;\n-- Your statements here\nCOMMIT TRANSACTION;`
+          : `BEGIN;\n-- Your statements here\nCOMMIT;`,
+    },
+  ];
+}
 
 function fresh(source: Source): Tab {
   return {
@@ -282,6 +349,23 @@ export const Workbench = memo(function Workbench({
   const [historySearch, setHistorySearch] = useState('');
   const [busy, running] = useState('');
   const [pageSize, setPageSize] = useState<number>(() => readPageSize());
+  const [wordWrap, setWordWrap] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vcore.db.wordWrap') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const snippetsRef = useRef<HTMLDivElement | null>(null);
+  const [pinnedByTab, setPinnedByTab] = useState<Record<string, { label: string; grid: Grid }>>({});
+  const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  const [editTabName, setEditTabName] = useState('');
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [tabCtx, setTabCtx] = useState<{ x: number; y: number; tab: Tab } | null>(null);
+  const tabCtxRef = useRef<HTMLDivElement | null>(null);
+  const [defTab, setDefTab] = useState<'columns' | 'keys' | 'triggers' | 'ddl'>('columns');
+  const [defColSearch, setDefColSearch] = useState('');
   const [grid, exportGrid] = useState<Grid>();
   const [context, choose] = useState<string[]>([]);
   const [contextSearch, setContextSearch] = useState('');
@@ -366,13 +450,14 @@ export const Workbench = memo(function Workbench({
           : source.kind === 'mysql'
             ? source.database || undefined
             : undefined;
-    return [
-      EditorView.lineWrapping,
+    const list = [
+      ...(wordWrap ? [EditorView.lineWrapping] : []),
       highlight,
       sqlLanguage({
         dialect: {
           local: SQLite,
           sqlite: SQLite,
+          access: MSSQL,
           postgres: PostgreSQL,
           mysql: MySQL,
           sqlserver: MSSQL,
@@ -382,7 +467,8 @@ export const Workbench = memo(function Workbench({
         defaultSchema,
       }),
     ];
-  }, [source.kind, source.database, objects]);
+    return list;
+  }, [source.kind, source.database, objects, wordWrap]);
 
   // Hydrate tabs, saved queries, pins, dashboards from Rust SQLite state store
   useEffect(() => {
@@ -475,6 +561,31 @@ export const Workbench = memo(function Workbench({
       window.clearTimeout(timer);
     };
   }, [storage, tabs, tabsRef]);
+
+  // Close tab context menu & snippets popover on outside mousedown / Escape
+  useEffect(() => {
+    if (!tabCtx && !snippetsOpen) return;
+    const onDown = (e: globalThis.MouseEvent) => {
+      if (tabCtx && tabCtxRef.current && !tabCtxRef.current.contains(e.target as Node)) {
+        setTabCtx(null);
+      }
+      if (snippetsOpen && snippetsRef.current && !snippetsRef.current.contains(e.target as Node)) {
+        setSnippetsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTabCtx(null);
+        setSnippetsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabCtx, snippetsOpen]);
 
   // Global keyboard shortcuts inside Workbench: Ctrl+P / Ctrl+K for Quick Search
   useEffect(() => {
@@ -613,8 +724,9 @@ export const Workbench = memo(function Workbench({
       note('');
       try {
         const curLimit = pageSizeRef.current;
+        const opName = run.plan && curSource.kind === 'sqlserver' ? 'explain' : 'query';
         const out = normalizeOutput(
-          await request<Output>('query', {
+          await request<Output>(opName, {
             source: curSource,
             sql: run.sql,
             runId,
@@ -809,11 +921,133 @@ export const Workbench = memo(function Workbench({
   const runEditor = useCallback(
     (plan = false) => {
       const q = selectedSql();
-      const prefix = isFile(sourceRef.current) ? 'EXPLAIN QUERY PLAN ' : 'EXPLAIN ';
-      confirmRun({ sql: plan ? prefix + q : q, tab: tabRef.current, plan });
+      const kind = sourceRef.current.kind;
+      const sqlToRun =
+        plan && kind !== 'sqlserver'
+          ? (isFile(sourceRef.current) ? 'EXPLAIN QUERY PLAN ' : 'EXPLAIN ') + q
+          : q;
+      confirmRun({ sql: sqlToRun, tab: tabRef.current, plan });
     },
     [selectedSql, sourceRef, tabRef, confirmRun],
   );
+
+  const jumpToLine = useCallback((lineNo: number) => {
+    const view = editor.current;
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNo));
+    const line = view.state.doc.line(clamped);
+    view.dispatch({
+      selection: { anchor: line.from, head: line.to },
+      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+    });
+    view.focus();
+  }, []);
+
+  const handleDropSqlFile = useCallback(
+    (name: string, sqlText: string) => {
+      add({ name: name || 'Imported SQL', sql: sqlText });
+      note(`Opened "${name}.sql" in a new tab.`);
+    },
+    [add],
+  );
+
+  const handlePinResult = useCallback(
+    (g: Grid) => {
+      const cur = tabRef.current;
+      setPinnedByTab((prev) => ({
+        ...prev,
+        [cur.id]: { label: cur.name, grid: g },
+      }));
+    },
+    [tabRef],
+  );
+
+  const handleUnpinResult = useCallback(() => {
+    const id = tabRef.current.id;
+    setPinnedByTab((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, [tabRef]);
+
+  function reorderTabs(fromId: string, toId: string) {
+    if (fromId === toId) return;
+    setTabs((prev) => {
+      const fromIdx = prev.findIndex((t) => t.id === fromId);
+      const toIdx = prev.findIndex((t) => t.id === toId);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  }
+
+  function startRenameTab(t: Tab) {
+    setEditingTabId(t.id);
+    setEditTabName(t.name);
+  }
+
+  function commitRenameTab() {
+    if (!editingTabId) return;
+    const trimmed = editTabName.trim();
+    if (trimmed) {
+      setTabs((prev) => prev.map((t) => (t.id === editingTabId ? { ...t, name: trimmed } : t)));
+    }
+    setEditingTabId(null);
+  }
+
+  function duplicateTab(t: Tab) {
+    add({
+      name: `${t.name} copy`,
+      sql: t.id === tab.id ? selectedSql() : t.sql,
+      table: t.table,
+      where: t.where,
+      sort: t.sort,
+    });
+  }
+
+  function closeOtherTabs(keepId: string) {
+    setTabs((prev) => {
+      const kept = prev.filter((t) => t.id === keepId);
+      return kept.length ? kept : [fresh(source)];
+    });
+    activate(keepId);
+  }
+
+  function closeTabsToRight(pivotId: string) {
+    setTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === pivotId);
+      if (idx < 0) return prev;
+      const next = prev.slice(0, idx + 1);
+      if (!next.some((t) => t.id === tab.id)) activate(pivotId);
+      return next;
+    });
+  }
+
+  function closeAllTabs() {
+    const next = { id: uuid(), name: 'Query 1', sql: '' };
+    setTabs([next]);
+    activate(next.id);
+  }
+
+  function insertSnippet(snippetSql: string) {
+    const view = editor.current;
+    if (view && !tab.table) {
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: snippetSql },
+        selection: { anchor: from + snippetSql.length },
+      });
+      view.focus();
+      patch({ sql: view.state.doc.toString() });
+    } else {
+      patch({ sql: (tab.sql ? tab.sql + '\n\n' : '') + snippetSql });
+    }
+    setSnippetsOpen(false);
+  }
 
   useImperativeHandle(actions, () => (name: string) => {
     maximize(false);
@@ -868,7 +1102,7 @@ export const Workbench = memo(function Workbench({
     [sourceRef, contextRef, tabRef, objectsRef, chatRef, selectedSql],
   );
 
-  const [threadId, bindThread] = useState(() => read(storage + '.thread', ''));
+  const [threadId, setThreadId] = useState(() => read(storage + '.thread', ''));
   const [opening, setOpening] = useState(false);
   const [confirmDeleteThread, setConfirmDeleteThread] = useState<ThreadDto | null>(null);
   const [filesOpen, setFilesOpen] = useKeyedState(threadId || '__none__', false);
@@ -891,6 +1125,27 @@ export const Workbench = memo(function Workbench({
   const savedThread = useMemo(() => aiThreads.find((t) => t.id === threadId) ?? null, [aiThreads, threadId]);
   const activeChatThread = chatReady ? savedThread : null;
 
+  const fixErrorWithAI = useCallback(
+    (errMsg: string) => {
+      setAI(true);
+      maximize(false);
+      const curTab = tabRef.current;
+      const sqlText = curTab.last || selectedSql();
+      if (chatRef.current && threadIdRef.current && chatRef.current.threadId === threadIdRef.current) {
+        chatRef.current.insert(
+          [
+            `Fix this ${sourceRef.current.engine} SQL error and update the active query tab:`,
+            `Error:\n${errMsg}`,
+            `SQL:\n\`\`\`sql\n${sqlText}\n\`\`\``,
+          ].join('\n\n'),
+        );
+      } else {
+        note('Select or start an AI conversation on the right, then click Fix with AI.');
+      }
+    },
+    [setAI, tabRef, selectedSql, chatRef, threadIdRef, sourceRef],
+  );
+
   const openAssistant = useCallback(
     async (targetId?: string) => {
       const curChat = chatRef.current;
@@ -898,14 +1153,14 @@ export const Workbench = memo(function Workbench({
       if (!curChat || openingRef.current) return;
       if (tid && curChat.openThread && aiThreadsRef.current.some((t) => t.id === tid)) {
         curChat.openThread(tid);
-        bindThread(tid);
+        setThreadId(tid);
         write(storage + '.thread', tid);
         return;
       }
       setOpening(true);
       try {
         const id = await curChat.start(tid, sourceRef.current.name);
-        bindThread(id);
+        setThreadId(id);
         write(storage + '.thread', id);
       } catch (error) {
         note(errorText(error));
@@ -924,7 +1179,7 @@ export const Workbench = memo(function Workbench({
       const id = curChat.createNew
         ? await curChat.createNew(sourceRef.current.name)
         : await curChat.start('', sourceRef.current.name);
-      bindThread(id);
+      setThreadId(id);
       write(storage + '.thread', id);
     } catch (error) {
       note(errorText(error));
@@ -939,7 +1194,7 @@ export const Workbench = memo(function Workbench({
       if (!curChat) return;
       if (curChat.openThread) {
         curChat.openThread(id);
-        bindThread(id);
+        setThreadId(id);
         write(storage + '.thread', id);
         return;
       }
@@ -1219,6 +1474,8 @@ export const Workbench = memo(function Workbench({
 
   const handleExplorerInspect = useCallback((o: DbObject) => {
     setInspectObj(o);
+    setDefTab(o.cols.length > 0 ? 'columns' : 'ddl');
+    setDefColSearch('');
     show('definition');
   }, []);
 
@@ -1418,33 +1675,107 @@ export const Workbench = memo(function Workbench({
         </CollapsibleWidth>
 
         <section className="db-center">
-          <div className="db-tabs">
-            {tabs.map((t) => (
-              <div className={tab.id === t.id ? 'db-current' : ''} key={t.id}>
-                <Action
-                  icon={t.map ? Network : t.table ? Table2 : FileCode2}
-                  title={aiEdits[t.id] ? `${t.name} (AI edit pending review)` : t.name}
-                  click={() => activate(t.id)}
-                >
-                  {aiEdits[t.id] && <span className="db-tab-ai-dot" aria-label="AI edit pending" />}
-                  <span className="truncate">
-                    {t.name}
-                    {!t.map && !t.table ? '.sql' : ''}
-                  </span>
-                </Action>
-                <Action
-                  icon={X}
-                  disabled={!!busy}
-                  title={'Close ' + t.name}
-                  click={() => {
-                    if (!t.table && !t.map && t.sql.trim() && !saved.some((s) => s.sql === t.sql)) {
-                      activate(t.id);
-                      show('discard');
-                    } else close(t);
+          <div
+            className="db-tabs"
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+          >
+            {tabs.map((t) => {
+              const isEditing = editingTabId === t.id;
+              return (
+                <div
+                  key={t.id}
+                  draggable={!isEditing}
+                  className={[
+                    tab.id === t.id ? 'db-current' : '',
+                    dragTabId === t.id ? 'db-tab-dragging' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onDragStart={(e) => {
+                    setDragTabId(t.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', t.id);
                   }}
-                />
-              </div>
-            ))}
+                  onDragOver={(e) => {
+                    if (dragTabId && dragTabId !== t.id) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragTabId) reorderTabs(dragTabId, t.id);
+                    setDragTabId(null);
+                  }}
+                  onDragEnd={() => setDragTabId(null)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1 && !busy) {
+                      e.preventDefault();
+                      close(t);
+                    }
+                  }}
+                  onContextMenu={(e: ReactMouseEvent) => {
+                    e.preventDefault();
+                    setTabCtx({
+                      x: Math.min(e.clientX, window.innerWidth - 200),
+                      y: Math.min(e.clientY, window.innerHeight - 230),
+                      tab: t,
+                    });
+                  }}
+                >
+                  {isEditing ? (
+                    <input
+                      autoFocus
+                      className="db-tab-rename"
+                      value={editTabName}
+                      onChange={(e) => setEditTabName(e.target.value)}
+                      onBlur={commitRenameTab}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitRenameTab();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingTabId(null);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <Action
+                      icon={t.map ? Network : t.table ? Table2 : FileCode2}
+                      title={
+                        aiEdits[t.id]
+                          ? `${t.name} (AI edit pending review - double-click to rename)`
+                          : `${t.name} (double-click to rename, right-click for tab actions)`
+                      }
+                      click={() => activate(t.id)}
+                      onDoubleClick={() => startRenameTab(t)}
+                    >
+                      {aiEdits[t.id] && <span className="db-tab-ai-dot" aria-label="AI edit pending" />}
+                      <span className="truncate">
+                        {t.name}
+                        {!t.map && !t.table ? '.sql' : ''}
+                      </span>
+                    </Action>
+                  )}
+                  <Action
+                    icon={X}
+                    disabled={!!busy}
+                    title={'Close ' + t.name}
+                    click={() => {
+                      if (!t.table && !t.map && t.sql.trim() && !saved.some((s) => s.sql === t.sql)) {
+                        activate(t.id);
+                        show('discard');
+                      } else close(t);
+                    }}
+                  />
+                </div>
+              );
+            })}
             <Action icon={Plus} title="New SQL tab" click={() => add()} />
           </div>
           {status && (
@@ -1465,6 +1796,7 @@ export const Workbench = memo(function Workbench({
                   title={busy ? 'Stop query' : 'Run selection or entire script (F5 / Ctrl+Enter)'}
                   click={() => (busy ? stop() : runEditor(false))}
                 />
+                {busy === tab.id && <RunningTimer />}
                 {tab.table ? (
                   <>
                     <Action icon={Code2} label="Open SQL" click={() => add({ sql: tab.sql })} />
@@ -1473,6 +1805,8 @@ export const Workbench = memo(function Workbench({
                       label="Structure"
                       click={() => {
                         setInspectObj(activeObject || null);
+                        setDefTab(activeObject?.cols.length ? 'columns' : 'ddl');
+                        setDefColSearch('');
                         show('definition');
                       }}
                     />
@@ -1504,9 +1838,38 @@ export const Workbench = memo(function Workbench({
                           .catch((e) => note(errorText(e)));
                       }}
                     />
-                    {source.kind !== 'sqlserver' && source.kind !== 'odbc' && (
+                    {source.kind !== 'odbc' && source.kind !== 'access' && (
                       <Action icon={Waypoints} label="Explain" disabled={!!busy} click={() => runEditor(true)} />
                     )}
+                    <div className="db-popover-wrap" ref={snippetsRef}>
+                      <Action
+                        icon={Braces}
+                        label="Snippets"
+                        active={snippetsOpen}
+                        title="Insert SQL template snippet"
+                        click={() => setSnippetsOpen((v) => !v)}
+                      />
+                      {snippetsOpen && (
+                        <div className="db-popover db-snippets-pop oc-surface-floating">
+                          <div className="db-popover-head">
+                            <strong>SQL Snippets ({source.engine})</strong>
+                          </div>
+                          <div className="db-popover-list">
+                            {sqlSnippets(source.kind).map((sn) => (
+                              <button
+                                key={sn.label}
+                                type="button"
+                                className="db-snippet-item"
+                                onClick={() => insertSnippet(sn.sql)}
+                              >
+                                <strong>{sn.label}</strong>
+                                <small>{sn.desc}</small>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                     <Action
                       icon={Sparkles}
                       label="Optimize"
@@ -1537,6 +1900,22 @@ export const Workbench = memo(function Workbench({
                       </>
                     )}
                     <span className="grow" />
+                    <Action
+                      icon={WrapText}
+                      active={wordWrap}
+                      title={wordWrap ? 'Word wrap: ON' : 'Word wrap: OFF'}
+                      click={() => {
+                        setWordWrap((prev) => {
+                          const next = !prev;
+                          try {
+                            localStorage.setItem('vcore.db.wordWrap', String(next));
+                          } catch {
+                            // ignore
+                          }
+                          return next;
+                        });
+                      }}
+                    />
                     <Action
                       icon={GitCompareArrows}
                       label="Review changes"
@@ -1580,15 +1959,37 @@ export const Workbench = memo(function Workbench({
                   onChange={handleSqlChange}
                   onAcceptAiEdit={acceptAiEdit}
                   onUndoAiEdit={undoAiEdit}
+                  onDropSqlFile={handleDropSqlFile}
                   onSplitterPointerDown={handleEditorSplitterDown}
                 />
               )}
 
               {tab.error ? (
                 <div className="db-error">
-                  <strong>Query failed</strong>
+                  <div className="db-error-head">
+                    <strong>Query failed</strong>
+                    <span className="grow" />
+                    {(() => {
+                      const errLine = !tab.table ? parseErrorLine(tab.error) : null;
+                      return errLine ? (
+                        <Action
+                          icon={Code2}
+                          label={`Jump to line ${errLine}`}
+                          click={() => jumpToLine(errLine)}
+                        />
+                      ) : null;
+                    })()}
+                    {chat && (
+                      <Action
+                        icon={Sparkles}
+                        label="Fix with AI"
+                        primary
+                        click={() => fixErrorWithAI(tab.error!)}
+                      />
+                    )}
+                    <Action label="Dismiss" click={() => patch({ error: '' })} />
+                  </div>
                   <pre>{tab.error}</pre>
-                  <Action label="Dismiss" click={() => patch({ error: '' })} />
                 </div>
               ) : tab.out ? (
                 <GridView
@@ -1608,6 +2009,9 @@ export const Workbench = memo(function Workbench({
                   initialFilterMode={tab.filterMode}
                   openRelated={openRelated}
                   onPinChart={pinChartToDashboard}
+                  pinnedGrid={pinnedByTab[tab.id]}
+                  onPinResult={handlePinResult}
+                  onUnpinResult={handleUnpinResult}
                   exportRows={handleGridExport}
                   change={handleGridChange}
                   browse={handleGridBrowse}
@@ -1688,12 +2092,13 @@ export const Workbench = memo(function Workbench({
                 export: 'Export data or SQL',
                 dashboard: 'BI Dashboard',
                 compare: 'Structural Schema Diff',
+                activity: `Activity Monitor · ${source.name}`,
                 builder: alterTarget ? `Alter table · ${objectKey(alterTarget)}` : 'Table designer',
                 quicksearch: 'Quick search (Ctrl+P)',
               } as Record<string, string>
             )[modal]
           }
-          wide={['diff', 'compare', 'dashboard', 'builder', 'import', 'definition'].includes(modal)}
+          wide={['diff', 'compare', 'dashboard', 'builder', 'import', 'definition', 'activity'].includes(modal)}
           close={() => show('')}
         >
           {modal === 'quicksearch' && (
@@ -1767,48 +2172,181 @@ export const Workbench = memo(function Workbench({
             </>
           )}
 
-          {modal === 'definition' && (
-            <>
-              {inspectObj && (inspectObj.type === 'procedure' || inspectObj.type === 'function') && (
-                <div className="db-row">
-                  <span className="db-badge">{inspectObj.type.toUpperCase()}</span>
-                  {inspectObj.params && <small>Params: ({inspectObj.params})</small>}
-                  {inspectObj.returns && <small>Returns: {inspectObj.returns}</small>}
+          {modal === 'definition' && inspectObj && (() => {
+            const keyLower = objectKey(inspectObj).toLowerCase();
+            const bareLower = inspectObj.name.toLowerCase();
+            const objIndexes = objects.filter(
+              (o) =>
+                o.type === 'index' &&
+                ((o.table || '').toLowerCase() === bareLower ||
+                  `${o.schema || ''}.${o.table || ''}`.toLowerCase() === keyLower),
+            );
+            const objTriggers = objects.filter(
+              (o) =>
+                o.type === 'trigger' &&
+                ((o.table || '').toLowerCase() === bareLower ||
+                  `${o.schema || ''}.${o.table || ''}`.toLowerCase() === keyLower),
+            );
+            const ddlText =
+              inspectObj.ddl ||
+              inspectObj.cols.map((c) => `${c.name} ${c.type}${c.pk ? ' PRIMARY KEY' : ''}`).join('\n') ||
+              'Definition unavailable.';
+            const qCol = defColSearch.trim().toLowerCase();
+            const filteredCols = qCol
+              ? inspectObj.cols.filter(
+                  (c) => c.name.toLowerCase().includes(qCol) || c.type.toLowerCase().includes(qCol),
+                )
+              : inspectObj.cols;
+            return (
+              <>
+                {(inspectObj.type === 'procedure' || inspectObj.type === 'function') && (
+                  <div className="db-row" style={{ marginTop: 0 }}>
+                    <span className="db-badge">{inspectObj.type.toUpperCase()}</span>
+                    {inspectObj.params && <small>Params: ({inspectObj.params})</small>}
+                    {inspectObj.returns && <small>Returns: {inspectObj.returns}</small>}
+                    <span className="grow" />
+                    <Action
+                      primary
+                      icon={Play}
+                      label={inspectObj.type === 'procedure' ? 'Generate CALL / EXEC' : 'Generate SELECT call'}
+                      click={() =>
+                        add({
+                          name: `Call ${inspectObj.name}`,
+                          sql: routineStub(source, inspectObj),
+                        })
+                      }
+                    />
+                  </div>
+                )}
+                <div className="db-struct-tabs">
+                  {inspectObj.cols.length > 0 && (
+                    <Action
+                      label={`Columns (${inspectObj.cols.length})`}
+                      active={defTab === 'columns'}
+                      click={() => setDefTab('columns')}
+                    />
+                  )}
+                  {(inspectObj.type === 'table' || objIndexes.length > 0 || inspectObj.links.length > 0) && (
+                    <Action
+                      label={`Keys & Indexes (${inspectObj.links.length + objIndexes.length})`}
+                      active={defTab === 'keys'}
+                      click={() => setDefTab('keys')}
+                    />
+                  )}
+                  {(inspectObj.type === 'table' || objTriggers.length > 0) && (
+                    <Action
+                      label={`Triggers (${objTriggers.length})`}
+                      active={defTab === 'triggers'}
+                      click={() => setDefTab('triggers')}
+                    />
+                  )}
+                  <Action label="DDL" active={defTab === 'ddl'} click={() => setDefTab('ddl')} />
                   <span className="grow" />
                   <Action
-                    primary
-                    icon={Play}
-                    label={inspectObj.type === 'procedure' ? 'Generate CALL / EXEC' : 'Generate SELECT call'}
-                    click={() =>
-                      add({
-                        name: `Call ${inspectObj.name}`,
-                        sql: routineStub(source, inspectObj),
-                      })
-                    }
+                    icon={Copy}
+                    label="Copy DDL"
+                    click={() => {
+                      void navigator.clipboard?.writeText(ddlText);
+                      note('Copied DDL to clipboard.');
+                    }}
+                  />
+                  <Action
+                    icon={Code2}
+                    label="Open in tab"
+                    click={() => add({ name: `DDL ${inspectObj.name}`, sql: ddlText })}
                   />
                 </div>
-              )}
-              {inspectObj && inspectObj.cols.length > 0 && (
-                <div className="db-struct-cols">
-                  {inspectObj.cols.map((c) => (
-                    <div key={c.name} className="db-struct-row">
-                      <span>
-                        {c.pk && <KeyRound size={11} className="db-icon-pk" />} <strong>{c.name}</strong>
-                      </span>
-                      <small>{c.type}</small>
-                      <small>{c.nullable === false ? 'NOT NULL' : 'NULL'}</small>
-                      <small>{c.default ? `DEFAULT ${c.default}` : ''}</small>
+                {defTab === 'columns' && inspectObj.cols.length > 0 && (
+                  <>
+                    <label className="db-search" style={{ margin: '8px 0 6px' }}>
+                      <Search size={13} />
+                      <input
+                        value={defColSearch}
+                        placeholder="Filter columns by name or type..."
+                        onChange={(e) => setDefColSearch(e.target.value)}
+                      />
+                    </label>
+                    <div className="db-struct-cols">
+                      {filteredCols.map((c) => (
+                        <div key={c.name} className="db-struct-row">
+                          <span>
+                            {c.pk && <KeyRound size={11} className="db-icon-pk" />} <strong>{c.name}</strong>
+                          </span>
+                          <small>{c.type}</small>
+                          <small>{c.nullable === false ? 'NOT NULL' : 'NULL'}</small>
+                          <small>{c.default ? `DEFAULT ${c.default}` : ''}</small>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
-              <pre>
-                {inspectObj?.ddl ||
-                  inspectObj?.cols.map((c) => `${c.name} ${c.type}${c.pk ? ' PRIMARY KEY' : ''}`).join('\n') ||
-                  'Definition unavailable.'}
-              </pre>
-            </>
-          )}
+                  </>
+                )}
+                {defTab === 'keys' && (
+                  <div className="db-struct-cols" style={{ marginTop: 8 }}>
+                    {inspectObj.cols
+                      .filter((c) => c.pk)
+                      .map((c) => (
+                        <div key={`pk-${c.name}`} className="db-struct-row">
+                          <span>
+                            <KeyRound size={11} className="db-icon-pk" /> <strong>{c.name}</strong>
+                          </span>
+                          <small>PRIMARY KEY</small>
+                          <small>{c.type}</small>
+                          <small />
+                        </div>
+                      ))}
+                    {inspectObj.links.map((l) => (
+                      <div key={`fk-${l.from}-${l.table}`} className="db-struct-row">
+                        <span>
+                          <Link2 size={11} className="db-icon-fk" /> <strong>{l.from}</strong>
+                        </span>
+                        <small>FOREIGN KEY</small>
+                        <small>{`-> ${l.table}${l.to ? '.' + l.to : ''}`}</small>
+                        <small />
+                      </div>
+                    ))}
+                    {objIndexes.map((idx) => (
+                      <div key={`idx-${objectKey(idx)}`} className="db-struct-row">
+                        <span>
+                          <ListTree size={11} /> <strong>{idx.name}</strong>
+                        </span>
+                        <small>INDEX</small>
+                        <small className="truncate">{idx.ddl || ''}</small>
+                        <small />
+                      </div>
+                    ))}
+                    {!inspectObj.cols.some((c) => c.pk) && !inspectObj.links.length && !objIndexes.length && (
+                      <p className="db-muted p-2">No keys or indexes reported for this object.</p>
+                    )}
+                  </div>
+                )}
+                {defTab === 'triggers' && (
+                  <div style={{ marginTop: 8 }}>
+                    {!objTriggers.length ? (
+                      <p className="db-muted">No triggers defined on this table.</p>
+                    ) : (
+                      objTriggers.map((trg) => (
+                        <div key={`trg-${objectKey(trg)}`} className="db-diff-card">
+                          <div className="db-row" style={{ margin: 0 }}>
+                            <strong>
+                              <Zap size={11} style={{ display: 'inline', marginRight: 4 }} />
+                              {trg.name}
+                            </strong>
+                            <Action
+                              icon={Code2}
+                              label="Open SQL"
+                              click={() => add({ name: trg.name, sql: trg.ddl || '' })}
+                            />
+                          </div>
+                          {trg.ddl && <pre>{trg.ddl}</pre>}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+                {defTab === 'ddl' && <pre>{ddlText}</pre>}
+              </>
+            );
+          })()}
 
           {modal === 'save' && (
             <>
@@ -1984,6 +2522,7 @@ export const Workbench = memo(function Workbench({
               openMigration={(sql, name) => add({ sql, name })}
             />
           )}
+          {modal === 'activity' && <ActivityMonitor source={source} />}
           {modal === 'dashboard' && (
             <DashboardPanel
               cards={dashCards}
@@ -1999,6 +2538,95 @@ export const Workbench = memo(function Workbench({
         </Dialog>
       )}
 
+      {tabCtx && (
+        <div
+          ref={tabCtxRef}
+          className="db-ctx-menu oc-surface-floating"
+          style={{ left: tabCtx.x, top: tabCtx.y }}
+          role="menu"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const t = tabCtx.tab;
+              setTabCtx(null);
+              startRenameTab(t);
+            }}
+          >
+            <Pencil size={12} /> Rename tab
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const t = tabCtx.tab;
+              setTabCtx(null);
+              duplicateTab(t);
+            }}
+          >
+            <Copy size={12} /> Duplicate tab
+          </button>
+          {!tabCtx.tab.map && (
+            <button
+              type="button"
+              onClick={() => {
+                const t = tabCtx.tab;
+                const sqlText = t.id === tab.id ? selectedSql() : t.sql;
+                setTabCtx(null);
+                void navigator.clipboard?.writeText(sqlText);
+                note(`Copied SQL from "${t.name}".`);
+              }}
+            >
+              <Code2 size={12} /> Copy SQL
+            </button>
+          )}
+          <div className="db-ctx-sep" />
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => {
+              const t = tabCtx.tab;
+              setTabCtx(null);
+              close(t);
+            }}
+          >
+            <X size={12} /> Close
+          </button>
+          <button
+            type="button"
+            disabled={!!busy || tabs.length <= 1}
+            onClick={() => {
+              const t = tabCtx.tab;
+              setTabCtx(null);
+              closeOtherTabs(t.id);
+            }}
+          >
+            Close others
+          </button>
+          <button
+            type="button"
+            disabled={!!busy || tabs.at(-1)?.id === tabCtx.tab.id}
+            onClick={() => {
+              const t = tabCtx.tab;
+              setTabCtx(null);
+              closeTabsToRight(t.id);
+            }}
+          >
+            Close to the right
+          </button>
+          <button
+            type="button"
+            className="db-ctx-danger"
+            disabled={!!busy}
+            onClick={() => {
+              setTabCtx(null);
+              closeAllTabs();
+            }}
+          >
+            Close all
+          </button>
+        </div>
+      )}
+
       {confirmDeleteThread && (
         <ConfirmDialog
           title="Delete chat?"
@@ -2010,7 +2638,7 @@ export const Workbench = memo(function Workbench({
             setConfirmDeleteThread(null);
             void chat?.deleteThread?.(targetId);
             if (targetId === threadId) {
-              bindThread('');
+              setThreadId('');
               write(storage + '.thread', '');
               void request('agent_context_clear', { threadId: targetId }).catch(() => {});
             }

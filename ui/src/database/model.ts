@@ -2,7 +2,7 @@ import { isTauriDesktop } from '../lib/tauri';
 import type { ReactNode } from 'react';
 import type { ThreadDto } from '../lib/api';
 
-export type Kind = 'local' | 'sqlite' | 'postgres' | 'mysql' | 'sqlserver' | 'odbc';
+export type Kind = 'local' | 'sqlite' | 'access' | 'postgres' | 'mysql' | 'sqlserver' | 'odbc';
 export type EnvTag = 'local' | 'dev' | 'staging' | 'prod';
 export type SshConfig = {
   enabled: boolean;
@@ -118,7 +118,7 @@ export const local: Source = {
   engine: 'SQLite',
   env: 'local',
 };
-export const isFile = (s: Source) => s.kind === 'local' || s.kind === 'sqlite';
+export const isFile = (s: Source) => s.kind === 'local' || s.kind === 'sqlite' || s.kind === 'access';
 export const uuid = () => crypto.randomUUID();
 export const initialSql = `SELECT t.title, t.type, COUNT(m.id) AS messages,
        t.updated_at
@@ -224,7 +224,7 @@ export async function historyClear(connId: string): Promise<void> {
 export const objectKey = (o: DbObject) => [o.schema, o.name].filter(Boolean).join('.');
 
 export function quote(s: Source, n: string) {
-  if (s.kind === 'sqlserver') return '[' + n.replaceAll(']', ']]') + ']';
+  if (s.kind === 'sqlserver' || s.kind === 'access') return '[' + n.replaceAll(']', ']]') + ']';
   const q = s.kind === 'mysql' ? '`' : '"';
   return q + n.replaceAll(q, q + q) + q;
 }
@@ -282,6 +282,7 @@ export function browse(
 ) {
   const fields = '*';
   const ms = s.kind === 'sqlserver',
+    acc = s.kind === 'access',
     odbc = s.kind === 'odbc';
   const order =
     sort ||
@@ -290,6 +291,19 @@ export function browse(
       .map((c) => quote(s, c.name))
       .join(', ') ||
     (ms ? '(SELECT NULL)' : '');
+  if (acc) {
+    return (
+      'SELECT TOP ' +
+      pageSize +
+      ' ' +
+      fields +
+      ' FROM ' +
+      qualified(s, o) +
+      (where ? ' WHERE ' + where : '') +
+      (order ? ' ORDER BY ' + order : '') +
+      ';'
+    );
+  }
   return (
     'SELECT ' +
     fields +
@@ -335,11 +349,21 @@ export function parseConnectionUrl(raw: string): Partial<Source> | null {
       kind = 'sqlserver';
       engine = 'SQL Server';
       defaultPort = 1433;
+    } else if (proto === 'access') {
+      return {
+        kind: 'access',
+        engine: 'Microsoft Access',
+        path: decodeURIComponent(url.pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      };
     } else if (proto === 'sqlite' || proto === 'file') {
+      const p = decodeURIComponent(url.pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+      if (/\.(accdb|mdb)$/i.test(p)) {
+        return { kind: 'access', engine: 'Microsoft Access', path: p };
+      }
       return {
         kind: 'sqlite',
         engine: 'SQLite',
-        path: decodeURIComponent(url.pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+        path: p,
       };
     } else if (proto !== 'postgres') {
       return null;
@@ -365,6 +389,7 @@ export function parseConnectionUrl(raw: string): Partial<Source> | null {
 export const languages = {
   local: 'sqlite',
   sqlite: 'sqlite',
+  access: 'transactsql',
   postgres: 'postgresql',
   mysql: 'mysql',
   sqlserver: 'transactsql',

@@ -47,10 +47,20 @@ try {
   await page.evaluate(async () => {
     const { createRoot, createElement, Studio } = await import('/db-entry.js');
     window.queries = [];
+    window.downloads = [];
+    window.backupHistory = [];
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWebview: { label: 'main' } },
-      async invoke(command, { args }) {
-        if (command !== 'database_studio') throw Error('Unexpected command');
+      async invoke(command, payload) {
+        if (command === 'prepare_download_path') {
+          return {
+            path: 'C:\\Users\\test\\Downloads\\' + (payload?.fileName || 'backup.sql'),
+            dir: 'C:\\Users\\test\\Downloads',
+            name: payload?.fileName || 'backup.sql',
+          };
+        }
+        const args = payload?.args;
+        if (command !== 'database_studio') throw Error('Unexpected command ' + command);
         switch (args.op) {
           case 'init':
             return { key: 'isolated-test', windows: true, storedSecrets: [] };
@@ -65,6 +75,63 @@ try {
           case 'agent_context':
           case 'agent_context_clear':
             return { ok: true };
+          case 'backup_default_path':
+            return { path: 'C:\\Backups\\', remoteHost: args.source?.kind === 'sqlserver' };
+          case 'backup_browse':
+            return {
+              path: 'C:\\Backups\\',
+              parent: 'C:\\',
+              directories: [{ name: 'archive', path: 'C:\\Backups\\archive' }],
+              files: [
+                {
+                  name: 'analytics_db_20270102.sql',
+                  path: 'C:\\Backups\\analytics_db_20270102.sql',
+                  modifiedAt: '2027-01-02 10:00:00',
+                  sizeBytes: 4096,
+                },
+              ],
+            };
+          case 'backup_run': {
+            const fp = args.filePath || 'C:\\Backups\\vcore_local_20270102.db';
+            const rec = {
+              id: 'bkp-1',
+              connId: args.source?.id || 'local',
+              connName: args.source?.name || 'VCORE Local',
+              engine: args.source?.engine || 'SQLite',
+              kind: args.source?.kind || 'local',
+              databaseName: args.database || 'VCORE Local',
+              operation: 'BACKUP',
+              filePath: fp,
+              sizeBytes: 8192,
+              durationMs: 42,
+              status: 'SUCCESS',
+              message: 'Backup completed.',
+              startedAt: Date.now(),
+            };
+            window.backupHistory.unshift(rec);
+            return {
+              id: rec.id,
+              status: 'SUCCESS',
+              filePath: fp,
+              sizeBytes: 8192,
+              durationMs: 42,
+              message: 'Backup completed.',
+            };
+          }
+          case 'restore_preview':
+            return {
+              kind: args.source?.kind || 'postgres',
+              database: args.database || 'analytics_db',
+              filePath: args.filePath,
+              sizeBytes: 4096,
+              format: 'sql',
+              files: [],
+            };
+          case 'backup_download':
+            window.downloads.push(args);
+            return { path: args.targetPath, bytes: 8192, transport: 'local' };
+          case 'backup_history':
+            return { items: window.backupHistory };
           case 'history_list':
             return { items: [] };
           case 'drivers':
@@ -218,11 +285,29 @@ try {
   );
   await wait('9 cells (3x3) · Sum: 66 · Avg: 11');
 
+  // Record View (transpose) & Pin Result Set (focus is on Row #3 after Ctrl+Shift+Down)
+  await click('Show record view (transpose active row)');
+  await wait('Row #3');
+  await click('Close record view');
+  await click('Pin current result set for comparison');
+  await wait('Pinned (3)');
+
   // Stored procedure right-click context menu -> Execute Stored Procedure...
   await wait('sp_archive_threads');
   await page.getByText('sp_archive_threads', { exact: true }).first().click({ button: 'right' });
   await click('Execute Stored Procedure...');
   assert.match(await page.locator('.cm-content').innerText(), /CALL "sp_archive_threads"/);
+
+  // CodeMirror Ctrl+F search panel uses themed dark styling (not default white buttons)
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+f');
+  await page.locator('.cm-panel.cm-search').waitFor();
+  const searchBtnBg = await page
+    .locator('.cm-panel.cm-search .cm-button')
+    .first()
+    .evaluate((el) => getComputedStyle(el).backgroundImage);
+  assert.equal(searchBtnBg, 'none');
+  await page.keyboard.press('Escape');
 
   // Interactive ER Diagram
   await click('Schema map');
@@ -286,8 +371,12 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'detached' });
 
-  // Backdrop drag dismissal (must NOT close on drag release outside dialog)
+  // Backdrop drag dismissal (must NOT close on drag release outside dialog) + Microsoft Access preset check
   await click('Add connection');
+  await wait('Microsoft Access');
+  await page.getByText('Microsoft Access', { exact: true }).click();
+  await wait('Microsoft Access file (.accdb / .mdb)');
+  await click('Back');
   await page.getByText('PostgreSQL', { exact: true }).click();
   const box = await page.getByLabel('Connection name').boundingBox();
   await page.mouse.move(box.x + 12, box.y + 10);
@@ -326,6 +415,23 @@ try {
   await click('Review import SQL');
   assert.match(await page.locator('.cm-content').innerText(), /O''Brien, Ltd/);
   assert.equal(await page.evaluate(() => window.queries.length), 2);
+
+  // Multi-engine Backup & Restore manager (Backup -> Download -> Browse -> Restore preview -> History)
+  await click('Backup & Restore');
+  await page.getByRole('dialog', { name: 'Backup & Restore' }).waitFor();
+  await click('Start Backup');
+  await wait('Backup completed.');
+  await page.getByRole('dialog', { name: 'Backup & Restore' }).getByRole('button', { name: 'Download', exact: true }).first().click();
+  await page.waitForFunction(() => window.downloads.length === 1);
+  await click('Browse');
+  await wait('analytics_db_20270102.sql');
+  await page.getByRole('tab', { name: 'Restore' }).click();
+  await page.getByPlaceholder('Select or enter backup file path to restore').fill('C:\\Backups\\analytics_db_20270102.sql');
+  await wait('SQL script');
+  await page.getByRole('tab', { name: /History/ }).click();
+  await wait('BACKUP');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
 
   // Saved queries & Escape
   await click('Save query');

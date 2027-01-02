@@ -160,16 +160,23 @@ pub fn default_download_dir() -> String {
 }
 
 #[tauri::command]
-pub async fn pick_database_file(webview: tauri::Webview) -> Result<Option<String>, String> {
+pub async fn pick_database_file(
+    webview: tauri::Webview,
+    kind: Option<String>,
+) -> Result<Option<String>, String> {
     if webview.label() != "main" { return Err("Access denied.".into()); }
     #[cfg(windows)]
     {
         let owner = owner_handle(&webview.window());
-        tauri::async_runtime::spawn_blocking(move || native::pick_database(owner))
+        let is_access = kind.as_deref() == Some("access");
+        tauri::async_runtime::spawn_blocking(move || native::pick_database(owner, is_access))
             .await.map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
-    Err("Enter an absolute path to your SQLite file.".into())
+    {
+        let _ = kind;
+        Err("Enter an absolute path to your database file.".into())
+    }
 }
 
 /// Pick the destination path BEFORE the frontend fetches/encodes the bytes.
@@ -494,10 +501,20 @@ mod native {
         }
     }
 
-    /// Select an existing SQLite file without changing the process working directory.
-    pub fn pick_database(owner: isize) -> Option<String> {
+    /// Select an existing SQLite or Microsoft Access file without changing the process working directory.
+    pub fn pick_database(owner: isize, is_access: bool) -> Option<String> {
         use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST};
-        let filters = wide_double_null(&[("SQLite database", "*.sqlite;*.sqlite3;*.db;*.db3"), ("All files", "*.*")]);
+        let filters = if is_access {
+            wide_double_null(&[
+                ("Microsoft Access database", "*.accdb;*.mdb"),
+                ("All files", "*.*"),
+            ])
+        } else {
+            wide_double_null(&[
+                ("SQLite database", "*.sqlite;*.sqlite3;*.db;*.db3"),
+                ("All files", "*.*"),
+            ])
+        };
         let mut path = vec![0u16; 32768];
         let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
         dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;

@@ -351,7 +351,7 @@ fn pool_fingerprint(kind: &str, host: &str, port: u16, user: &str, db: &str, tls
     hex::encode(h.finalize())
 }
 
-async fn resolve_endpoint(src: &Value) -> Result<(String, u16)> {
+pub(super) async fn resolve_endpoint(src: &Value) -> Result<(String, u16)> {
     let host = field(src, "host").to_string();
     let port = u16::try_from(src["port"].as_u64().unwrap_or(0))?;
     let ssh = &src["ssh"];
@@ -453,7 +453,7 @@ async fn resolve_endpoint(src: &Value) -> Result<(String, u16)> {
     Ok(("127.0.0.1".to_string(), local_port))
 }
 
-async fn get_pg_pool(src: &Value) -> Result<PgPool> {
+pub(super) async fn get_pg_pool(src: &Value) -> Result<PgPool> {
     let (host, port) = resolve_endpoint(src).await?;
     let user = field(src, "user");
     let pwd = field(src, "password");
@@ -507,7 +507,7 @@ async fn get_pg_pool(src: &Value) -> Result<PgPool> {
     Ok(pool)
 }
 
-async fn get_mysql_pool(src: &Value) -> Result<MySqlPool> {
+pub(super) async fn get_mysql_pool(src: &Value) -> Result<MySqlPool> {
     let (host, port) = resolve_endpoint(src).await?;
     let user = field(src, "user");
     let pwd = field(src, "password");
@@ -891,7 +891,7 @@ pub(super) async fn export_stream(
                 }
             }
         }
-        "sqlserver" | "odbc" => {
+        "sqlserver" | "odbc" | "access" => {
             let mut req = args.clone();
             req["op"] = json!("export_rows");
             let data = windows(&req, sql).await?;
@@ -1017,6 +1017,22 @@ pub(super) async fn dispatch(args: &Value) -> Result<Value> {
                 let objects = assemble_catalog(&col_rows, &[], &[], &[], None);
                 Ok(json!({"objects": objects, "truncated": false}))
             }
+            "access" => {
+                let data = windows(args, "").await?;
+                let res = data["results"].as_array();
+                let col_rows = res
+                    .and_then(|a| a.first())
+                    .and_then(|x| x["rows"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let idx_rows = res
+                    .and_then(|a| a.get(1))
+                    .and_then(|x| x["rows"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let objects = assemble_catalog(&col_rows, &[], &[], &idx_rows, Some("index"));
+                Ok(json!({"objects": objects, "truncated": false}))
+            }
             _ => bail!("Unsupported database driver."),
         };
     }
@@ -1043,7 +1059,19 @@ pub(super) async fn dispatch(args: &Value) -> Result<Value> {
             let mut conn = pool.acquire().await?;
             collect_rows!(&mut *conn, query, row_limit)
         }
-        "sqlserver" | "odbc" => {
+        "sqlserver" | "odbc" | "access" => {
+            if kind == "access" && op == "query" && src["writable"] != true {
+                let head = query.trim_start().to_ascii_uppercase();
+                if head.starts_with("INSERT")
+                    || head.starts_with("UPDATE")
+                    || head.starts_with("DELETE")
+                    || head.starts_with("DROP")
+                    || head.starts_with("ALTER")
+                    || head.starts_with("CREATE")
+                {
+                    bail!("Enable writes in Connection Settings before running write queries on Microsoft Access.");
+                }
+            }
             let mut resolved_args = args.clone();
             if kind == "sqlserver" && src["ssh"]["enabled"] == true {
                 let (h, p) = resolve_endpoint(src).await?;
@@ -1117,7 +1145,7 @@ async fn list_databases(args: &Value) -> Result<Vec<String>> {
 }
 
 #[cfg(not(windows))]
-async fn windows(_: &Value, _: &str) -> Result<Value> {
+pub(super) async fn windows(_: &Value, _: &str) -> Result<Value> {
     bail!("This driver requires Windows.")
 }
 
@@ -1173,15 +1201,19 @@ mod win_worker {
         if slot.is_none() {
             *slot = Some(spawn_worker()?);
         }
-        let payload = format!(
-            "{}\n",
-            json!({
-                "op": args["op"],
-                "src": args["source"],
-                "sql": sql,
-                "maxRows": super::query_row_limit(args)
-            })
-        );
+        let mut req_obj = json!({
+            "op": args["op"],
+            "src": args["source"],
+            "sql": sql,
+            "maxRows": super::query_row_limit(args)
+        });
+        if let Some(fp) = args["filePath"].as_str() {
+            req_obj["filePath"] = json!(fp);
+        }
+        if let Some(tp) = args["targetPath"].as_str() {
+            req_obj["targetPath"] = json!(tp);
+        }
+        let payload = format!("{req_obj}\n");
         let worker = slot.as_mut().unwrap();
         if let Err(e) = worker.stdin.write_all(payload.as_bytes()).await {
             *slot = None;
@@ -1261,7 +1293,7 @@ mod win_worker {
 }
 
 #[cfg(windows)]
-async fn windows(args: &Value, sql: &str) -> Result<Value> {
+pub(super) async fn windows(args: &Value, sql: &str) -> Result<Value> {
     win_worker::call(args, sql).await
 }
 

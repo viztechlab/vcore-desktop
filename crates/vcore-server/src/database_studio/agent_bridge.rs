@@ -102,6 +102,7 @@ fn describe_dialect(kind: &str) -> &'static str {
         "postgres" => "PostgreSQL: quote identifiers with `\"schema\".\"table\"`, limit rows with `LIMIT N`, use `COALESCE`, `NOW()`, and `CALL` for procedures.",
         "mysql" => "MySQL / MariaDB: quote identifiers with `` `table` ``, limit rows with `LIMIT N`, use `IFNULL`/`COALESCE`, `NOW()`, and `CALL` for stored procedures.",
         "odbc" => "ODBC data source: follow the target DSN driver's SQL dialect and inspect the catalog with `sql_schema` before assuming dialect extensions.",
+        "access" => "Microsoft Access SQL (ACE/Jet): quote identifiers with `[table]` and `[column]`, limit rows with `SELECT TOP N` (Access does NOT support `LIMIT` or `OFFSET`), wrap date literals with `#yyyy-mm-dd#`, use `Nz(x, y)` or `IIf(IsNull(x), y, x)`, `Now()`, and note Access requires a `FROM` clause on `SELECT` queries.",
         _ => "SQLite: quote identifiers with `\"table\"`, limit rows with `LIMIT N`, use `IFNULL`/`COALESCE`, and `datetime('now')`.",
     }
 }
@@ -124,6 +125,14 @@ fn describe_target(source: &Value) -> String {
                 "ODBC DSN".to_string()
             } else {
                 format!("ODBC DSN `{dsn}`")
+            }
+        }
+        "access" => {
+            let path = field(source, "path");
+            if path.is_empty() {
+                "Local Microsoft Access file".to_string()
+            } else {
+                format!("Microsoft Access file `{path}`")
             }
         }
         _ => {
@@ -158,7 +167,9 @@ pub async fn agent_prompt_for_thread(thread_id: &str) -> Option<String> {
     let env = field(&sess.source, "env");
     let target = describe_target(&sess.source);
     let dialect = describe_dialect(kind);
-    let access_mode = if kind == "local" || (kind == "sqlite" && sess.source["writable"] != true) {
+    let access_mode = if kind == "local"
+        || (matches!(kind, "sqlite" | "access") && sess.source["writable"] != true)
+    {
         "read-only"
     } else {
         "read/write"
@@ -211,7 +222,7 @@ async fn load_catalog(state: &AppState, sess: &StudioSession) -> Result<Vec<Valu
         match tokio::time::timeout(Duration::from_secs(45), remote::dispatch(&args)).await {
             Ok(inner) => inner?,
             Err(_) => {
-                if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                if matches!(kind.as_str(), "sqlserver" | "odbc" | "access") {
                     remote::reset_windows_worker().await;
                 }
                 bail!("Schema fetch timed out after 45s.");
@@ -376,7 +387,9 @@ async fn run_op_on_session(
     let app_path = cfg.db_path.clone();
     drop(cfg);
     let kind = field(&sess.source, "kind").to_string();
-    let writable = allow_write && (kind != "local") && (kind != "sqlite" || sess.source["writable"] == true);
+    let writable = allow_write
+        && (kind != "local")
+        && (!matches!(kind.as_str(), "sqlite" | "access") || sess.source["writable"] == true);
     let mut args = json!({
         "op": op,
         "source": sess.source,
@@ -393,7 +406,7 @@ async fn run_op_on_session(
         match tokio::time::timeout(Duration::from_secs(60), remote::dispatch(&args)).await {
             Ok(inner) => inner?,
             Err(_) => {
-                if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                if matches!(kind.as_str(), "sqlserver" | "odbc" | "access") {
                     remote::reset_windows_worker().await;
                 }
                 bail!("Query timed out after 60s. Check the remote database before retrying.");
@@ -665,7 +678,7 @@ pub async fn execute_agent_tool(
                 let out = run_sql_on_session(state, &sess, &sql, false).await?;
                 return Ok(json!({"ok": true, "connection": conn_label, "stats": cap_tool_results(&out, top)}));
             }
-            if kind == "odbc" {
+            if kind == "odbc" || kind == "access" {
                 let objects = load_catalog(state, &sess).await?;
                 let rows: Vec<Value> = objects
                     .iter()
@@ -679,7 +692,7 @@ pub async fn execute_agent_tool(
                 return Ok(json!({
                     "ok": true,
                     "connection": conn_label,
-                    "note": "ODBC drivers do not expose a universal row-count system catalog; returning discovered tables and column counts.",
+                    "note": "This driver does not expose a universal row-count system catalog; returning discovered tables and column counts.",
                     "stats": {
                         "results": [{
                             "columns": ["table_name", "column_count"],
@@ -836,6 +849,9 @@ pub async fn execute_agent_tool(
                         Ok(res) => res,
                         Err(e) => bail!("This ODBC driver did not accept `EXPLAIN`: {e}"),
                     }
+                }
+                "access" => {
+                    bail!("Microsoft Access (ACE/Jet) does not support SQL EXPLAIN execution plans.");
                 }
                 _ => bail!("Unsupported database engine `{kind}` for sql_explain."),
             };

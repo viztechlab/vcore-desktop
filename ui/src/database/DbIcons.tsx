@@ -223,6 +223,27 @@ export function DbEngineIcon({
     );
   }
 
+  // Microsoft Access - maroon Office Access tile with database cylinder + white "A"
+  if (key.includes('access')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="20" rx="5" fill="#A4373A" />
+        <ellipse cx="14.2" cy="7.4" rx="4.2" ry="1.8" fill="#F8B4B4" opacity="0.9" />
+        <path
+          d="M10 7.4v9.2c0 1 1.9 1.8 4.2 1.8s4.2-.8 4.2-1.8V7.4"
+          stroke="#F8B4B4"
+          strokeWidth="1.2"
+          opacity="0.7"
+        />
+        <rect x="4.4" y="6.8" width="9.2" height="10.4" rx="2" fill="#822225" />
+        <path
+          d="M6.8 14.9 8.6 9.3h1.1l1.8 5.6h-1.2l-.35-1.25H8.35L8 14.9H6.8Zm1.85-2.2h1.02l-.5-1.85h-.03l-.49 1.85Z"
+          fill="#FFFFFF"
+        />
+      </svg>
+    );
+  }
+
   // ODBC - universal bridge connector nodes
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">

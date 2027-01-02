@@ -1,5 +1,6 @@
 //! Native-only Database Studio. Never register on the shared HTTP router.
 mod agent_bridge;
+mod backup;
 mod export;
 mod remote;
 mod sqlite;
@@ -283,6 +284,33 @@ pub async fn command(s: &AppState, token: Option<String>, mut args: Value) -> Re
             )
             .await;
         }
+        "backup_history" => {
+            return backup::history_list(&dir, &owner, &args).await;
+        }
+        "backup_default_path" => {
+            hydrate_secrets(&dir, &master_key, &owner, &mut args)?;
+            return backup::default_path(&dir, &args).await;
+        }
+        "backup_browse" => {
+            hydrate_secrets(&dir, &master_key, &owner, &mut args)?;
+            return backup::browse(&dir, &args).await;
+        }
+        "restore_preview" => {
+            hydrate_secrets(&dir, &master_key, &owner, &mut args)?;
+            return backup::restore_preview(&dir, &args).await;
+        }
+        "backup_run" => {
+            hydrate_secrets(&dir, &master_key, &owner, &mut args)?;
+            return backup::run_backup(s, &path, &dir, &owner, &args).await;
+        }
+        "restore_run" => {
+            hydrate_secrets(&dir, &master_key, &owner, &mut args)?;
+            return backup::run_restore(&path, &dir, &owner, &args).await;
+        }
+        "backup_download" => {
+            hydrate_secrets(&dir, &master_key, &owner, &mut args)?;
+            return backup::download_backup(&dir, &args).await;
+        }
         "backups" => {
             let mut files = Vec::new();
             let folder = dir.join("backups");
@@ -337,7 +365,7 @@ pub async fn command(s: &AppState, token: Option<String>, mut args: Value) -> Re
     ensure!(
         matches!(
             op.as_str(),
-            "query" | "schema" | "copy" | "test" | "drivers" | "databases" | "export_stream"
+            "query" | "explain" | "schema" | "copy" | "test" | "drivers" | "databases" | "export_stream"
         ),
         "Unknown database operation."
     );
@@ -371,7 +399,7 @@ pub async fn command(s: &AppState, token: Option<String>, mut args: Value) -> Re
                 let signal = cancel.clone();
                 tokio::select! {
                     _ = cancel.cancelled() => {
-                        if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                        if matches!(kind.as_str(), "sqlserver" | "odbc" | "access") {
                             remote::reset_windows_worker().await;
                         }
                         bail!("Export cancelled.");
@@ -406,7 +434,7 @@ pub async fn command(s: &AppState, token: Option<String>, mut args: Value) -> Re
         } else {
             tokio::select! {
                 _ = cancel.cancelled() => {
-                    if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                    if matches!(kind.as_str(), "sqlserver" | "odbc" | "access") {
                         remote::reset_windows_worker().await;
                     }
                     bail!("Stopped. Check the remote database before retrying a write.");
@@ -415,7 +443,7 @@ pub async fn command(s: &AppState, token: Option<String>, mut args: Value) -> Re
                     match res {
                         Ok(inner) => inner,
                         Err(_) => {
-                            if matches!(kind.as_str(), "sqlserver" | "odbc") {
+                            if matches!(kind.as_str(), "sqlserver" | "odbc" | "access") {
                                 remote::reset_windows_worker().await;
                             }
                             bail!("Query timed out after 60s. Check the remote database before retrying.");

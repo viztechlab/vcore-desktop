@@ -1,8 +1,8 @@
-import { memo, useCallback, useRef, type PointerEvent, type RefObject } from 'react';
+import { memo, useCallback, useRef, useState, type DragEvent, type PointerEvent, type RefObject } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import type { Extension } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { Check, RotateCcw, TriangleAlert } from 'lucide-react';
+import { Check, FileCode2, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Action } from './Controls';
 import { SimpleDiff } from './SimpleDiff';
 
@@ -23,6 +23,7 @@ type Props = {
   onChange: (value: string) => void;
   onAcceptAiEdit: (tabId: string) => void;
   onUndoAiEdit: (tabId: string) => void;
+  onDropSqlFile?: (name: string, sql: string) => void;
   onSplitterPointerDown: (e: PointerEvent, editorEl: HTMLDivElement | null) => void;
 };
 
@@ -36,9 +37,11 @@ export const SqlEditorPane = memo(function SqlEditorPane({
   onChange,
   onAcceptAiEdit,
   onUndoAiEdit,
+  onDropSqlFile,
   onSplitterPointerDown,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [dropActive, setDropActive] = useState(false);
 
   const handleCreateEditor = useCallback(
     (v: EditorView) => {
@@ -47,8 +50,40 @@ export const SqlEditorPane = memo(function SqlEditorPane({
     [editorRef],
   );
 
+  function handleDragOver(e: DragEvent) {
+    if (!onDropSqlFile) return;
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      if (!dropActive) setDropActive(true);
+    }
+  }
+
+  function handleDragLeave(e: DragEvent) {
+    if (wrapRef.current && !wrapRef.current.contains(e.relatedTarget as Node)) {
+      setDropActive(false);
+    }
+  }
+
+  function handleDrop(e: DragEvent) {
+    if (!onDropSqlFile) return;
+    setDropActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    if (!/\.(sql|txt)$/i.test(file.name)) return;
+    e.preventDefault();
+    void file.text().then((txt) => {
+      onDropSqlFile(file.name.replace(/\.(sql|txt)$/i, ''), txt);
+    });
+  }
+
   return (
-    <div ref={wrapRef} className="db-editor">
+    <div
+      ref={wrapRef}
+      className={'db-editor' + (dropActive ? ' db-editor-drop' : '')}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="db-editor-split">
         <div className="db-editor-code">
           <CodeMirror
@@ -87,6 +122,11 @@ export const SqlEditorPane = memo(function SqlEditorPane({
           </div>
         )}
       </div>
+      {dropActive && (
+        <div className="db-drop-overlay">
+          <FileCode2 size={20} /> Drop .sql file to open in a new tab
+        </div>
+      )}
       <div
         className="db-split db-horizontal"
         onPointerDown={(e) => onSplitterPointerDown(e, wrapRef.current)}

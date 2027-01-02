@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  Activity,
   Columns2,
   Copy,
+  Database,
   Download,
   HardDrive,
   LockKeyhole,
@@ -16,6 +18,7 @@ import {
 import { Combobox } from '../components/ui/Combobox';
 import { useCommittedRef } from '../lib/use-committed-ref';
 import { Action, Dialog } from './Controls';
+import { BackupManager } from './BackupManager';
 import { Connections } from './Connections';
 import { DbEngineIcon } from './DbIcons';
 import { Workbench } from './Workbench';
@@ -36,7 +39,6 @@ import {
 } from './model';
 import './studio.css';
 
-type Snapshot = { name: string; bytes: number; date: string };
 type InitPayload = {
   key: string;
   windows: boolean;
@@ -89,6 +91,8 @@ type LayoutPrefs = {
   rightWidth?: number;
   editorHeight?: number;
 };
+
+const EMPTY_DBS: string[] = [];
 
 const Studio = memo(function Studio({
   storage,
@@ -162,10 +166,38 @@ const Studio = memo(function Studio({
   const [dialog, show] = useState('');
   const [notice, report] = useState('');
   const [pending, wait] = useState(false);
-  const [files, list] = useState<Snapshot[]>([]);
   const [restore, preview] = useState('');
   const [target, setTarget] = useState<Source>(local);
+  const [workbenchRev, setWorkbenchRev] = useState(0);
+  const [serverDbsByKey, setServerDbsByKey] = useState<Record<string, string[]>>({});
+  const dbCacheRef = useRef<Map<string, string[]>>(new Map());
   const actions = useRef<((name: string) => void) | null>(null);
+
+  const serverEndpointKey =
+    source.kind === 'postgres' || source.kind === 'mysql' || source.kind === 'sqlserver'
+      ? `${source.id}|${source.kind}|${source.host || ''}|${source.port || ''}|${source.user || ''}|${source.integrated ? '1' : '0'}`
+      : '';
+  const serverDbs = serverEndpointKey ? (serverDbsByKey[serverEndpointKey] ?? EMPTY_DBS) : EMPTY_DBS;
+
+  useEffect(() => {
+    if (!serverEndpointKey || dbCacheRef.current.has(serverEndpointKey)) return;
+    let alive = true;
+    void request<{ databases?: string[] }>('databases', { source })
+      .then((res) => {
+        if (!alive) return;
+        const listDbs = Array.isArray(res?.databases) ? res.databases : [];
+        dbCacheRef.current.set(serverEndpointKey, listDbs);
+        setServerDbsByKey((prev) => ({ ...prev, [serverEndpointKey]: listDbs }));
+      })
+      .catch(() => {
+        if (alive) {
+          dbCacheRef.current.set(serverEndpointKey, EMPTY_DBS);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [serverEndpointKey, source]);
 
   useEffect(() => {
     let alive = true;
@@ -235,7 +267,7 @@ const Studio = memo(function Studio({
       }
       const wantsSave = !!s.rememberPassword;
       let hasPwd = !!s.hasPassword;
-      if (!isFile(s) && !s.integrated) {
+      if ((!isFile(s) || s.kind === 'access') && !s.integrated) {
         if (wantsSave && s.password) {
           void secretSave(s.id, s.password, 'password');
           hasPwd = true;
@@ -281,28 +313,20 @@ const Studio = memo(function Studio({
     [savedRef, defaultLocal, activate],
   );
 
-  async function job(op: 'copy' | 'backup' | 'backups') {
+  async function runCopy() {
     wait(true);
     report('');
     try {
-      if (op === 'copy') {
-        const result = await request<{ name: string; path: string }>('copy', { source: local, backup: restore });
-        connect({
-          kind: 'sqlite',
-          id: uuid(),
-          name: 'Working copy ' + result.name.slice(-10, -3),
-          engine: 'SQLite',
-          env: 'dev',
-          path: result.path,
-          writable: true,
-        });
-        return;
-      }
-      if (op === 'backup') {
-        const result = await request<{ backup: string }>('backup');
-        report('Backup created at ' + result.backup);
-      }
-      list(await request<Snapshot[]>('backups'));
+      const result = await request<{ name: string; path: string }>('copy', { source: local, backup: restore });
+      connect({
+        kind: 'sqlite',
+        id: uuid(),
+        name: 'Working copy ' + result.name.slice(-10, -3),
+        engine: 'SQLite',
+        env: 'dev',
+        path: result.path,
+        writable: true,
+      });
     } catch (e) {
       report(errorText(e));
     } finally {
@@ -310,7 +334,56 @@ const Studio = memo(function Studio({
     }
   }
 
+  const switchDatabase = useCallback(
+    (nextDb: string) => {
+      const cur = sourceRef.current;
+      if (!nextDb || cur.database === nextDb) return;
+      void poolClose(cur.id);
+      const updated: Source = { ...cur, database: nextDb };
+      const nextSaved = savedRef.current.map((x) => (x.id === cur.id ? updated : x));
+      persistConnections(nextSaved);
+      setSaved(nextSaved);
+      setSource(updated);
+    },
+    [sourceRef, savedRef, persistConnections],
+  );
+
+  const importConnections = useCallback(
+    (incoming: Source[]) => {
+      if (!incoming.length) return;
+      const cur = savedRef.current;
+      const existingNames = new Set(cur.map((x) => x.name.toLowerCase()));
+      const additions: Source[] = [];
+      for (const x of incoming) {
+        if (!x || !x.kind || !x.name || x.kind === 'local') continue;
+        const cleanName = existingNames.has(x.name.toLowerCase()) ? `${x.name} (imported)` : x.name;
+        additions.push({
+          ...x,
+          id: uuid(),
+          name: cleanName,
+          password: undefined,
+          hasPassword: false,
+        });
+      }
+      if (!additions.length) return;
+      const next = [...cur, ...additions];
+      persistConnections(next);
+      setSaved(next);
+      show('');
+    },
+    [savedRef, persistConnections],
+  );
+
   const allSources = useMemo(() => [defaultLocal, ...saved], [defaultLocal, saved]);
+  const dbOptions = useMemo(() => {
+    const set = new Set<string>(serverDbs);
+    if (source.database) set.add(source.database);
+    return Array.from(set).map((d) => ({
+      value: d,
+      label: d,
+      icon: <Database size={12} />,
+    }));
+  }, [serverDbs, source.database]);
   const connectionOptions = useMemo(
     () => [
       ...allSources.map((s) => ({
@@ -351,6 +424,17 @@ const Studio = memo(function Studio({
           options={connectionOptions}
           onChange={select}
         />
+        {serverEndpointKey && dbOptions.length > 0 && (
+          <Combobox
+            size="sm"
+            ariaLabel="Active database"
+            className="w-36 shrink-0"
+            searchable={dbOptions.length > 5}
+            value={source.database || dbOptions[0].value}
+            options={dbOptions}
+            onChange={switchDatabase}
+          />
+        )}
         <Action icon={Plus} title="Add connection" click={() => show('new')} />
         {source.id !== 'local' && (
           <Action
@@ -390,21 +474,23 @@ const Studio = memo(function Studio({
         <Action icon={Search} title="Quick search (Ctrl+P)" click={() => launch('quicksearch')} />
         <Action icon={Network} label="Schema map" click={() => launch('map')} />
         <Action icon={Columns2} title="Compare schemas" click={() => launch('compare')} />
+        {serverEndpointKey && (
+          <Action icon={Activity} title="Activity monitor (active sessions & queries)" click={() => launch('activity')} />
+        )}
         <span className="grow" />
         <Action icon={Upload} title="Import data or SQL" click={() => launch('import')} />
         <Action icon={Download} title="Export data or SQL" click={() => launch('export')} />
         <Action
           icon={HardDrive}
-          title="VCORE Local backups"
+          title="Backup & Restore"
           click={() => {
             show('backup');
-            void job('backups');
           }}
         />
         <Action icon={Sparkles} label="AI assistant" active={ai} click={() => toggleAI(!ai)} />
       </div>
       <Workbench
-        key={`${source.id}|${source.database || ''}|${source.host || ''}|${String(source.writable)}`}
+        key={`${source.id}|${source.database || ''}|${source.host || ''}|${String(source.writable)}|${workbenchRev}`}
         source={source}
         storage={storage + '.' + source.id}
         sources={allSources}
@@ -418,24 +504,41 @@ const Studio = memo(function Studio({
         onResize={handleResize}
         onSwitchSource={select}
       />
+      {envTag === 'prod' && (
+        <div className="db-prod-watermark" aria-hidden="true">
+          PRODUCTION
+        </div>
+      )}
       {['new', 'edit'].includes(dialog) && (
         <Connections
           windows={windows}
           initial={dialog === 'edit' ? target : undefined}
+          savedConnections={saved}
+          onImportConnections={importConnections}
           close={() => show('')}
           connect={connect}
           remove={remove}
         />
       )}
-      {['backup', 'copy'].includes(dialog) && (
-        <Dialog
-          title={
-            dialog === 'backup'
-              ? 'VCORE Local backups'
-              : restore
-                ? 'Restore into a new copy'
-                : 'Open editable copy'
+      <BackupManager
+        open={dialog === 'backup'}
+        sources={allSources}
+        activeSource={source}
+        onClose={() => show('')}
+        onRestoreLocalCopy={(snapshotName) => {
+          preview(snapshotName);
+          show('copy');
+          report('');
+        }}
+        onRestored={(restoredSource) => {
+          if (restoredSource.id === sourceRef.current.id) {
+            setWorkbenchRev((r) => r + 1);
           }
+        }}
+      />
+      {dialog === 'copy' && (
+        <Dialog
+          title={restore ? 'Restore into a new copy' : 'Open editable copy'}
           close={() => {
             if (!pending) {
               show('');
@@ -443,51 +546,12 @@ const Studio = memo(function Studio({
             }
           }}
         >
-          {dialog === 'backup' ? (
-            <>
-              <p>
-                Portable backups contain your local profile database and channel assets. Store them securely. Open a
-                snapshot as a separate editable copy to inspect or test changes safely.
-              </p>
-              <Action
-                label="Create full backup"
-                icon={HardDrive}
-                click={() => void job('backup')}
-                primary
-                disabled={pending}
-              />
-              {files.map((f) => (
-                <div key={f.name} className="db-row">
-                  <div className="min-w-0">
-                    <div className="truncate" title={f.name}>
-                      {f.name}
-                    </div>
-                    <small>
-                      {new Date(f.date).toLocaleString()} · {(f.bytes / 1048576).toFixed(2)} MiB
-                    </small>
-                  </div>
-                  <Action
-                    label="Restore copy"
-                    disabled={pending}
-                    click={() => {
-                      preview(f.name);
-                      show('copy');
-                      report('');
-                    }}
-                  />
-                </div>
-              ))}
-            </>
-          ) : (
-            <>
-              <p>
-                Create a full working SQLite copy of {restore || defaultLocal.name}, including all tables, views,
-                indexes, triggers, and foreign keys. Changes stay in this copy without modifying the live app
-                database. Removing a connection leaves the file on disk.
-              </p>
-              <Action label="Create editable copy" disabled={pending} primary click={() => void job('copy')} />
-            </>
-          )}
+          <p>
+            Create a full working SQLite copy of {restore || defaultLocal.name}, including all tables, views,
+            indexes, triggers, and foreign keys. Changes stay in this copy without modifying the live app
+            database. Removing a connection leaves the file on disk.
+          </p>
+          <Action label="Create editable copy" disabled={pending} primary click={() => void runCopy()} />
           <p role="status">{pending ? 'Working...' : notice}</p>
         </Dialog>
       )}

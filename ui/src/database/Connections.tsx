@@ -4,14 +4,17 @@ import {
   Cable,
   Check,
   Database,
+  Download,
   FolderOpen,
   Link,
   Lock,
   RefreshCw,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { Combobox } from '../components/ui/Combobox';
+import { saveBlobDownload } from '../lib/downloads';
 import { Action, Dialog, Field } from './Controls';
 import { DbEngineIcon } from './DbIcons';
 import {
@@ -39,24 +42,32 @@ const drivers = [
   ['Neon', 'postgres', 5432],
   ['Supabase', 'postgres', 5432],
   ['SingleStore', 'mysql', 3306],
+  ['Microsoft Access', 'access', 0],
   ['ODBC', 'odbc', 0],
 ] as const;
 
 type Dsn = { name: string; driver: string };
 
+const EMPTY_SOURCES: Source[] = [];
+
 export function Connections({
   windows,
   initial,
+  savedConnections = EMPTY_SOURCES,
+  onImportConnections,
   close,
   connect,
   remove,
 }: {
   windows: boolean;
   initial?: Source;
+  savedConnections?: Source[];
+  onImportConnections?: (list: Source[]) => void;
   close: () => void;
   connect: (s: Source) => void;
   remove: (s: Source) => void;
 }) {
+  const importConnRef = useRef<HTMLInputElement | null>(null);
   const [form, set] = useState(initial);
   const [search, filter] = useState('');
   const [urlInput, setUrlInput] = useState('');
@@ -130,7 +141,7 @@ export function Connections({
 
   const options = drivers.filter(
     ([name, kind]) =>
-      (windows || !['odbc', 'sqlserver'].includes(kind)) && name.toLowerCase().includes(search.toLowerCase()),
+      (windows || !['odbc', 'sqlserver', 'access'].includes(kind)) && name.toLowerCase().includes(search.toLowerCase()),
   );
 
   function update(data: Partial<Source>) {
@@ -201,7 +212,7 @@ export function Connections({
 
   const valid =
     form?.name.trim() &&
-    (form.kind === 'sqlite'
+    (form.kind === 'sqlite' || form.kind === 'access'
       ? form.path
       : form.kind === 'odbc'
         ? form.dsn
@@ -246,7 +257,7 @@ export function Connections({
                     name: engine,
                     kind,
                     engine,
-                    env: kind === 'sqlite' ? 'local' : 'dev',
+                    env: kind === 'sqlite' || kind === 'access' ? 'local' : 'dev',
                     port,
                     host: 'localhost',
                     database: kind === 'postgres' ? 'postgres' : '',
@@ -262,13 +273,15 @@ export function Connections({
                 <small>
                   {kind === 'sqlite'
                     ? 'Local file'
-                    : kind === 'odbc'
-                      ? 'Windows DSN'
-                      : kind === 'sqlserver'
-                        ? '.NET SQL pool'
-                        : kind === 'postgres'
-                          ? 'PostgreSQL pool'
-                          : 'MySQL pool'}
+                    : kind === 'access'
+                      ? '.accdb / .mdb file'
+                      : kind === 'odbc'
+                        ? 'Windows DSN'
+                        : kind === 'sqlserver'
+                          ? '.NET SQL pool'
+                          : kind === 'postgres'
+                            ? 'PostgreSQL pool'
+                            : 'MySQL pool'}
                 </small>
               </button>
             ))}
@@ -278,6 +291,65 @@ export function Connections({
             Connections reuse pooled sessions in Rust. Compatible engines expose tables, views, stored procedures,
             functions, indexes, and foreign keys.
           </p>
+          <div className="db-modal-actions">
+            <input
+              ref={importConnRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file || !onImportConnections) return;
+                void file.text().then((txt) => {
+                  try {
+                    const parsed = JSON.parse(txt);
+                    const arr = Array.isArray(parsed)
+                      ? parsed
+                      : Array.isArray(parsed?.connections)
+                        ? parsed.connections
+                        : [];
+                    if (!arr.length) {
+                      report('No connections found in JSON file.');
+                      return;
+                    }
+                    onImportConnections(arr as Source[]);
+                  } catch {
+                    report('Invalid connections JSON file.');
+                  }
+                });
+              }}
+            />
+            {onImportConnections && (
+              <Action
+                icon={Upload}
+                label="Import connections"
+                click={() => importConnRef.current?.click()}
+              />
+            )}
+            {savedConnections.length > 0 && (
+              <Action
+                icon={Download}
+                label={`Export (${savedConnections.length})`}
+                title="Export saved connections as JSON (passwords are excluded)"
+                click={() => {
+                  const sanitized = savedConnections.map((c) => ({
+                    ...c,
+                    password: undefined,
+                    hasPassword: false,
+                  }));
+                  void saveBlobDownload(
+                    new Blob([JSON.stringify({ version: 1, connections: sanitized }, null, 2)], {
+                      type: 'application/json',
+                    }),
+                    'vcore-database-connections.json',
+                  );
+                }}
+              />
+            )}
+            <span className="grow" />
+            <Action label="Close" click={close} />
+          </div>
         </>
       ) : (
         <>
@@ -301,22 +373,46 @@ export function Connections({
           {form.env === 'prod' && (
             <p className="db-warning">Production badge active: queries will display a red warning indicator.</p>
           )}
-          {form.kind === 'sqlite' ? (
+          {form.kind === 'sqlite' || form.kind === 'access' ? (
             <>
-              {fields('path', 'Existing database file')}
+              {fields(
+                'path',
+                form.kind === 'access' ? 'Microsoft Access file (.accdb / .mdb)' : 'Existing database file',
+                form.kind === 'access' ? 'C:\\Data\\company.accdb' : undefined,
+              )}
               {windows && (
                 <Action
                   icon={FolderOpen}
-                  label="Browse files"
+                  label={form.kind === 'access' ? 'Browse .accdb / .mdb' : 'Browse files'}
                   click={() =>
                     void window
-                      .__TAURI_INTERNALS__!.invoke<string | null>('pick_database_file')
+                      .__TAURI_INTERNALS__!.invoke<string | null>('pick_database_file', { kind: form.kind })
                       .then((path) => {
                         if (path) update({ path });
                       })
                       .catch((e) => report(errorText(e)))
                   }
                 />
+              )}
+              {form.kind === 'access' && (
+                <>
+                  {fields(
+                    'password',
+                    'Database password (optional)',
+                    form.hasPassword ? 'Saved in encrypted vault (leave blank to reuse)' : 'Leave blank if unprotected',
+                  )}
+                  <label className="db-check">
+                    <input
+                      type="checkbox"
+                      checked={!!form.rememberPassword || !!form.hasPassword}
+                      onChange={(e) => update({ rememberPassword: e.target.checked })}
+                    />{' '}
+                    <Lock size={12} /> Remember password encrypted with profile key
+                  </label>
+                  <p className="db-muted">
+                    Connects DSN-less using Windows 64-bit Microsoft Access ODBC / ACE OLE DB driver.
+                  </p>
+                </>
               )}
               <label className="db-check">
                 <input

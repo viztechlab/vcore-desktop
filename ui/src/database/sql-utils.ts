@@ -536,6 +536,9 @@ export function scriptObjectSql(source: Source, obj: DbObject, action: ScriptAct
   const nonPkCols = obj.cols.filter((c) => !c.pk);
 
   if (action === 'select_top') {
+    if (source.kind === 'access') {
+      return `SELECT TOP 1000\n  ${colList}\nFROM ${tbl};`;
+    }
     if (source.kind === 'sqlserver' || source.kind === 'odbc') {
       return `SELECT TOP (1000)\n  ${colList}\nFROM ${tbl};`;
     }
@@ -595,11 +598,15 @@ export function scriptObjectSql(source: Source, obj: DbObject, action: ScriptAct
               ? 'TRIGGER'
               : 'TABLE';
   const dropStmt =
-    obj.type === 'index' && (source.kind === 'sqlserver' || source.kind === 'mysql') && obj.table
+    obj.type === 'index' &&
+    (source.kind === 'sqlserver' || source.kind === 'mysql' || source.kind === 'access') &&
+    obj.table
       ? source.kind === 'sqlserver'
         ? `DROP INDEX IF EXISTS ${quote(source, obj.name)} ON ${obj.schema ? `${quote(source, obj.schema)}.` : ''}${quote(source, obj.table)};`
         : `DROP INDEX ${quote(source, obj.name)} ON ${obj.schema ? `${quote(source, obj.schema)}.` : ''}${quote(source, obj.table)};`
-      : `DROP ${dropKeyword} IF EXISTS ${tbl};`;
+      : source.kind === 'access'
+        ? `DROP ${dropKeyword} ${tbl};`
+        : `DROP ${dropKeyword} IF EXISTS ${tbl};`;
 
   if (action === 'create') return synthesizeCreate();
   if (action === 'drop') return dropStmt;
@@ -615,6 +622,9 @@ export function scriptObjectSql(source: Source, obj: DbObject, action: ScriptAct
       }
       if (source.kind === 'mysql') {
         return `ALTER TABLE ${tbl}\n  ADD COLUMN ${quote(source, 'new_column')} VARCHAR(255) NULL;`;
+      }
+      if (source.kind === 'access') {
+        return `ALTER TABLE ${tbl}\n  ADD COLUMN ${quote(source, 'new_column')} TEXT(255);`;
       }
       return `ALTER TABLE ${tbl}\n  ADD COLUMN ${quote(source, 'new_column')} TEXT;`;
     }
@@ -664,6 +674,12 @@ export function newObjectTemplate(source: Source, kind: NewObjectKind): { title:
           sql: "CREATE TABLE `new_table` (\n  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,\n  `name` VARCHAR(200) NOT NULL,\n  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
         };
       }
+      if (k === 'access') {
+        return {
+          title: 'New Table',
+          sql: `CREATE TABLE [new_table] (\n  [id] AUTOINCREMENT PRIMARY KEY,\n  [name] TEXT(200) NOT NULL,\n  [created_at] DATETIME\n);`,
+        };
+      }
       return {
         title: 'New Table',
         sql: `CREATE TABLE "new_table" (\n  "id" INTEGER PRIMARY KEY AUTOINCREMENT,\n  "name" TEXT NOT NULL,\n  "created_at" TEXT NOT NULL DEFAULT (datetime('now'))\n);`,
@@ -686,6 +702,12 @@ export function newObjectTemplate(source: Source, kind: NewObjectKind): { title:
         return {
           title: 'New View',
           sql: "CREATE OR REPLACE VIEW `vw_new_view` AS\nSELECT\n  1 AS `id`;",
+        };
+      }
+      if (k === 'access') {
+        return {
+          title: 'New View',
+          sql: `CREATE VIEW [vw_new_view] AS\nSELECT *\nFROM [table_name];`,
         };
       }
       return {
@@ -752,6 +774,12 @@ export function newObjectTemplate(source: Source, kind: NewObjectKind): { title:
         return {
           title: 'New Index',
           sql: "CREATE INDEX `idx_table_name_column`\nON `table_name` (`column_name`);",
+        };
+      }
+      if (k === 'access') {
+        return {
+          title: 'New Index',
+          sql: `CREATE INDEX [idx_table_name_column]\nON [table_name] ([column_name]);`,
         };
       }
       return {

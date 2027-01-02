@@ -1,5 +1,6 @@
 use super::*;
 use rusqlite::Connection;
+use std::path::Path;
 
 #[test]
 fn full_local_access_and_copy() {
@@ -322,4 +323,167 @@ async fn migrated_profile_workbench_snapshot_and_mode_isolation() {
         .await
         .unwrap();
     assert!(agent_prompt_for_thread(tid).await.is_none());
+
+    // Multi-engine Backup, Browse, Preview, Download, Restore, and History on SQLite.
+    let ext_db = dir.path().join("demo.db");
+    {
+        let c = Connection::open(&ext_db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT);
+             INSERT INTO items VALUES (1, 'before_backup');",
+        )
+        .unwrap();
+    }
+    let ext_src = json!({
+        "id": "ext-sqlite-1",
+        "name": "Demo SQLite",
+        "kind": "sqlite",
+        "engine": "SQLite",
+        "path": ext_db,
+        "writable": true
+    });
+    let def_dir = command(&state, None, json!({"op": "backup_default_path", "source": ext_src}))
+        .await
+        .unwrap();
+    assert_eq!(def_dir["remoteHost"], false);
+    assert!(!def_dir["path"].as_str().unwrap_or_default().is_empty());
+
+    let bkp = command(
+        &state,
+        None,
+        json!({"op": "backup_run", "source": ext_src, "database": "Demo SQLite", "filePath": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bkp["status"], "SUCCESS");
+    let bkp_path = bkp["filePath"].as_str().unwrap().to_string();
+    assert!(Path::new(&bkp_path).is_file());
+
+    let browsed = command(
+        &state,
+        None,
+        json!({"op": "backup_browse", "source": ext_src, "path": def_dir["path"]}),
+    )
+    .await
+    .unwrap();
+    assert!(browsed["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["path"].as_str() == Some(&bkp_path)));
+
+    let prev = command(
+        &state,
+        None,
+        json!({"op": "restore_preview", "source": ext_src, "database": "Demo SQLite", "filePath": bkp_path}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(prev["format"], "sqlite");
+    assert!(prev["sizeBytes"].as_i64().unwrap() > 0);
+
+    let dl_dest = dir.path().join("downloaded-copy.db");
+    let dl = command(
+        &state,
+        None,
+        json!({"op": "backup_download", "source": ext_src, "filePath": bkp_path, "targetPath": dl_dest}),
+    )
+    .await
+    .unwrap();
+    assert!(dl["bytes"].as_u64().unwrap() > 0);
+    assert!(dl_dest.is_file());
+
+    // Mutate DB then verify wrong confirmation fails and exact confirmation restores original data.
+    command(
+        &state,
+        None,
+        json!({"op": "query", "source": ext_src, "write": true, "sql": "UPDATE items SET label='mutated' WHERE id=1"}),
+    )
+    .await
+    .unwrap();
+    assert!(command(
+        &state,
+        None,
+        json!({"op": "restore_run", "source": ext_src, "database": "Demo SQLite", "filePath": bkp_path, "confirmDatabase": "wrong"})
+    )
+    .await
+    .is_err());
+
+    let rst = command(
+        &state,
+        None,
+        json!({"op": "restore_run", "source": ext_src, "database": "Demo SQLite", "filePath": bkp_path, "confirmDatabase": "Demo SQLite"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rst["status"], "SUCCESS");
+
+    let check = command(
+        &state,
+        None,
+        json!({"op": "query", "source": ext_src, "sql": "SELECT label FROM items WHERE id=1"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(check["results"][0]["rows"][0][0], "before_backup");
+
+    let hist = command(
+        &state,
+        None,
+        json!({"op": "backup_history", "connId": "ext-sqlite-1", "limit": 20}),
+    )
+    .await
+    .unwrap();
+    let items = hist["items"].as_array().unwrap();
+    assert!(items.iter().any(|x| x["operation"] == "BACKUP" && x["status"] == "SUCCESS"));
+    assert!(items.iter().any(|x| x["operation"] == "RESTORE" && x["status"] == "SUCCESS"));
+
+    // Microsoft Access (.accdb) backup, preview, download, and restore header validation.
+    let accdb = dir.path().join("company.accdb");
+    let mut ace_bytes = vec![0u8; 64];
+    ace_bytes[4..19].copy_from_slice(b"Standard ACE DB");
+    ace_bytes[32..40].copy_from_slice(b"v1-state");
+    std::fs::write(&accdb, &ace_bytes).unwrap();
+    let acc_src = json!({
+        "id": "ext-access-1",
+        "name": "Company Access",
+        "kind": "access",
+        "engine": "Microsoft Access",
+        "path": accdb,
+        "writable": true
+    });
+    let acc_bkp = command(
+        &state,
+        None,
+        json!({"op": "backup_run", "source": acc_src, "database": "Company Access", "filePath": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(acc_bkp["status"], "SUCCESS");
+    let acc_bkp_path = acc_bkp["filePath"].as_str().unwrap().to_string();
+    assert!(acc_bkp_path.ends_with(".accdb"));
+
+    let acc_prev = command(
+        &state,
+        None,
+        json!({"op": "restore_preview", "source": acc_src, "database": "Company Access", "filePath": acc_bkp_path}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(acc_prev["format"], "access");
+
+    let mut mutated_ace = ace_bytes.clone();
+    mutated_ace[32..40].copy_from_slice(b"v2-dirty");
+    std::fs::write(&accdb, &mutated_ace).unwrap();
+
+    let acc_rst = command(
+        &state,
+        None,
+        json!({"op": "restore_run", "source": acc_src, "database": "Company Access", "filePath": acc_bkp_path, "confirmDatabase": "Company Access"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(acc_rst["status"], "SUCCESS");
+    let restored_bytes = std::fs::read(&accdb).unwrap();
+    assert_eq!(&restored_bytes[32..40], b"v1-state");
 }
